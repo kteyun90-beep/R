@@ -1,0 +1,18 @@
+pillow>=11
+numpy>=2
+
+# OCR - Windows 내장 OCR
+winrt-runtime; sys_platform == "win32"
+winrt-Windows.Foundation; sys_platform == "win32"
+winrt-Windows.Foundation.Collections; sys_platform == "win32"
+winrt-Windows.Globalization; sys_platform == "win32"
+winrt-Windows.Graphics.Imaging; sys_platform == "win32"
+winrt-Windows.Media.Ocr; sys_platform == "win32"
+winrt-Windows.Storage.Streams; sys_platform == "win32"
+
+# OCR - macOS 내장 Vision (macOS 13 이상)
+pyobjc-framework-Vision; sys_platform == "darwin"
+
+# OCR - 두 번째 엔진 (무료·오프라인, Windows/맥 공통). 없으면 내장 OCR만 써요
+rapidocr
+onnxruntime

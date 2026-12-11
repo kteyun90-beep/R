@@ -1,0 +1,36 @@
+# ── 공개 저장소 원칙: 회사 자료·실데이터·키는 올리지 않는다 ──
+
+# 비밀값 / 로컬 설정
+.env
+.env.*
+!.env.example
+config.json
+**/config.json
+
+# 회사 내부 자료 (업무 매뉴얼 및 그 파생물)
+*메뉴얼*.xlsx
+*매뉴얼*.xlsx
+표시사항/checklist.json
+
+# 실행 중 생기는 데이터 (이미지 이력, 법령 DB+검사 기록)
+*.sqlite
+*.sqlite-journal
+*.db
+표시사항/store/
+표시사항/cache/
+표시사항/inbox/
+표시사항/reports/
+표시사항/samples/
+
+# Python
+.venv/
+venv/
+__pycache__/
+*.pyc
+
+# OS / 에디터
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/

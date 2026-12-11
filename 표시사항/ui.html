@@ -1,0 +1,944 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>표시사항 버전 관리</title>
+<style>
+  :root {
+    --bg: #f6f7f9; --panel: #fff; --line: #e3e6ea; --text: #1f2328; --muted: #6b7280;
+    --accent: #2563eb; --accent-weak: #e8efff; --red: #dc2626; --green: #16a34a; --amber: #b45309;
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body { margin: 0; font-family: 'Malgun Gothic', 'Apple SD Gothic Neo', system-ui, sans-serif;
+         color: var(--text); background: var(--bg); font-size: 14px; }
+  header { display: flex; align-items: center; gap: 12px; padding: 12px 20px;
+           background: var(--panel); border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 5; }
+  header h1 { font-size: 17px; margin: 0; }
+  .tabs { display: flex; gap: 4px; margin-left: 16px; }
+  .tab { border: 0; background: transparent; padding: 8px 12px; border-radius: 6px; color: var(--muted); font-weight: 600; }
+  .tab.on { background: var(--accent-weak); color: var(--accent); }
+  .checkwrap { max-width: 1240px; margin: 0 auto; padding: 16px 20px; display: flex; flex-direction: column; gap: 16px; }
+  .ltable { width: 100%; border-collapse: collapse; font-size: 13px; margin-bottom: 8px; }
+  .ltable th, .ltable td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); }
+  .ltable th { color: var(--muted); font-weight: 600; }
+  .checkgrid { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 16px; margin-top: 14px; }
+  .checkgrid textarea { width: 100%; height: 460px; font-family: inherit; font-size: 14px; line-height: 1.6; border: 1px solid var(--line); border-radius: 6px; padding: 10px; resize: vertical; }
+  .counts { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; }
+  .item { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; margin-bottom: 8px; }
+  .item.fail { border-left: 4px solid var(--red); } .item.check { border-left: 4px solid #d97706; } .item.ok { border-left: 4px solid var(--green); }
+  .item .t { font-weight: 700; } .item .d { margin-top: 4px; } .item .ev { margin-top: 4px; font-size: 12px; color: var(--muted); }
+  .basis { margin-top: 6px; font-size: 12px; background: #f8f9fb; border-radius: 6px; padding: 6px 8px; }
+  .basis a { color: var(--accent); }
+  .chip.ok { background: #dcfce7; color: #15803d; } .chip.fail { background: #fee2e2; color: var(--red); }
+  .chip.check { background: #fef3c7; color: #b45309; } .chip.na { background: #f3f4f6; color: #4b5563; }
+  .clf { border: 1px solid var(--line); background: #fff; border-radius: 99px; padding: 3px 11px; font-size: 12px; cursor: pointer; font-weight: 600; }
+  .clf.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .clbox { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; margin-bottom: 10px; background: #fff; font-size: 13px; }
+  .attrs { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 6px; } .attrs label { white-space: nowrap; }
+  .formgrid { display: flex; flex-wrap: wrap; gap: 8px 14px; margin-top: 8px; } .formgrid input, .formgrid select { margin-left: 4px; }
+  .btnlink { color: var(--accent); font-size: 13px; }
+  .clsec { font-size: 14px; margin: 16px 0 6px; padding-bottom: 4px; border-bottom: 2px solid var(--line); } .clsec .muted { font-weight: 400; font-size: 12px; }
+  .human { margin-top: 4px; font-size: 12px; background: #eef2ff; border-radius: 6px; padding: 3px 8px; display: inline-block; }
+  .vd { margin-top: 8px; display: flex; gap: 4px; flex-wrap: wrap; align-items: center; }
+  .vd button { font-size: 12px; padding: 2px 9px; } .vd .vnote { flex: 1; min-width: 120px; font-size: 12px; padding: 3px 6px; }
+  .clg { border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; margin-bottom: 8px; background: #fff; }
+  .clg > summary { cursor: pointer; font-size: 13px; } .clg > summary .chip { margin-left: 6px; font-size: 11px; }
+  .clg .item { margin-top: 8px; }
+  .item .mode { float: right; font-size: 11px; color: var(--muted); border: 1px solid var(--line); border-radius: 99px; padding: 0 7px; }
+  .mnote { margin-top: 6px; font-size: 12px; color: var(--muted); } .mnote summary { cursor: pointer; }
+  .mnote div { white-space: pre-wrap; background: #f8f9fb; border-radius: 6px; padding: 6px 8px; margin-top: 4px; }
+  .tl-law { margin-bottom: 14px; }
+  .tl-law h3 { font-size: 14px; margin: 0 0 6px; }
+  .cur { background: #dcfce7; color: #15803d; font-size: 11px; padding: 1px 7px; border-radius: 99px; font-weight: 700; }
+  .chg { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; margin-bottom: 8px; }
+  .chg .h { font-weight: 700; margin-bottom: 6px; } .chg .h a { cursor: pointer; color: var(--accent); font-weight: 400; margin-left: 8px; }
+  .twocol { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; }
+  .twocol > div { background: #f8f9fb; border-radius: 6px; padding: 8px 10px; font-size: 13px; white-space: pre-wrap; line-height: 1.6; max-height: 320px; overflow: auto; }
+  .twocol .lab { font-size: 12px; color: var(--muted); margin-bottom: 4px; white-space: normal; }
+  @media (max-width: 800px) { .twocol { grid-template-columns: minmax(0, 1fr); } }
+  .notice { background: #fff7ed; border: 1px solid #fed7aa; border-radius: 8px; padding: 10px 12px; font-size: 13px; }
+  details.manual summary { cursor: pointer; color: var(--muted); }
+  @media (max-width: 900px) { .checkgrid { grid-template-columns: minmax(0, 1fr); } .checkgrid textarea { height: 260px; } }
+  button { font: inherit; border: 1px solid var(--line); background: var(--panel); border-radius: 6px;
+           padding: 6px 12px; cursor: pointer; }
+  button:hover { background: #f0f2f5; }
+  button.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
+  button.primary:hover { background: #1d4ed8; }
+  button:disabled { opacity: .5; cursor: default; }
+  input, select { font: inherit; border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; background: #fff; }
+  .layout { display: grid; grid-template-columns: 260px 1fr; min-height: calc(100vh - 53px); }
+  aside { background: var(--panel); border-right: 1px solid var(--line); padding: 12px; overflow-y: auto;
+          max-height: calc(100vh - 53px); position: sticky; top: 53px; }
+  aside input { width: 100%; margin-bottom: 8px; }
+  .plist { list-style: none; margin: 0; padding: 0; }
+  .plist li { padding: 8px 10px; border-radius: 6px; cursor: pointer; }
+  .plist li:hover { background: #f0f2f5; }
+  .plist li.sel { background: var(--accent-weak); }
+  .plist .name { font-weight: 600; word-break: break-all; }
+  .plist .meta { color: var(--muted); font-size: 12px; margin-top: 2px; }
+  main { padding: 16px 20px; display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 16px; }
+  .card h2 { font-size: 15px; margin: 0 0 12px; }
+  .drop { border: 2px dashed #c7ccd3; border-radius: 10px; padding: 22px; text-align: center; color: var(--muted);
+          cursor: pointer; transition: .15s; }
+  .drop.over { border-color: var(--accent); background: var(--accent-weak); color: var(--accent); }
+  .drop b { color: var(--text); }
+  .files { margin-top: 8px; font-size: 13px; color: var(--text); }
+  .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-top: 12px; }
+  .row label { color: var(--muted); }
+  .hint { color: var(--muted); font-size: 12px; }
+  .log { display: flex; flex-direction: column; gap: 8px; }
+  .res { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; }
+  .chip { display: inline-block; font-size: 12px; padding: 1px 8px; border-radius: 99px; margin-right: 6px; font-weight: 600; }
+  .chip.added { background: #dbeafe; color: #1d4ed8; } .chip.first { background: #dcfce7; color: #15803d; }
+  .chip.duplicate, .chip.no_change { background: #f3f4f6; color: #4b5563; } .chip.error { background: #fee2e2; color: var(--red); }
+  .chg { margin: 6px 0 0 4px; font-size: 13px; }
+  .chg div { margin: 3px 0; }
+  del { background: #fde2e2; color: #b91c1c; } ins { background: #dcfce7; color: #15803d; text-decoration: none; font-weight: 700; }
+  .warn { color: var(--amber); font-weight: 600; margin-top: 6px; }
+  .versions { display: flex; gap: 12px; overflow-x: auto; padding-bottom: 6px; }
+  .ver { flex: 0 0 180px; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: #fff; }
+  .ver img { width: 100%; height: 200px; object-fit: contain; background: #fafafa; border-bottom: 1px solid var(--line); display: block; }
+  .ver .info { padding: 8px; font-size: 12px; }
+  .ver .v { font-size: 15px; font-weight: 700; }
+  .ver .note { color: var(--text); margin-top: 3px; }
+  .ver .muted, .muted { color: var(--muted); }
+  .ver button { margin-top: 6px; width: 100%; font-size: 12px; padding: 4px; }
+  .viewer iframe { width: 100%; height: 78vh; border: 1px solid var(--line); border-radius: 8px; background: #fff; }
+  .viewer .bar { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
+  .empty { color: var(--muted); text-align: center; padding: 30px; }
+  .spin { display: inline-block; width: 14px; height: 14px; border: 2px solid #c7ccd3; border-top-color: var(--accent);
+          border-radius: 50%; animation: s 1s linear infinite; vertical-align: -2px; margin-right: 6px; }
+  @keyframes s { to { transform: rotate(360deg); } }
+  @media (max-width: 800px) {
+    .layout { grid-template-columns: 1fr; }
+    aside { position: static; max-height: 220px; border-right: 0; border-bottom: 1px solid var(--line); }
+    main { padding: 12px; }
+    #pid { min-width: 0 !important; flex: 1; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1>표시사항 버전 관리</h1>
+  <nav class="tabs"><button class="tab on" data-tab="tabVersions">버전 관리</button><button class="tab" data-tab="tabCheck">표시사항 검사</button><button class="tab" data-tab="tabLaw">법령 이력 <span id="recheckBadge" class="chip fail" hidden style="margin:0 0 0 4px"></span></button></nav>
+  <span style="flex:1"></span>
+  <button id="btnOpenInbox" title="inbox 폴더를 탐색기/Finder로 엽니다">inbox 폴더 열기</button>
+  <button id="btnIngest" title="inbox 폴더에 넣어 둔 이미지를 한 번에 등록합니다">inbox 처리</button>
+</header>
+
+<div id="fileMode" hidden style="position:fixed;inset:0;z-index:50;background:var(--bg);display:flex;align-items:center;justify-content:center;padding:20px">
+  <div class="card" style="max-width:560px;width:100%">
+    <h2 style="font-size:18px">표시사항 툴에 연결하는 중</h2>
+    <p id="fmMsg"><span class="spin"></span>툴을 찾는 중…</p>
+    <ol style="line-height:1.8;padding-left:1.2em;margin:12px 0">
+      <li><b>Windows:</b> 표시사항 폴더의 <code>표시사항툴_윈도우.bat</code>을 더블클릭</li>
+      <li><b>맥:</b> <code>표시사항툴_맥.command</code>를 더블클릭</li>
+    </ol>
+    <p class="hint" style="margin:0">이 화면(ui.html)은 겉모습만 있는 파일이에요. 이미지 저장, OCR, 법제처 법령 조회는 위 실행 파일이 켜는 툴이 처리해요. 툴이 켜지면 브라우저 주소가 <code>http://127.0.0.1:8765</code>로 바뀌어요.</p>
+  </div>
+</div>
+<div class="layout" id="tabVersions">
+  <aside>
+    <input id="search" placeholder="상품 검색">
+    <ul class="plist" id="plist"></ul>
+  </aside>
+
+  <main>
+    <section class="card">
+      <h2>새 이미지 등록</h2>
+      <div class="drop" id="drop">
+        <b>이미지를 여기에 끌어다 놓거나 클릭해서 고르세요</b><br>
+        <span class="hint">PNG · JPG · WEBP · BMP · TIF, 여러 장 가능</span>
+        <div class="files" id="files"></div>
+      </div>
+      <input type="file" id="fileInput" multiple accept=".png,.jpg,.jpeg,.webp,.bmp,.tif,.tiff" hidden>
+      <div class="row">
+        <label for="pid">상품ID</label>
+        <input id="pid" list="pids" placeholder="비우면 파일 이름을 상품ID로 사용" style="min-width:260px">
+        <datalist id="pids"></datalist>
+        <label for="note">메모</label>
+        <input id="note" placeholder="예: 나트륨 수정" style="flex:1; min-width:160px">
+        <label><input type="checkbox" id="force"> 변경 없어 보여도 등록</label>
+        <button class="primary" id="btnUpload" disabled>등록하고 비교</button>
+      </div>
+      <div class="log" id="log" style="margin-top:12px"></div>
+    </section>
+
+    <section class="card" id="detail">
+      <div class="empty">왼쪽에서 상품을 고르면 버전 이력이 보여요.</div>
+    </section>
+
+    <section class="card viewer" id="viewer" hidden>
+      <div class="bar">
+        <h2 id="viewerTitle" style="margin:0"></h2>
+        <a id="viewerOpen" target="_blank"><button>새 창에서 열기</button></a>
+      </div>
+      <iframe id="frame"></iframe>
+    </section>
+  </main>
+</div>
+
+<div id="tabCheck" class="checkwrap" hidden>
+  <section class="card">
+    <h2>법령 캐시 <span class="muted" id="lawSummary" style="font-weight:400"></span></h2>
+    <table class="ltable"><thead><tr><th>법령</th><th>종류</th><th>시행일</th><th>받은 날</th><th>조문·별표</th></tr></thead><tbody id="lawRows"></tbody></table>
+    <div class="row">
+      <label for="oc">OC</label>
+      <input id="oc" type="password" placeholder="open.law.go.kr에서 받은 OC 값을 입력" autocomplete="off" spellcheck="false" style="min-width:240px">
+      <label title="끄면 툴을 끌 때 OC가 지워져요"><input type="checkbox" id="ocRemember"> 이 PC에 저장</label>
+      <button id="btnOc">적용</button>
+      <button id="btnOcClear" hidden>OC 지우기</button>
+      <span class="hint" id="ocState"></span>
+    </div>
+    <div class="row">
+      <label for="aiProvider">AI 보정</label>
+      <select id="aiProvider"><option value="">사용 안 함</option><option value="ollama">내 PC의 AI (Ollama)</option><option value="gemini">Google Gemini (무료 등급)</option></select>
+      <input id="aiKey" type="password" placeholder="Gemini API 키 (저장하지 않아요)" autocomplete="off" spellcheck="false" style="min-width:220px" hidden>
+      <button id="btnAiModels" hidden>모델 불러오기</button>
+      <select id="aiModel" hidden></select>
+      <button id="btnAi">적용</button>
+      <span class="hint" id="aiState"></span>
+    </div>
+    <p class="hint" id="aiWarn" style="margin:2px 0 8px" hidden>Gemini를 켜면 검사할 때마다 표시사항 이미지가 Google 서버로 전송돼요. 출시 전 도안이라면 회사 기준을 먼저 확인하세요. 키는 툴을 끄면 지워져요.</p>
+    <div class="row">
+      <button class="primary" id="btnLawUpdate">개정 확인·업데이트</button>
+      <button id="btnLawForce" title="바뀌지 않았어도 본문을 다시 받아요">전체 다시 받기</button>
+      <label><input type="checkbox" id="autoCheck"> 툴을 켤 때 자동 확인 (하루 1번)</label>
+    </div>
+    <div class="hint" id="lawState" style="margin-top:8px"></div>
+    <p class="hint" style="margin:6px 0 0">법제처 API는 open.law.go.kr에 <b>이 PC의 IP를 등록</b>해야 쓸 수 있어요. 한 번 받아 두면 캐시로 검사하므로, 맥이나 다른 PC는 폴더만 복사하면 인터넷 없이 검사돼요.</p>
+  </section>
+
+
+
+  <section class="card">
+    <h2>표시사항 검사 <span class="muted" style="font-weight:400">· 일반 가공식품 기준</span></h2>
+    <div class="row" style="margin-top:0">
+      <label for="ckProduct">등록된 상품</label>
+      <select id="ckProduct" style="min-width:200px"></select>
+      <select id="ckVersion"></select>
+      <button class="primary" id="btnCkVersion">이 버전 검사</button>
+      <span class="muted">또는</span>
+      <button id="btnCkFile">이미지 파일로 검사 (등록 안 함)</button>
+      <input type="file" id="ckFile" accept=".png,.jpg,.jpeg,.webp,.bmp,.tif,.tiff" hidden>
+    </div>
+    <div id="ckBody" class="empty">상품을 고르거나 이미지를 넣으면 검사 결과가 여기에 나와요.</div>
+  </section>
+</div>
+
+<div id="tabLaw" class="checkwrap" hidden>
+  <section class="card" id="recheckCard">
+    <h2>재검사 필요 <span class="muted" style="font-weight:400">· 지금 현행이 아닌 법령으로 마지막 검사를 한 상품</span></h2>
+    <div id="recheckBody" class="muted">불러오는 중…</div>
+  </section>
+
+  <section class="card">
+    <h2>적용 기준 <span class="muted" style="font-weight:400">· 검사 규칙이 지금 법령 DB에서 읽어 쓰는 값</span></h2>
+    <p class="hint" style="margin:0 0 8px">법령이 개정되면 이 값이 따라 바뀌고, 바뀐 내용은 아래 변경 로그에 "검사 기준값 변경"으로 남아요. 값을 눌러 펼치고 "원문 보기"로 법제처 원문과 대조해 확인하세요.</p>
+    <div id="derived" class="muted">불러오는 중…</div>
+  </section>
+
+  <section class="card">
+    <h2>개정 타임라인 <span class="muted" style="font-weight:400">· law.sqlite 에 쌓인 법령 버전</span></h2>
+    <div id="timeline" class="muted">불러오는 중…</div>
+  </section>
+
+  <section class="card" id="compareCard">
+    <h2>조문 비교</h2>
+    <div class="row" style="margin-top:0">
+      <select id="cmpLaw"></select>
+      <select id="cmpA"></select> → <select id="cmpB"></select>
+      <button class="primary" id="btnCmp">비교</button>
+    </div>
+    <div id="cmpBody" style="margin-top:12px"></div>
+  </section>
+
+  <section class="card" id="articleCard" hidden>
+    <div class="row" style="margin-top:0;justify-content:space-between"><h2 id="artTitle" style="margin:0"></h2><button id="btnArtClose">닫기</button></div>
+    <div id="artBody" style="margin-top:10px"></div>
+  </section>
+  <section class="card">
+    <h2>변경 로그 <span class="muted" style="font-weight:400">· 법령이 바뀌어 검사 기준이 달라진 기록</span></h2>
+    <div class="row" style="margin-top:0">
+      <label><input type="checkbox" id="logRuleOnly"> 규칙 변경만 보기</label>
+    </div>
+    <div class="scrollx" style="max-height:360px;overflow:auto;margin-top:8px">
+      <table class="ltable"><thead><tr><th style="width:130px">시간</th><th style="width:90px">구분</th><th style="width:170px">대상</th><th>내용</th></tr></thead>
+      <tbody id="logRows"></tbody></table>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>검사 기록 <span class="muted" style="font-weight:400">· 어느 법령 버전으로 검사했는지</span></h2>
+    <div class="scrollx" style="max-height:420px;overflow:auto">
+      <table class="ltable"><thead><tr><th>시간</th><th>대상</th><th>방식</th><th>적용 법령 (시행일)</th><th>부적합 의심</th><th>확인 필요</th><th>적합</th></tr></thead>
+      <tbody id="ckHistRows"></tbody></table>
+    </div>
+  </section>
+</div>
+
+<script>
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+let products = [], current = null, pending = [];
+
+async function api(path, opts = {}) {
+  const r = await fetch(path, opts);
+  const j = await r.json().catch(() => ({ error: '응답을 읽을 수 없어요' }));
+  if (!r.ok || j.error) throw new Error(j.error || r.statusText);
+  return j;
+}
+const fmtDate = s => s ? s.replace('T', ' ').slice(0, 16) : '';
+
+// ---------- 상품 목록
+async function loadProducts() {
+  products = await api('/api/products');
+  $('#pids').innerHTML = products.map(p => `<option value="${esc(p.product)}">`).join('');
+  renderProducts();
+}
+function renderProducts() {
+  const q = $('#search').value.trim().toLowerCase();
+  const list = products.filter(p => p.product.toLowerCase().includes(q));
+  $('#plist').innerHTML = list.length ? list.map(p => `
+    <li data-id="${esc(p.product)}" class="${p.product === current ? 'sel' : ''}">
+      <div class="name">${esc(p.product)}</div>
+      <div class="meta">최신 v${p.version} · ${fmtDate(p.added_at)}</div>
+    </li>`).join('') : `<li class="muted" style="cursor:default">${products.length ? '검색 결과 없음' : '아직 등록된 상품이 없어요'}</li>`;
+}
+$('#search').addEventListener('input', renderProducts);
+$('#plist').addEventListener('click', e => {
+  const li = e.target.closest('li[data-id]');
+  if (li) selectProduct(li.dataset.id);
+});
+
+// ---------- 상품 상세
+async function selectProduct(id, openLatest = true) {
+  current = id;
+  renderProducts();
+  $('#pid').value = id;
+  const d = await api('/api/product?id=' + encodeURIComponent(id));
+  const vs = d.versions;
+  const opts = vs.map(v => `<option value="${v.version}">v${v.version}</option>`).join('');
+  $('#detail').innerHTML = `
+    <h2>${esc(id)} <span class="muted" style="font-weight:400">· 버전 ${vs.length}개</span></h2>
+    <div class="versions">${vs.map(v => `
+      <div class="ver">
+        <img src="/thumb/${v.sha256}" loading="lazy" alt="v${v.version}">
+        <div class="info">
+          <div class="v">v${v.version}</div>
+          <div class="muted">${fmtDate(v.added_at)}</div>
+          <div class="muted" title="${esc(v.source_name)}" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(v.source_name)}</div>
+          ${v.note ? `<div class="note">${esc(v.note)}</div>` : ''}
+          ${v.version > 1 ? `<button data-from="${v.version - 1}" data-to="${v.version}">v${v.version - 1} → v${v.version} 비교 보기</button>` : '<div class="muted" style="margin-top:6px">첫 버전</div>'}
+        </div>
+      </div>`).join('')}
+    </div>
+    ${vs.length > 1 ? `<div class="row">
+      <label>버전 골라서 비교</label>
+      <select id="selFrom">${opts}</select> → <select id="selTo">${opts}</select>
+      <button id="btnCompare">비교</button>
+    </div>` : ''}`;
+  if (vs.length > 1) {
+    $('#selTo').value = vs[0].version;
+    $('#selFrom').value = vs[1].version;
+    $('#btnCompare').onclick = () => compare(+$('#selFrom').value, +$('#selTo').value);
+  }
+  $('#detail').querySelectorAll('button[data-from]').forEach(b =>
+    b.onclick = () => compare(+b.dataset.from, +b.dataset.to));
+  if (openLatest && vs.length > 1) compare(vs[1].version, vs[0].version, true);
+  else if (vs.length <= 1) $('#viewer').hidden = true;
+}
+
+async function compare(from, to, quiet = false) {
+  if (from === to) return alert('서로 다른 버전을 고르세요');
+  // 직전 버전 리포트가 이미 있으면 그대로 보여주고, 없으면 새로 만든다
+  const d = await api('/api/product?id=' + encodeURIComponent(current));
+  const v = d.versions.find(x => x.version === to);
+  let report = (to - from === 1 && v && v.report) ? v.report : null;
+  if (!report) {
+    showViewer(`v${from} → v${to}`, null);
+    try { report = (await api(`/api/diff?product=${encodeURIComponent(current)}&from=${from}&to=${to}`, { method: 'POST' })).report; }
+    catch (e) { return alert(e.message); }
+  }
+  showViewer(`${current} · v${from} → v${to}`, report, quiet);
+}
+function showViewer(title, report, quiet) {
+  $('#viewer').hidden = false;
+  $('#viewerTitle').innerHTML = report ? esc(title) : '<span class="spin"></span>비교하는 중…';
+  if (report) {
+    const url = '/reports/' + report.split('/').map(encodeURIComponent).join('/') + '?t=' + Date.now();
+    $('#frame').src = url;
+    $('#viewerOpen').href = url;
+    if (!quiet) $('#viewer').scrollIntoView({ behavior: 'smooth' });
+  }
+}
+
+// ---------- 등록
+function setFiles(list) {
+  pending = [...list].filter(f => /\.(png|jpe?g|webp|bmp|tiff?)$/i.test(f.name));
+  $('#files').innerHTML = pending.length ? pending.map(f => esc(f.name)).join(' · ') : '';
+  $('#btnUpload').disabled = !pending.length;
+  if (list.length && !pending.length) alert('이미지 파일이 아니에요');
+}
+const drop = $('#drop');
+drop.onclick = () => $('#fileInput').click();
+$('#fileInput').onchange = e => setFiles(e.target.files);
+['dragenter', 'dragover'].forEach(t => drop.addEventListener(t, e => { e.preventDefault(); drop.classList.add('over'); }));
+['dragleave', 'drop'].forEach(t => drop.addEventListener(t, e => { e.preventDefault(); drop.classList.remove('over'); }));
+drop.addEventListener('drop', e => setFiles(e.dataTransfer.files));
+
+const LABEL = { added: '새 버전', first: '첫 등록', duplicate: '같은 파일', no_change: '변경 없음', error: '실패' };
+
+function diffHtml(a, b) {   // 글자 단위 비교 (LCS)
+  const n = a.length, m = b.length;
+  if (n * m > 400000) return [esc(a), esc(b)];
+  const dp = Array.from({ length: n + 1 }, () => new Uint16Array(m + 1));
+  for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--)
+    dp[i][j] = a[i] === b[j] ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1]);
+  let i = 0, j = 0, ha = '', hb = '';
+  while (i < n || j < m) {
+    if (i < n && j < m && a[i] === b[j]) { ha += esc(a[i]); hb += esc(b[j]); i++; j++; }
+    else if (j < m && (i >= n || dp[i][j + 1] >= dp[i + 1][j])) { hb += `<ins>${esc(b[j])}</ins>`; j++; }
+    else { ha += `<del>${esc(a[i])}</del>`; i++; }
+  }
+  return [ha.replace(/<\/del><del>/g, ''), hb.replace(/<\/ins><ins>/g, '')];
+}
+
+function renderResult(r) {
+  const el = document.createElement('div');
+  el.className = 'res';
+  let html = `<span class="chip ${r.status}">${LABEL[r.status] || r.status}</span><b>${esc(r.product)}</b> · ${esc(r.file)}`;
+  if (r.status === 'added') html += ` → v${r.version} · 변경 ${r.regions.length}곳`;
+  else if (r.status === 'first') html += ' → v1';
+  else if (r.status === 'duplicate') html += ` · 최신 v${r.version}과 완전히 같은 파일이라 건너뛰었어요`;
+  else if (r.status === 'no_change') html += ' · 다시 저장만 된 것으로 보여 건너뛰었어요 ("변경 없어 보여도 등록"을 켜면 등록돼요)';
+  else if (r.status === 'error') html += ` · ${esc(r.message)}`;
+  if (r.regions && r.regions.length) {
+    html += '<div class="chg">' + r.regions.map(g => {
+      if (!('text_old' in g)) return `<div>#${g.id} 위치 ${g.box_orig.join(', ')}</div>`;
+      if (g.text_status === 'unread') return `<div>#${g.id} <span class="muted">글자를 읽지 못함 (글자가 아니거나 OCR이 놓침 — 리포트 이미지로 확인)</span></div>`;
+      if (!g.text_changed) return `<div>#${g.id} <span class="muted">글자 변화 없음 (그림·선·색 등)</span></div>`;
+      const [a, b] = diffHtml(g.text_old, g.text_new);
+      return `<div>#${g.id} 「${a}」 → 「${b}」</div>`;
+    }).join('') + '</div>';
+  }
+  if (r.warning) html += `<div class="warn">⚠ ${esc(r.warning)}</div>`;
+  if (r.report) html += `<button style="margin-top:8px" data-rep>비교 리포트 보기</button>`;
+  el.innerHTML = html;
+  const b = el.querySelector('[data-rep]');
+  if (b) b.onclick = async () => { await selectProduct(r.product, false); showViewer(`${r.product} · v${r.from_version} → v${r.version}`, r.report); };
+  $('#log').prepend(el);
+}
+
+$('#btnUpload').onclick = async () => {
+  const btn = $('#btnUpload');
+  btn.disabled = true;
+  const pid = $('#pid').value.trim(), note = $('#note').value.trim(), force = $('#force').checked ? 1 : 0;
+  let lastProduct = null;
+  for (const f of pending) {
+    const product = pid || f.name.replace(/\.[^.]+$/, '');
+    btn.innerHTML = `<span class="spin"></span>${esc(f.name)} 처리 중…`;
+    try {
+      const q = new URLSearchParams({ product, name: f.name, note, force });
+      const r = await api('/api/upload?' + q, { method: 'POST', body: await f.arrayBuffer() });
+      renderResult(r);
+      lastProduct = product;
+    } catch (e) {
+      renderResult({ status: 'error', product, file: f.name, message: e.message });
+    }
+  }
+  btn.textContent = '등록하고 비교';
+  setFiles([]);
+  $('#fileInput').value = '';
+  $('#note').value = '';
+  $('#force').checked = false;
+  await loadProducts();
+  if (lastProduct) selectProduct(lastProduct);
+};
+
+// ---------- inbox
+$('#btnIngest').onclick = async () => {
+  const b = $('#btnIngest');
+  b.disabled = true; b.innerHTML = '<span class="spin"></span>처리 중…';
+  try {
+    const rs = await api('/api/ingest', { method: 'POST' });
+    if (!rs.length) alert('inbox에 처리할 이미지가 없어요.\n\ninbox/상품ID/ 폴더에 이미지를 넣어 주세요.');
+    rs.forEach(renderResult);
+    await loadProducts();
+    if (rs.length) selectProduct(rs[rs.length - 1].product);
+  } catch (e) { alert(e.message); }
+  b.disabled = false; b.textContent = 'inbox 처리';
+};
+$('#btnOpenInbox').onclick = () => api('/api/open-inbox', { method: 'POST' }).catch(e => alert(e.message));
+
+
+// ================= 탭
+document.querySelectorAll('.tab').forEach(t => t.onclick = () => {
+  document.querySelectorAll('.tab').forEach(x => x.classList.toggle('on', x === t));
+  ['tabVersions', 'tabCheck', 'tabLaw'].forEach(id => $('#' + id).hidden = t.dataset.tab !== id);
+  $('#btnOpenInbox').hidden = $('#btnIngest').hidden = t.dataset.tab !== 'tabVersions';
+  if (t.dataset.tab === 'tabCheck') initCheck();
+  if (t.dataset.tab === 'tabLaw') initLaw();
+});
+
+// ================= 법령 캐시
+let lawPoll = null;
+async function loadLaw() {
+  loadAi();
+  const st = await api('/api/law/status');
+  $('#ocState').textContent = !st.oc_set ? 'OC가 없어요. 직접 입력해 주세요.'
+    : st.oc_saved ? 'OC 적용됨 · 이 PC에 저장됨 (값은 다시 보여주지 않아요)' : 'OC 적용됨 · 저장 안 함 (툴을 끄면 지워져요)';
+  $('#btnOcClear').hidden = !st.oc_set;
+  $('#btnLawUpdate').disabled = $('#btnLawForce').disabled = !st.oc_set || st.checking;
+  $('#autoCheck').checked = st.auto_check;
+  const n = st.sources.filter(s => s.cached).length;
+  $('#lawSummary').textContent = `· ${n}/${st.sources.length}개 캐시됨`;
+  $('#lawRows').innerHTML = st.sources.map(s => {
+    const c = s.cached;
+    const tag = s.core ? '' : ' <span class="muted">· 관련 고시</span>' + (s.skipped ? ' <span style="color:var(--red)">· 법제처에서 이름을 찾지 못함</span>' : '');
+    return `<tr><td>${esc(s.name)}${tag}</td><td>${s.kind === 'law' ? '법령' : '행정규칙'}</td>
+      <td>${c ? esc(fmtYmd(c.effective)) + futureTag(c.effective) : '<span class="muted">없음</span>'}</td>
+      <td>${c ? esc(fmtDate(c.fetched_at)) : ''}</td><td>${c ? c.segments + '개' : ''}</td></tr>`;
+  }).join('');
+  const s = st.state || {};
+  let msg = s.time ? `마지막 확인: ${fmtDate(s.time)} (${esc(s.trigger || '')}) · ` : '아직 확인한 적 없어요.';
+  if (s.result === 'error') msg += `<span style="color:var(--red)">실패 — ${esc(s.error)}</span>`;
+  else if (s.result === 'changed') msg += `<b>개정 반영: ${esc((s.changed || []).join(', '))}</b> · 규칙 기준 변경 ${s.rule_changes || 0}건`;
+  else if (s.result === 'unchanged') msg += '변경 없음';
+  if (st.rechecks) msg += ` · <b style="color:var(--red)">재검사 필요 ${st.rechecks}건</b> (법령 이력 탭)`;
+  setBadge(st.rechecks);
+  if (st.checking) msg = '<span class="spin"></span>자동 확인 중…';
+  $('#lawState').innerHTML = msg;
+  clearTimeout(lawPoll);
+  if (st.checking) lawPoll = setTimeout(() => { loadLaw(); }, 3000);
+}
+const fmtYmd = s => /^\d{8}$/.test(s || '') ? `${s.slice(0,4)}-${s.slice(4,6)}-${s.slice(6)}` : (s || '');
+const LOGTYPE = { law: '법령', rule: '규칙 기준', error: '오류' };
+async function loadLog() {
+  const rows = await api('/api/law/log?rule=' + ($('#logRuleOnly').checked ? 1 : 0));
+  $('#logRows').innerHTML = rows.length ? rows.map(r => {
+    const who = r.type === 'rule' ? r.rule_title : (r.law || '');
+    const color = r.level === 'warn' ? 'var(--amber)' : r.level === 'error' ? 'var(--red)' : 'inherit';
+    const ba = (r.before || r.after) && r.type === 'rule'
+      ? `<div class="muted" style="font-size:12px">이전: ${esc(r.before || '없음')}<br>이후: ${esc(r.after || '없음')}</div>` : '';
+    return `<tr><td>${esc(fmtDate(r.time))}</td><td>${LOGTYPE[r.type] || esc(r.type)}</td><td>${esc(who)}</td>
+      <td><b style="color:${color}">${esc(r.title)}</b> ${esc(r.detail || '')}${ba}</td></tr>`;
+  }).join('') : '<tr><td colspan="4" class="muted">아직 기록이 없어요.</td></tr>';
+}
+$('#logRuleOnly').onchange = loadLog;
+$('#btnOc').onclick = async () => {
+  try { await api('/api/law/oc', { method: 'POST', body: JSON.stringify({ oc: $('#oc').value, remember: $('#ocRemember').checked }) }); $('#oc').value = ''; loadLaw(); }
+  catch (e) { alert(e.message); }
+};
+$('#oc').addEventListener('keydown', e => { if (e.key === 'Enter') $('#btnOc').click(); });
+$('#btnOcClear').onclick = async () => {
+  if (!confirm('저장된 OC를 지울까요? 지우면 개정 확인을 할 수 없어요. (캐시된 법령은 그대로 남아요)')) return;
+  await api('/api/law/oc-clear', { method: 'POST' }); loadLaw();
+};
+$('#autoCheck').onchange = e => api('/api/law/auto?on=' + (e.target.checked ? 1 : 0), { method: 'POST' });
+async function lawUpdate(force) {
+  const b = force ? $('#btnLawForce') : $('#btnLawUpdate'), txt = b.textContent;
+  b.disabled = true; b.innerHTML = '<span class="spin"></span>확인 중…';
+  try {
+    const r = await api('/api/law/update' + (force ? '?force=1' : ''), { method: 'POST' });
+    alert(r.changed.length ? `개정을 반영했어요: ${r.changed.join(', ')}\n규칙 기준 변경 ${r.rule_changes}건\n재검사 필요 ${r.rechecks}건\n\n자세한 내용은 '법령 이력' 탭에서 볼 수 있어요.` : '바뀐 법령이 없어요.');
+  } catch (e) { alert('확인하지 못했어요.\n\n' + e.message); }
+  b.textContent = txt;
+  loadLaw();
+}
+$('#btnLawUpdate').onclick = () => lawUpdate(false);
+$('#btnLawForce').onclick = () => lawUpdate(true);
+
+// ================= 검사
+let ckMeta = null;
+async function initCheck() {
+  loadLaw();
+  const sel = $('#ckProduct'), keep = sel.value || current;
+  sel.innerHTML = products.map(p => `<option value="${esc(p.product)}">${esc(p.product)}</option>`).join('');
+  if (keep) sel.value = keep;
+  await fillVersions();
+}
+async function fillVersions() {
+  const id = $('#ckProduct').value;
+  if (!id) { $('#ckVersion').innerHTML = ''; return; }
+  const d = await api('/api/product?id=' + encodeURIComponent(id));
+  $('#ckVersion').innerHTML = d.versions.map(v => `<option value="${v.version}">v${v.version}${v === d.versions[0] ? ' (최신)' : ''}</option>`).join('');
+}
+$('#ckProduct').onchange = fillVersions;
+function ckLoading(msg) { $('#ckBody').className = 'empty'; $('#ckBody').innerHTML = `<span class="spin"></span>${esc(msg)}`; }
+$('#btnCkVersion').onclick = async () => {
+  const p = $('#ckProduct').value, v = $('#ckVersion').value;
+  if (!p) return alert('등록된 상품이 없어요');
+  ckLoading('글자를 읽고 검사하는 중…');
+  try { renderCheck(await api(`/api/check/version?product=${encodeURIComponent(p)}&version=${v}`, { method: 'POST' })); }
+  catch (e) { $('#ckBody').textContent = e.message; }
+};
+$('#btnCkFile').onclick = () => $('#ckFile').click();
+$('#ckFile').onchange = async e => {
+  const f = e.target.files[0]; if (!f) return;
+  ckLoading(`${f.name} 읽는 중…`);
+  try { renderCheck(await api('/api/check/upload?name=' + encodeURIComponent(f.name), { method: 'POST', body: await f.arrayBuffer() })); }
+  catch (err) { $('#ckBody').textContent = err.message; }
+  e.target.value = '';
+};
+async function recheck() {
+  try { renderCheck(await api('/api/check/text', { method: 'POST', body: JSON.stringify({ text: $('#ocrText').value, meta: ckMeta, attrs: ckAttrs }) }), true); }
+  catch (e) { alert(e.message); }
+}
+let lastCheck = null, ckAttrs = null;
+function ocrDiffHtml(o) {
+  if (!o) return '';
+  const BY = { dict: '낱말 사전', default: '기본값', ai: 'AI' };
+  const ai = o.ai;
+  let head = o.engines.length > 1 ? `OCR 2개(${o.engines.map(esc).join(' + ')})로 읽어 합쳤어요.` : 'OCR 1개로 읽었어요.' + (o.second_error ? ' ' + esc(o.second_error) : '');
+  if (ai) head += ai.error ? ` <span style="color:var(--red)">AI 보정 실패 — ${esc(ai.error)}</span>`
+    : ` AI(${esc(ai.model)})가 ${ai.asked}곳을 보고 ${ai.changed}곳을 바꿨어요${ai.unsure ? ', ' + ai.unsure + '곳은 판단 보류' : ''}.`;
+  else if (o.diffs.length && !o.ai_ready) head += ' AI 보정은 꺼져 있어요.';
+  const shown = o.diffs.filter(d => d.by !== 'dict' || d.a.trim().length + d.b.trim().length > 2);
+  const unsure = o.diffs.filter(d => d.by === 'default').length;
+  const q = t => t.trim() ? '「' + esc(t.trim()) + '」' : '<span class="muted">(없음)</span>';
+  return `<details class="manual" style="margin-top:10px" ${unsure ? 'open' : ''}><summary>두 OCR이 다르게 읽은 곳 ${o.diffs.length}곳 · 근거 없이 고른 곳 ${unsure}곳</summary>
+    <p class="hint" style="margin:6px 0">${head} '기본값'으로 고른 곳은 틀렸을 수 있으니 이미지와 대조해 주세요.</p>
+    <table class="ltable"><thead><tr><th>고른 글자</th><th>다른 쪽</th><th>고른 근거</th><th>줄</th></tr></thead><tbody>
+    ${shown.map(d => { const chosen = d.ai != null ? d.ai : d[d.pick], other = d.ai != null ? d.a + ' / ' + d.b : d[d.pick === 'a' ? 'b' : 'a'];
+      return `<tr><td><b>${q(chosen)}</b></td><td>${q(other)}</td><td>${d.by === 'default' ? '<span style="color:var(--amber)">기본값</span>' : BY[d.by]}</td><td class="muted" style="font-size:12px">${esc(d.context)}</td></tr>`; }).join('')}
+    </tbody></table></details>`;
+}
+
+async function loadAi() {
+  let st; try { st = await api('/api/ai/status'); } catch (e) { return; }
+  $('#aiProvider').value = st.provider || '';
+  if (st.model) { $('#aiModel').innerHTML = `<option>${esc(st.model)}</option>`; $('#aiModel').value = st.model; }
+  aiUi(st);
+}
+function aiUi(st) {
+  const p = $('#aiProvider').value;
+  $('#aiKey').hidden = p !== 'gemini'; $('#aiWarn').hidden = p !== 'gemini';
+  $('#btnAiModels').hidden = !p; $('#aiModel').hidden = !p || !$('#aiModel').options.length;
+  if (st) $('#aiState').textContent = !st.provider ? '꺼짐' : st.ready ? `켜짐 · ${st.model}` + (st.external ? ' · 이미지가 외부로 전송돼요' : ' · 이 PC 안에서만 처리')
+    : st.provider === 'gemini' && !st.key_set ? '키를 입력하고 적용을 눌러 주세요 (툴을 끄면 키가 지워져요)' : '모델을 고르고 적용을 눌러 주세요';
+}
+$('#aiProvider').onchange = () => { $('#aiModel').innerHTML = ''; aiUi(); $('#aiState').textContent = $('#aiProvider').value ? '"모델 불러오기"를 누른 뒤 적용하세요' : '적용을 누르면 꺼져요'; };
+$('#btnAiModels').onclick = async () => {
+  try {
+    const r = await api('/api/ai/models', { method: 'POST', body: JSON.stringify({ provider: $('#aiProvider').value, key: $('#aiKey').value }) });
+    if (!r.models.length) throw new Error($('#aiProvider').value === 'ollama' ? 'Ollama에 받아 둔 모델이 없어요. 이미지를 볼 수 있는 비전 모델을 먼저 받아 주세요.' : '쓸 수 있는 모델이 없어요.');
+    $('#aiModel').innerHTML = r.models.map(m => `<option>${esc(m)}</option>`).join(''); aiUi();
+    $('#aiState').textContent = '모델을 고르고 적용을 눌러 주세요 (이미지를 볼 수 있는 모델이어야 해요)';
+  } catch (e) { alert(e.message); }
+};
+$('#btnAi').onclick = async () => {
+  try {
+    const st = await api('/api/ai/config', { method: 'POST', body: JSON.stringify({ provider: $('#aiProvider').value, model: $('#aiModel').value || '', key: $('#aiKey').value }) });
+    $('#aiKey').value = ''; aiUi(st);
+  } catch (e) { alert(e.message); }
+};
+
+function renderCheck(r, keepText) {
+  ckMeta = r.meta; lastCheck = r;
+  ckAttrs = r.checklist ? r.checklist.attrs : null;
+  const order = { fail: 0, check: 1, ok: 2, na: 3 };
+  const items = [...r.results].sort((a, b) => order[a.status] - order[b.status]);
+  const label = r.meta.product ? `${r.meta.product} v${r.meta.version}` : (r.meta.file || '');
+  const al = r.results.find(x => x.id === 'allergy');
+  const cl = r.checklist && !r.checklist.missing ? r.checklist : null;
+  const right = `
+    ${r.law_cache_missing ? '<div class="notice">법령 캐시가 없어서 근거 조문을 붙이지 못했어요. 위에서 OC를 입력해 저장하고 "개정 확인·업데이트"를 눌러 주세요. 규칙 검사는 그대로 했어요.</div><br>' : ''}
+    ${cl ? '' : `<div class="counts">
+      <span class="chip fail">부적합 의심 ${r.counts.fail}</span><span class="chip check">확인 필요 ${r.counts.check}</span>
+      <span class="chip ok">적합 ${r.counts.ok}</span><span class="muted">${esc(label)}</span>
+    </div>`}
+    ${r.applied_basis && r.applied_basis.length ? `<p class="hint" style="margin:0 0 10px">적용 기준: ${r.applied_basis.map(b => esc(b.name) + ' (시행 ' + esc(fmtYmd(b.effective)) + ')' + futureTag(b.effective)).join(', ')}</p>` : ''}
+    ${cl ? checklistHtml(cl, label) : items.map(x => `
+      <div class="item ${x.status}">
+        <span class="chip ${x.status}">${x.status_label}</span><span class="t">${esc(x.title)}</span>
+        <div class="d">${esc(x.detail)}</div>
+        ${x.evidence.length ? `<div class="ev">찾은 글자: ${x.evidence.map(e => '「' + esc(e) + '」').join(' ')}</div>` : ''}
+        ${x.basis ? `<div class="basis">근거: <b>${esc(x.basis.law)} ${esc(x.basis.ref)}${x.basis.title ? '(' + esc(x.basis.title) + ')' : ''}</b>
+            <a href="${esc(x.basis.link)}" target="_blank" rel="noopener">원문 보기</a><br>${esc(x.basis.excerpt)}</div>`
+          : (r.law_cache_missing ? '' : `<div class="basis">캐시된 법령에서 '${esc(x.basis_phrases.join(', '))}' 문구를 찾지 못했어요. 법령이 바뀌었을 수 있으니 확인하세요.</div>`)}
+      </div>`).join('')}
+    ${al ? `<details class="manual"><summary>알레르기 유발물질 목록 ${al.allergen_list.length}종 (${al.allergen_source ? esc(al.allergen_source.law + ' ' + al.allergen_source.ref) + '에서 읽음' : '내장 목록'})</summary>
+      <p>${al.allergen_list.map(esc).join(', ')}</p></details>` : ''}
+    ${cl ? '' : `<details class="manual"><summary>자동으로 확인할 수 없는 항목 ${r.manual.length}개 — 사람이 확인해야 해요</summary>
+      <ul>${r.manual.map(m => `<li>${esc(m)}</li>`).join('')}</ul></details>`}
+    <p class="hint">보조 검사 결과예요. 최종 판단은 원문과 담당 부서 확인을 거쳐 주세요.</p>`;
+  if (keepText && $('#ckResults')) { $('#ckResults').innerHTML = right; bindChecklist(); return; }
+  $('#ckBody').className = '';
+  $('#ckBody').innerHTML = `<div class="checkgrid">
+      <div><h2 style="font-size:14px">읽은 글자 <span class="muted" style="font-weight:400">· OCR이 틀린 곳은 고친 뒤 다시 검사하세요</span></h2>
+        <textarea id="ocrText">${esc(r.lines.join('\n'))}</textarea>
+        <div class="row" style="margin-top:8px"><button class="primary" id="btnRecheck">고친 글자로 다시 검사</button></div>
+        ${ocrDiffHtml(r.ocr)}</div>
+      <div id="ckResults">${right}</div></div>`;
+  $('#btnRecheck').onclick = recheck;
+  bindChecklist();
+}
+
+// ----- 업무 매뉴얼 점검표 순서로 보여 주기
+let clFilter = 'all';
+function checklistHtml(cl, label) {
+  const c = { ok: 0, fail: 0, check: 0, na: 0 };
+  cl.groups.forEach(g => g.items.forEach(x => c[x.status]++));
+  const isProd = !!(lastCheck && lastCheck.meta.product);
+  const fm = cl.form || {};
+  const result = c.fail ? '<b style="color:var(--red)">부적합</b>' : c.check ? `확인 중 · 사람 확인 ${c.check}개 남음` : '<b style="color:#15803d">적합</b>';
+  const f = (k, t, n, cls) => `<button class="clf ${cls}${clFilter === k ? ' on' : ''}" data-f="${k}">${t} ${n}</button>`;
+  let section = null;
+  return `
+    <div class="clbox">
+      <div class="row" style="margin:0;justify-content:space-between"><b>제품 특성</b>
+        <span class="hint">${cl.attrs === null ? '아직 지정하지 않았어요. 지정하면 해당 없는 항목이 자동으로 걸러져요.' : '지정됨 · 체크하지 않은 특성의 항목은 "해당 없음"으로 처리해요.'}</span></div>
+      <div class="attrs">${cl.attr_options.map(a => `<label><input type="checkbox" class="attr" value="${a.key}" ${(cl.attrs || []).includes(a.key) ? 'checked' : ''}> ${esc(a.label)}</label>`).join('')}</div>
+      <div class="row" style="margin:6px 0 0"><button class="primary" id="btnAttrs">제품 특성 적용${cl.attrs === null ? '' : ' (다시 검사)'}</button>
+        ${isProd ? '<span class="hint">상품에 저장돼서 다음 버전에도 그대로 쓰여요.</span>' : '<span class="hint">파일 검사는 저장하지 않아요.</span>'}</div>
+    </div>
+    ${isProd ? `<div class="clbox">
+      <div class="row" style="margin:0;justify-content:space-between"><b>점검표 ${esc(label)}</b><span>확인결과: ${result}</span></div>
+      <div class="formgrid">
+        <label>확인자 <input id="fmChecker" value="${esc(fm.checker || '')}"></label>
+        <label>확인일자 <input id="fmDate" type="date" value="${esc(fm.date || new Date().toISOString().slice(0, 10))}"></label>
+        <label>확인구분 <select id="fmKind">${['', '신제품 생산', '제품 리뉴얼', '변경표시사항 적용', '기타'].map(k => `<option ${fm.kind === k ? 'selected' : ''}>${k}</option>`).join('')}</select></label>
+      </div>
+      <label style="display:block;margin-top:6px">변경요청사항 <textarea id="fmRequest" style="min-height:48px;height:48px">${esc(fm.request || '')}</textarea></label>
+      <div class="row" style="margin:6px 0 0"><button id="btnForm">저장</button>
+        <a class="btnlink" id="btnExport" href="/api/checklist/export?product=${encodeURIComponent(lastCheck.meta.product)}&version=${lastCheck.meta.version}">점검표 내보내기 (엑셀용 CSV)</a>
+        <span class="hint" id="fmState"></span></div>
+    </div>` : ''}
+    <div class="counts" id="clFilters">
+      ${f('all', '전체', cl.total, '')}${f('fail', '부적합 의심', c.fail, 'fail')}${f('check', '사람 확인', c.check, 'check')}${f('ok', '적합', c.ok, 'ok')}${f('na', '해당 없음', c.na, 'na')}
+    </div>
+    <p class="hint" style="margin:0 0 10px">업무 매뉴얼 「${esc(cl.source || '')}」의 <b>${esc(cl.name)}</b> 점검표 ${cl.total}개 항목 순서예요. ${cl.auto_items}개는 글자로 자동 판정했어요.
+      판정 기준은 <b>현행 법령</b>이고, 매뉴얼에 적힌 기준은 과거 법령일 수 있어 참고용으로 접어 두었어요.${isProd ? ' 항목마다 직접 판정을 남길 수 있어요.' : ''}</p>
+    <div id="clGroups">
+    ${cl.groups.map(g => {
+      const n = k => g.items.filter(x => x.status === k).length;
+      const head = g.section !== section ? `<h3 class="clsec">${esc(g.section || '공통')}${g.section_note && g.section_note.length ? ` <span class="muted">${g.section_note.map(esc).join(' · ')}</span>` : ''}</h3>` : '';
+      section = g.section;
+      return head + `<details class="clg" ${n('fail') ? 'open' : ''}>
+        <summary><b>${esc(g.name)}</b> <span class="muted">${g.items.length}개</span>
+          ${n('fail') ? `<span class="chip fail">부적합 의심 ${n('fail')}</span>` : ''}${n('check') ? `<span class="chip check">사람 확인 ${n('check')}</span>` : ''}${n('ok') ? `<span class="chip ok">적합 ${n('ok')}</span>` : ''}${n('na') ? `<span class="chip na">해당 없음 ${n('na')}</span>` : ''}</summary>
+        ${g.items.map(x => `
+          <div class="item ${x.status}" data-st="${x.status}" data-id="${esc(x.id)}">
+            <span class="chip ${x.status}">${x.status_label}</span><span class="t">${esc(x.no ? x.no + '. ' : '')}${esc(x.question)}</span>
+            <span class="mode">${esc(x.mode_label)}</span>
+            ${x.human && x.human.status ? `<div class="human">사람이 확인함: <b>${esc(x.status_label)}</b>${x.human.note ? ' — ' + esc(x.human.note) : ''} <span class="muted">(자동 판정: ${esc(x.auto_label)} · ${esc(fmtDate(x.human.time))})</span></div>` : ''}
+            <div class="d">${esc(x.detail)}</div>
+            ${x.evidence.length ? `<div class="ev">찾은 글자: ${x.evidence.map(e => '「' + esc(e) + '」').join(' ')}</div>` : ''}
+            ${x.basis ? `<div class="basis">현행 법령 근거: <b>${esc(x.basis.law)} ${esc(x.basis.ref)}${x.basis.title ? '(' + esc(x.basis.title) + ')' : ''}</b>
+                <a href="${esc(x.basis.link)}" target="_blank" rel="noopener">원문 보기</a><br>${esc(x.basis.excerpt)}</div>`
+              : (x.law_expected && !cl.law_cache_missing ? `<div class="basis">현행 법령에서 이 항목의 근거 문구를 찾지 못했어요. 기준이 바뀌었을 수 있으니 원문을 확인하세요.</div>` : '')}
+            ${x.manual_note.length ? `<details class="mnote"><summary>매뉴얼 메모 (과거 기준일 수 있음)</summary><div>${x.manual_note.map(esc).join('\n')}</div></details>` : ''}
+            ${isProd ? `<div class="vd"><button data-v="ok">적합</button><button data-v="fail">부적합</button><button data-v="na">해당 없음</button>
+              <input class="vnote" placeholder="비고" value="${esc(x.human ? x.human.note : '')}">${x.human ? '<button data-v="">판정 지우기</button>' : ''}</div>` : ''}
+          </div>`).join('')}
+      </details>`; }).join('')}
+    </div>`;
+}
+async function saveVerdict(id, status, note) {
+  const m = lastCheck.meta;
+  await api('/api/checklist/verdict', { method: 'POST', body: JSON.stringify({ product: m.product, version: m.version, item_id: id, status, note }) });
+  const L = { ok: '적합', fail: '부적합 의심', check: '사람 확인', na: '해당 없음' };
+  lastCheck.checklist.groups.forEach(g => g.items.forEach(x => {
+    if (x.id !== id) return;
+    if (status || note) { x.human = { status, note, time: new Date().toISOString() }; x.status = status || x.auto_status; }
+    else { x.human = null; x.status = x.auto_status; }
+    x.status_label = L[x.status];
+  }));
+  const open = [...document.querySelectorAll('#clGroups .clg')].map(g => g.open), y = window.scrollY;
+  renderCheck(lastCheck, true);
+  document.querySelectorAll('#clGroups .clg').forEach((g, i) => { g.open = open[i]; });
+  bindChecklist(); window.scrollTo(0, y);
+}
+function bindChecklist() {
+  const box = $('#clFilters'); if (!box) return;
+  $('#btnAttrs').onclick = () => { ckAttrs = [...document.querySelectorAll('.attr:checked')].map(x => x.value); recheck(); };
+  if ($('#btnForm')) $('#btnForm').onclick = async () => {
+    const data = { checker: $('#fmChecker').value, date: $('#fmDate').value, kind: $('#fmKind').value, request: $('#fmRequest').value };
+    try { await api('/api/checklist/form', { method: 'POST', body: JSON.stringify({ product: lastCheck.meta.product, version: lastCheck.meta.version, data }) });
+      lastCheck.checklist.form = data; $('#fmState').textContent = '저장했어요.'; } catch (e) { alert(e.message); }
+  };
+  document.querySelectorAll('#clGroups .vd button').forEach(b => b.onclick = () => {
+    const it = b.closest('.item');
+    saveVerdict(it.dataset.id, b.dataset.v || null, b.dataset.v ? it.querySelector('.vnote').value : '').catch(e => alert(e.message));
+  });
+  const apply = () => {
+    box.querySelectorAll('.clf').forEach(b => b.classList.toggle('on', b.dataset.f === clFilter));
+    document.querySelectorAll('#clGroups .clg').forEach(g => {
+      let shown = 0;
+      g.querySelectorAll('.item').forEach(i => { const ok = clFilter === 'all' || i.dataset.st === clFilter; i.hidden = !ok; shown += ok ? 1 : 0; });
+      g.hidden = !shown;
+      if (clFilter !== 'all') g.open = true;
+    });
+  };
+  box.querySelectorAll('.clf').forEach(b => b.onclick = () => { clFilter = b.dataset.f; apply(); });
+  apply();
+}
+
+
+// ================= 법령 이력
+function futureTag(ymd) {
+  const today = new Date().toISOString().slice(0, 10).replace(/-/g, '');
+  return ymd && /^\d{8}$/.test(ymd) && ymd > today
+    ? ' <span class="chip check" title="법제처가 알려준 시행일이 아직 오지 않았어요. 고시는 조항마다 시행일이 다를 수 있으니, 지금 적용되는 조항인지 원문의 부칙을 확인하세요.">시행 예정 포함</span>' : '';
+}
+function setBadge(n) { const b = $('#recheckBadge'); b.hidden = !n; b.textContent = n || ''; }
+const CHG = { changed: '바뀜', added: '추가', removed: '삭제' };
+const SRC = { version: '등록 이미지', upload: '파일', text: '글자 수정', recheck: '재검사' };
+let TL = [];
+function wordDiff(a, b) {
+  const A = (a || '').split(/(\s+)/), B = (b || '').split(/(\s+)/), n = A.length, m = B.length;
+  if (n * m > 600000) return [esc(a || ''), esc(b || '')];
+  const dp = Array.from({ length: n + 1 }, () => new Uint16Array(m + 1));
+  for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--)
+    dp[i][j] = A[i] === B[j] ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1]);
+  let i = 0, j = 0, ha = '', hb = '';
+  while (i < n || j < m) {
+    if (i < n && j < m && A[i] === B[j]) { ha += esc(A[i]); hb += esc(B[j]); i++; j++; }
+    else if (j < m && (i >= n || dp[i][j + 1] >= dp[i + 1][j])) { hb += /^\s+$/.test(B[j]) ? B[j] : `<ins>${esc(B[j])}</ins>`; j++; }
+    else { ha += /^\s+$/.test(A[i]) ? A[i] : `<del>${esc(A[i])}</del>`; i++; }
+  }
+  return [ha, hb];
+}
+async function loadDerived() {
+  let r; try { r = await api('/api/law/derived'); } catch (e) { $('#derived').textContent = e.message; return; }
+  $('#derived').className = '';
+  $('#derived').innerHTML = `<table class="ltable"><thead><tr><th>기준</th><th>지금 값</th><th>읽은 곳</th><th>쓰는 검사</th></tr></thead><tbody>${r.items.map(d => {
+    const src = d.source ? `<b>${esc(d.source.law)} ${esc(d.source.ref)}</b><br><span class="muted">시행 ${esc(fmtYmd(d.source.effective))}</span>${futureTag(d.source.effective)}${d.source.link ? ` <a href="${esc(d.source.link)}" target="_blank" rel="noopener">원문 보기</a>` : ''}`
+      : '<b style="color:var(--red)">법령에서 읽지 못함 · 내장값 사용</b>';
+    return `<tr><td><b>${esc(d.title)}</b></td>
+      <td><details><summary>${esc(d.summary)}</summary><div style="font-size:12px;max-height:180px;overflow:auto;margin-top:4px">${d.values.map(esc).join(' · ')}</div></details>
+        ${d.note ? `<div class="muted" style="font-size:12px">${esc(d.note)}</div>` : ''}</td>
+      <td>${src}</td><td class="muted" style="font-size:12px">${esc(d.used_by)}</td></tr>`; }).join('')}</tbody></table>`;
+}
+async function initLaw() {
+  loadRechecks(); loadDerived(); loadTimeline(); loadLog(); loadCheckHistory();
+}
+async function loadRechecks() {
+  const rs = await api('/api/law/rechecks');
+  setBadge(rs.length);
+  $('#recheckBody').className = rs.length ? '' : 'muted';
+  $('#recheckBody').innerHTML = rs.length ? `
+    <table class="ltable"><thead><tr><th>상품</th><th>버전</th><th>마지막 검사</th><th>그때 결과</th><th>바뀐 법령</th></tr></thead><tbody>
+    ${rs.map(r => `<tr><td>${esc(r.product)}</td><td>v${r.version}</td><td>${esc(fmtDate(r.last_check))}</td>
+      <td>부적합 의심 ${r.fail}</td><td>${r.stale_laws.map(esc).join(', ')}</td></tr>`).join('')}</tbody></table>
+    <div class="row"><button class="primary" id="btnRecheckAll">현행 법령으로 모두 재검사</button>
+    <span class="hint">마지막 검사에 쓴 글자(직접 고친 글자 포함)로 다시 검사해요.</span></div><div id="recheckResult"></div>`
+    : '재검사할 상품이 없어요. 모든 검사 기록이 현행 법령 기준이에요.';
+  if (rs.length) $('#btnRecheckAll').onclick = recheckAll;
+}
+async function recheckAll() {
+  const b = $('#btnRecheckAll'); b.disabled = true; b.innerHTML = '<span class="spin"></span>재검사 중…';
+  try {
+    const out = await api('/api/law/recheck-all', { method: 'POST' });
+    const html = out.map(o => `<div class="item ${o.fail_after > o.fail_before ? 'fail' : 'ok'}"><span class="t">${esc(o.product)} v${o.version}</span>
+      · 부적합 의심 ${o.fail_before} → ${o.fail_after}
+      ${o.changed.length ? '<div class="d">' + o.changed.map(c => `${esc(c.title)}: ${esc(c.before)} → <b>${esc(c.after)}</b>`).join('<br>') + '</div>' : '<div class="d muted">결과가 달라진 항목 없음</div>'}</div>`).join('');
+    await loadRechecks();
+    $('#recheckBody').insertAdjacentHTML('beforeend', `<h2 style="font-size:14px;margin-top:12px">방금 재검사한 결과</h2>${html}`);
+    loadCheckHistory();
+  } catch (e) { alert(e.message); b.disabled = false; }
+}
+async function loadTimeline() {
+  TL = await api('/api/law/timeline');
+  if (!TL.length) { $('#timeline').innerHTML = '아직 받은 법령이 없어요. "표시사항 검사" 탭에서 OC를 입력하고 개정 확인을 눌러 주세요.'; $('#compareCard').hidden = true; return; }
+  $('#compareCard').hidden = false;
+  const groups = {};
+  TL.forEach(v => (groups[v.key] = groups[v.key] || []).push(v));
+  $('#timeline').className = '';
+  $('#timeline').innerHTML = Object.values(groups).map(vs => `
+    <div class="tl-law"><h3>${esc(vs[0].name)}</h3>
+    <table class="ltable"><thead><tr><th>시행일</th><th>구분</th><th>일련번호</th><th>받은 날</th><th>조문·별표</th><th>직전 대비</th><th></th></tr></thead><tbody>
+    ${vs.map((v, i) => `<tr><td>${esc(fmtYmd(v.effective))} ${v.is_current ? '<span class="cur">현행</span>' : ''}${futureTag(v.effective)}</td>
+      <td>${esc(v.revision || '')}</td><td>${esc(v.serial)}</td><td>${esc(fmtDate(v.fetched_at))}</td><td>${v.segments}개</td>
+      <td>${vs[i + 1] ? `바뀜 ${v.n_changed} · 추가 ${v.n_added} · 삭제 ${v.n_removed}` : '<span class="muted">처음 받은 버전</span>'}</td>
+      <td>${vs[i + 1] ? `<button data-cmp="${v.key}|${vs[i + 1].id}|${v.id}">비교</button>` : ''}</td></tr>`).join('')}
+    </tbody></table></div>`).join('');
+  $('#timeline').querySelectorAll('[data-cmp]').forEach(b => b.onclick = () => {
+    const [k, a, c] = b.dataset.cmp.split('|'); setCmp(k, a, c); runCompare();
+  });
+  const laws = Object.values(groups);
+  $('#cmpLaw').innerHTML = laws.map(vs => `<option value="${vs[0].key}">${esc(vs[0].name)}</option>`).join('');
+  $('#cmpLaw').onchange = () => setCmp($('#cmpLaw').value);
+  const multi = laws.find(vs => vs.length > 1);
+  setCmp((multi || laws[0])[0].key);
+}
+function setCmp(key, a, b) {
+  $('#cmpLaw').value = key;
+  const vs = TL.filter(v => v.key === key);
+  const opts = vs.map(v => `<option value="${v.id}">시행 ${esc(fmtYmd(v.effective))}${v.is_current ? ' (현행)' : ''} · ${esc(v.serial)}</option>`).join('');
+  $('#cmpA').innerHTML = $('#cmpB').innerHTML = opts;
+  $('#cmpB').value = b || vs[0].id;
+  $('#cmpA').value = a || (vs[1] || vs[0]).id;
+}
+async function runCompare() {
+  const a = $('#cmpA').value, b = $('#cmpB').value;
+  if (a === b) { $('#cmpBody').innerHTML = '<p class="muted">서로 다른 두 버전을 골라 주세요.</p>'; return; }
+  const r = await api(`/api/law/compare?a=${a}&b=${b}`);
+  const key = $('#cmpLaw').value;
+  $('#cmpBody').innerHTML = `<p class="muted" style="margin:0 0 10px">시행 ${esc(fmtYmd(r.from.effective))} → ${esc(fmtYmd(r.to.effective))} · 바뀐 조문 ${r.changes.length}개</p>` +
+    (r.changes.length ? r.changes.map(c => {
+      const [ha, hb] = wordDiff(c.old_text, c.new_text);
+      return `<div class="chg"><div class="h"><span class="chip ${c.change === 'removed' ? 'fail' : c.change === 'added' ? 'ok' : 'check'}">${CHG[c.change]}</span>${esc(c.akey)}${c.title ? '(' + esc(c.title) + ')' : ''}
+        <a data-art="${esc(key)}|${esc(c.akey)}">이 조문의 전체 이력</a></div>
+        <div class="twocol"><div><div class="lab">이전</div>${c.old_text == null ? '<i class="muted">없음</i>' : ha}</div>
+        <div><div class="lab">이후</div>${c.new_text == null ? '<i class="muted">없음</i>' : hb}</div></div></div>`;
+    }).join('') : '<p class="muted">두 버전의 조문이 같아요.</p>');
+  $('#cmpBody').querySelectorAll('[data-art]').forEach(x => x.onclick = () => showArticle(...x.dataset.art.split('|')));
+  $('#compareCard').scrollIntoView({ behavior: 'smooth' });
+}
+$('#btnCmp').onclick = runCompare;
+async function showArticle(key, akey) {
+  const hs = await api(`/api/law/article?key=${encodeURIComponent(key)}&akey=${encodeURIComponent(akey)}`);
+  const name = (TL.find(v => v.key === key) || {}).name || '';
+  $('#articleCard').hidden = false;
+  $('#artTitle').textContent = `${name} ${akey} — 버전별 이력`;
+  let prev = null;
+  $('#artBody').innerHTML = hs.map(h => {
+    const [, hb] = prev && h.text ? wordDiff(prev, h.text) : [null, esc(h.text || '')];
+    if (h.text) prev = h.text;
+    return `<div class="chg"><div class="h">시행 ${esc(fmtYmd(h.effective))} ${h.is_current ? '<span class="cur">현행</span>' : ''}
+      <span class="chip ${h.status === '변경' ? 'check' : h.status === '없음' ? 'na' : 'ok'}" style="margin-left:6px">${esc(h.status)}</span></div>
+      <div style="white-space:pre-wrap;font-size:13px;line-height:1.6">${h.text == null ? '<i class="muted">이 버전에는 없는 조문이에요</i>' : hb}</div></div>`;
+  }).join('');
+  $('#articleCard').scrollIntoView({ behavior: 'smooth' });
+}
+$('#btnArtClose').onclick = () => { $('#articleCard').hidden = true; };
+async function loadCheckHistory() {
+  const rows = await api('/api/law/checks');
+  $('#ckHistRows').innerHTML = rows.length ? rows.map(r => `<tr><td>${esc(fmtDate(r.time))}</td>
+    <td>${r.product ? esc(r.product) + ' v' + r.version : esc(r.file || '')}</td><td>${SRC[r.source] || esc(r.source)}</td>
+    <td style="font-size:12px">${r.law_versions.map(l => esc(l.name.replace('식품 등의 표시ㆍ광고에 관한 법률', '표시광고법')) + ' ' + esc(fmtYmd(l.effective))).join('<br>') || '<span class="muted">법령 캐시 없음</span>'}</td>
+    <td>${r.fail}</td><td>${r.need_check}</td><td>${r.ok}</td></tr>`).join('')
+    : '<tr><td colspan="7" class="muted">아직 검사 기록이 없어요.</td></tr>';
+}
+
+// ================= 시작
+// ui.html 을 파일로 직접 열면(file://) 실제 기능을 하는 툴 서버를 찾아 그 주소로 넘어가요.
+const SERVED = location.protocol === 'http:' || location.protocol === 'https:';
+async function findServer() {
+  for (let port = 8765; port < 8785; port++) {
+    try {
+      const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 700);
+      const r = await fetch(`http://127.0.0.1:${port}/api/ping`, { signal: ctl.signal, cache: 'no-store' });
+      clearTimeout(t);
+      if ((await r.json()).app === 'label-tool') return `http://127.0.0.1:${port}/`;
+    } catch (e) { /* 이 포트엔 없음 */ }
+  }
+  return null;
+}
+async function connectFromFile() {
+  $('#fileMode').hidden = false;
+  const url = await findServer();
+  if (url) { $('#fmMsg').textContent = '툴을 찾았어요. 연결하는 중…'; location.replace(url); return; }
+  $('#fmMsg').innerHTML = '툴이 꺼져 있어요. 아래 방법으로 켜면 <b>이 화면이 자동으로 넘어가요.</b>';
+  setTimeout(connectFromFile, 2000);
+}
+if (SERVED) { loadProducts().then(() => { if (products.length) selectProduct(products[0].product); }); api('/api/law/rechecks').then(r => setBadge(r.length)).catch(() => {}); }
+else connectFromFile();
+</script>
+</body>
+</html>
