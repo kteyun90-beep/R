@@ -441,14 +441,15 @@ def md_item_hits(name, text="", data=None):
 
 
 def md_item_status(hits, misleading, answer, marked):
-    """(값, 이유). 후보도 효능 문구도 없으면 '품목아님'. 있으면 AI 답으로 정하고, 답이 없거나 애매하면 확인 불가."""
-    if not hits and not misleading:
+    """(값, 이유). 품목 후보가 없으면 '품목아님'(효능 문구가 있어도 통과, 코멘트만 남김).
+    후보가 있으면 AI 답으로 정하고, 답이 없거나 애매하면 확인 불가."""
+    if not hits:
         return "품목아님", ""
     if answer == "MEDICAL":
         return ("품목_표시있음" if marked else "품목_표시없음"), ""
     if answer == "OTHER":
         return "품목아님", ""
-    what = f"후보: {', '.join(hits)}" if hits else "효능 문구가 있음"
+    what = f"후보: {', '.join(hits)}"
     if answer == "UNSURE":
         return None, f"의료기기 품목인지 애매함 ({what})"
     return None, f"의료기기 품목 여부를 AI에게 확인하지 못함 ({what})"
@@ -460,6 +461,113 @@ def parse_md_answer(text):
         if k in t:
             return k
     return None
+
+
+# ---- DG/TG 품목표 (rules/dgtg_items.json) ----
+DGTG_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "rules", "dgtg_items.json")
+_DGTG = {}
+
+
+def load_dgtg(path=None):
+    key = path or DGTG_PATH
+    if key not in _DGTG:
+        try:
+            with open(key, encoding="utf-8") as f:
+                _DGTG[key] = json.load(f)
+        except (OSError, ValueError):
+            _DGTG[key] = {}
+    return _DGTG[key]
+
+
+def _scrub(text, table):
+    text = str(text or "")
+    for w in table.get("ignore") or []:
+        text = text.replace(w, " ")
+    return text
+
+
+def _row_hit(row, key):
+    flat = key.replace(" ", "")
+    return next((w for w in row.get("words") or [] if w in key or w.replace(" ", "") in flat), "")
+
+
+def dgtg_lookup(item, name="", text="", table=None):
+    """품목표로 위험물 처리와 TG 대상 여부를 정한다.
+    item: 상품 파악 AI가 고른 품목명(없으면 None). 품목 처리는 품목명 기준이고, 등록불가 단어와 TG 지정 품목은 상품명도 본다.
+    → {"kind": DROP | APPROVE | DG | HOLD | None(표에 없음), "tg": bool, "why": 설명}"""
+    t = table if table is not None else load_dgtg()
+    if not t:
+        return {"kind": None, "tg": False, "why": "품목표 없음"}
+    item_s, name_s = _scrub(item, t), _scrub(name, t)
+    ctx_s = _scrub(f"{name} {text}", t)
+    out = {"kind": None, "tg": False, "why": ""}
+
+    def blocked(row):
+        return next((w for w in row.get("unless") or [] if w in ctx_s), "")
+
+    for row in t.get("drop") or []:
+        for key in (item_s, name_s):
+            w = key.strip() and _row_hit(row, key)
+            if w and not blocked(row):
+                out.update(kind="DROP", why=f"품목표 '검수 없이 등록불가' ({row['group']}: {w})")
+                break
+        if out["kind"]:
+            break
+    if not out["kind"] and item_s.strip():
+        for row in t.get("approve") or []:
+            w = _row_hit(row, item_s) or _row_hit(row, name_s)
+            if not w:
+                continue
+            b = blocked(row)
+            if b:
+                out["why"] = f"'{w}'이지만 '{b}' 표기가 있어 승인 품목에서 제외 → DG 검수"
+                break
+            need = [n for n in row.get("need") or [] if n not in ctx_s]
+            if need:
+                out.update(kind="HOLD", why=f"'{w}': {row.get('note') or '조건 확인 필요'} (확인 못 함: {', '.join(need)})")
+                break
+            out.update(kind="APPROVE", why=f"품목표 '검수 없이 승인' ({row['group']}: {w})")
+            break
+        if not out["kind"]:
+            row = next((r for r in t.get("dg") or [] if _row_hit(r, item_s)), None)
+            out["kind"] = "DG"
+            if row:
+                out["why"] = (out["why"] + " / " if out["why"] else "") + f"품목표 'DG 검수' ({row['group']}: {_row_hit(row, item_s)})"
+            else:
+                out["why"] = (out["why"] + " / " if out["why"] else "") + f"품목표에 없는 품목 '{item}' → DG 검수"
+    if out["kind"] not in ("DROP", "APPROVE"):
+        for row in t.get("tg") or []:
+            w = _row_hit(row, item_s) if item_s.strip() else ""
+            w = w or _row_hit(row, name_s)
+            if w and not blocked(row):
+                out["tg"] = True
+                out["why"] = (out["why"] + " / " if out["why"] else "") + f"TG 지정 품목 ({row['group']}: {w})"
+                break
+    return out
+
+
+# ---- 보관방법 문장 가려내기: 사용법·금지문·개봉 후는 보관방법이 아니다 ----
+STORAGE_WORD_RE = re.compile(r"보관|저장|유통|보존")
+COLD_WORD_RE = re.compile(r"냉장|냉동|-\s*\d+\s*(℃|도|°)")
+USAGE_RE = re.compile(r"넣(으면|어|고|은|는)|얼려|얼린|얼리면|놀이|가지고\s*놀|놀\s*수|찜질|\d+\s*(분|시간)\s*(정도|동안|후)?|사용\s*(하|해|법|방법|시|전)|재미")
+NEG_COLD_RE = re.compile(r"(냉장|냉동)\s*(실|고)?\s*(보관|보존)?\s*(은|을|하지|금지|불가|마시|마세요|피해|삼가|하면\s*안)")
+AFTER_OPEN_RE = re.compile(r"개봉\s*(후|뒤|하신\s*후)|조리\s*후|해동\s*후")
+# 화장품 고시라도 향 제품은 위험물 검수 대상으로 둔다 (업무 확인: 카 디퓨저 사례)
+FRAGRANCE_ITEMS = ("방향제", "디퓨저", "섬유향수", "탈취제", "향료원액", "향료 원액", "캔들", "양초", "향초", "아로마초")
+
+
+def storage_not_rule(text):
+    """보관방법 후보 문장이 실제 보관 지시가 아니면 그 이유, 맞으면 ''."""
+    t = str(text or "")
+    if not COLD_WORD_RE.search(t):
+        return ""
+    if NEG_COLD_RE.search(t):
+        return "냉장·냉동 금지 문구"
+    if AFTER_OPEN_RE.search(t):
+        return "개봉 후·조리 후 문구"
+    if not STORAGE_WORD_RE.search(t) and USAGE_RE.search(t):
+        return "사용법 문구"
+    return ""
 
 
 def component_watch(name, text, facts, cfg=None):
@@ -926,6 +1034,24 @@ class Legacy:
         graph = sorted({f for f in fails[mark:] if f.startswith("그래프DB")})
         if graph:
             failed["graph"] = "그래프 DB 조회 실패 (" + ", ".join(graph) + ")"
+        notes = out.setdefault("legacy", {}) if isinstance(out.get("legacy"), dict) else {}
+        # 화장품 고시라서 위험물에서 빠졌어도 향 제품(방향제·디퓨저 등)은 위험물 검수 대상으로 되돌린다
+        for i, c in enumerate(list(categories)):
+            if c[0] == "_dg_exempt" and str(c[1]).startswith("화장품DG제외:"):
+                item = str(c[1]).split("|", 1)[-1].split("→")[0].strip()
+                if any(w in item for w in FRAGRANCE_ITEMS):
+                    categories[i] = ("DG/TG", f"dg_match:{item}")
+                    notes["cosmetic_fragrance"] = f"화장품 고시이지만 향 제품({item})이라 위험물 검수"
+        # 사용법·금지문·개봉 후 문구로만 붙은 냉장냉동 분류는 뺀다 (예: '냉동실에 넣으면 더 재미있게')
+        cold_dropped = []
+        for c in list(categories):
+            if c[0] == "냉장냉동" and str(c[1]).startswith("vision_storage:"):
+                why = storage_not_rule(str(c[1])[15:])
+                if why:
+                    categories.remove(c)
+                    cold_dropped.append(f"{str(c[1])[15:]} ({why})")
+        if cold_dropped:
+            notes["storage_ignored"] = "보관방법으로 보지 않음: " + "; ".join(cold_dropped)
         # 먹는 반려동물용은 비식품이지만 보관방법은 확인해야 한다 → 냉장냉동 검수 대상으로 넣는다
         pet_edible = understanding.get("_pet_edible", "")
         if pet_edible and not any(c[0] == "냉장냉동" for c in categories):
@@ -938,6 +1064,11 @@ class Legacy:
             mark = len(fails)
             src = self.storage.extract_storage_sources(viid, s3_data, vision_data, self.doc_parse,
                                                        understanding.get("product_type", ""))
+            for k, v in list((src or {}).items()):
+                why = storage_not_rule((v or {}).get("text")) if isinstance(v, dict) else ""
+                if why:
+                    src[k] = None
+                    notes["storage_ignored"] = (notes.get("storage_ignored", "보관방법으로 보지 않음:") + f" {v.get('text')} ({why})")[:300]
             storage_comparison = self.storage.compare_storage_sources(src, is_food=understanding.get("is_food", True))
             if len(fails) > mark:
                 failed["storage"] = "보관방법 분류 중 외부 호출 실패"
@@ -990,7 +1121,7 @@ class Legacy:
             self.fill_spray(vision_pairs)
         legacy["spray"] = [{k: x.get(k) for k in ("aerosol_can", "spray_device", "gas_marking", "spray_confidence") if k in x}
                            for x in parsed] if hpg_reasons else []
-        out["legacy"] = legacy
+        out["legacy"] = {**(out.get("legacy") or {}), **legacy}
 
         return {"name": name, "notices": notices, "tags": tags, "s3": s3_data, "ctx": ctx,
                 "categories": categories, "cats": cat_names, "vision": parsed, "vision_text": vision_text,
@@ -1044,11 +1175,13 @@ class Legacy:
         md_text = watch_text(md_pairs, env["tags"])
         md_hits = md_item_hits(env["name"], md_text)
         put("gate_MDI", bool(md_hits))
-        md_ans = self.md_item_answer(env["name"], md_text, md_hits) if (md_hits or ctx["has_misleading"]) else None
+        md_ans = self.md_item_answer(env["name"], md_text, md_hits) if md_hits else None
         md_marked = bool(ctx["has_md_label"] or ctx["md_confirmed"] or MD_MARK_RE.search(env["notices"]))
         put("md_item_status", *md_item_status(md_hits, ctx["has_misleading"], md_ans, md_marked))
-        if md_hits or ctx["has_misleading"]:
+        if md_hits:
             out.setdefault("legacy", {})["md_item"] = {"hits": md_hits, "answer": md_ans or "답 없음", "marked": md_marked}
+        elif ctx["has_misleading"]:
+            out.setdefault("legacy", {})["md_note"] = "의료기기 광고문구 포함 (의료기기 품목 목록에 없어 통과)"
         positive("gate_CF", "냉장냉동" in cats, {"understand", "vision"})
         # 분류가 '도구/빈 용기/화장품 등이라 대상 아님'으로 명시한 경우는 이미지가 덜 읽혔어도 대상 아님으로 확정한다
         dg_ruled_out = any(c in cats for c in ("_dg_no_hazard", "_dg_tool", "_dg_exempt"))
@@ -1067,10 +1200,15 @@ class Legacy:
             put(oos_key(row), *oos_status(row, env["name"], f"{blob} {env['tags']}", bool(HAZARD_RE.search(blob)),
                                           failed.get("vision", "")))
         tg_settled = dg_ruled_out or "_dg_approve" in cats or "DG/TG_DROP" in cats
+        # 품목표: TG는 지정 품목(유성페인트류, 자동차용품, 붕산·붕사, 자동차·오토바이 배터리)만 검사한다
+        dgtg = dgtg_lookup(ctx["dg_tg_match"], env["name"], f"{blob} {env['tags']}")
+        if dgtg["why"]:
+            out.setdefault("legacy", {})["dgtg"] = dgtg["why"]
         # 위험물 트리는 품목명(dg_tg_match)이 없으면 '대상 품목 아님 → 등록가능'으로 끝난다. 이미지 글자의 단어만으로
         # 붙은 DG/TG 분류(예: '접착제 없이 부착')에서 유해물질 쪽만 서류를 요구하면 앞뒤가 맞지 않으므로 같은 기준을 쓴다.
-        positive("gate_TG", "DG/TG" in cats and ctx["dg_tg_match"] is not None,
-                 set() if tg_settled else {"understand", "vision"})
+        # 품목명이 정해졌으면 TG 여부는 품목표로 확정된다 (이미지를 덜 읽었어도 바뀌지 않음)
+        positive("gate_TG", dgtg["tg"] and not dg_ruled_out,
+                 set() if (tg_settled or ctx["dg_tg_match"] is not None) else {"understand"})
         positive("gate_HPG_CERT", any(p.get("doc_type") == "고압가스확인서" for p in env["docs"]), {"docs"})
         if sanction_hit or origin or label_origins or vision_ok:
             put("gate_SC", bool(sanction_hit))
@@ -1129,6 +1267,12 @@ class Legacy:
         def dg_verdict():
             if ctx["dg_tg_match"] is None and "DG/TG" not in cats:
                 return SKIP, ""
+            # 품목표에 있는 품목은 품목표가 정한다 (기존 그래프DB 값보다 우선)
+            kind = {"DROP": "DROP", "APPROVE": "APPROVE", "DG": "REJECT"}.get(dgtg["kind"])
+            if dgtg["kind"] == "HOLD":
+                return None, dgtg["why"]
+            if kind and ctx["dg_tg_match"] is not None:
+                return kind, ""
             if bad({"graph"}):
                 return None, failed["graph"] + ". 기존 엔진은 이때 REJECT로 가정"
             return ctx.get("dg_verdict"), "기존 엔진이 판정값을 만들지 않음"
@@ -1178,7 +1322,10 @@ class Legacy:
         def cas_tg_result():
             msds = [p for p in env["docs"] if p.get("doc_type") == "MSDS"]
             if not msds:
-                return None, bad({"docs"}) or "MSDS 없음"
+                if bad({"docs"}):
+                    return None, bad({"docs"})
+                # 'MSDS 요청' 반려는 TG 지정 품목으로 확정됐을 때만. 품목을 모르면 확인 불가로 둔다
+                return ("MSDS없음", "") if facts.get("gate_TG") is True else (None, "MSDS 없음 (TG 지정 품목인지 확정 못 함)")
             if not self.keco_ok:
                 return None, "규제물질 DB를 불러오지 못함"
             if not any(p.get("cas_numbers") for p in msds):

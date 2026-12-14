@@ -50,6 +50,11 @@ def legacy_reasons(product):
             name, why = m.group(1), m.group(2)
         for cid in LEGACY_TO_CHECK.get(name, ()):
             out.setdefault(cid, []).append(why)
+    dgtg = (product.get("legacy") or {}).get("dgtg")
+    if dgtg:
+        out.setdefault("DG_ROOT", []).append(dgtg)
+        if "TG" in dgtg:
+            out.setdefault("TG_ROOT", []).append(dgtg)
     md = (product.get("legacy") or {}).get("md_item") or {}
     if md:
         out.setdefault("ML_ROOT", []).append(
@@ -76,9 +81,10 @@ def summarize(result, product=None):
                   for c in result.get("checks") or [] if c.get("exempt")]
         on = [c.get("name") for c in result.get("checks") or [] if c.get("verdict") not in ("NA", None)]
         parts = exempt or ["대상 유형 모두 통과: " + ", ".join(on) if on else "대상 유형 없음"]
-    note = ((product or {}).get("legacy") or {}).get("sdp_note")
-    if note:
-        parts.append(note)
+    for k in ("sdp_note", "md_note"):
+        note = ((product or {}).get("legacy") or {}).get(k)
+        if note:
+            parts.append(note)
     reason = _cut(" / ".join(dict.fromkeys(parts)), MAX_ALL)
 
     leg = legacy_reasons(product or {})
@@ -129,10 +135,15 @@ def build_rows(results, products=None, workers=None):
         row = {"VIID": pid, "상품명": (p.get("text") or {}).get("name", ""), "새엔진": r.get("final", ""),
                "판정 이유": reason, "대상 근거": basis}
         row.update({cid: by.get(cid, "") for cid in check_ids})
+        lv = (p.get("legacy") or {}).get("verdict")
+        lverdict, lreason = (str(lv[0]).upper(), _cut(lv[1] if len(lv) > 1 else "", 120)) if isinstance(lv, list) and lv else ("", str(lv or ""))
         row.update({"작업자": wv, "작업자 사유": w.get("reason", ""),
-                    "일치": ("O" if wv == r.get("final") else "X") if wv else ""})
+                    "일치": ("O" if wv == r.get("final") else "X") if wv else "",
+                    "기존 엔진": lverdict, "기존 엔진 사유": lreason,
+                    "기존 일치": ("O" if wv == lverdict else "X") if wv and lverdict else ""})
         rows.append(row)
-    fields = ["VIID", "상품명", "새엔진", "판정 이유", "대상 근거"] + check_ids + ["작업자", "작업자 사유", "일치"]
+    fields = (["VIID", "상품명", "새엔진", "판정 이유", "대상 근거"] + check_ids
+              + ["작업자", "작업자 사유", "일치", "기존 엔진", "기존 엔진 사유", "기존 일치"])
     return fields, rows
 
 
@@ -183,10 +194,10 @@ def write(path, fields, rows):
             color = fill.get(str(cell.value or ""))
             if color:
                 cell.fill = PatternFill("solid", fgColor=color)
-    widths = {"VIID": 14, "상품명": 40, "새엔진": 10, "판정 이유": 70, "대상 근거": 45, "작업자 사유": 30}
+    widths = {"VIID": 14, "상품명": 40, "새엔진": 10, "판정 이유": 70, "대상 근거": 45, "작업자 사유": 30, "기존 엔진 사유": 45}
     for i, k in enumerate(fields, 1):
         ws.column_dimensions[openpyxl.utils.get_column_letter(i)].width = widths.get(k, 11)
-        if k in ("판정 이유", "대상 근거", "작업자 사유"):
+        if k in ("판정 이유", "대상 근거", "작업자 사유", "기존 엔진 사유"):
             for row in ws.iter_rows(min_row=2, min_col=i, max_col=i):
                 row[0].alignment = Alignment(wrap_text=True, vertical="top")
     ws.freeze_panes = "D2"

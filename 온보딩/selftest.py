@@ -331,13 +331,13 @@ with tempfile.TemporaryDirectory() as d:
     _w = cmp.load_workers(os.path.join(d, "w.csv"), _al)
 check("18 작업자 표기 통일", list(_w) == ["1234567890"] and (_w["1234567890"]["verdict"], _w["1234567890"]["checks"]) == ("REJECT", {"DG_ROOT"}), _w)
 
-# 19. 유해물질(TG)은 검수 대상 품목만. '검수 불필요' 품목은 MSDS가 없다고 HOLD하지 않는다
+# 19. 유해물질(TG)은 품목표의 TG 지정 품목만. '검수 불필요' 품목은 MSDS가 없다고 HOLD하지 않는다
 with tempfile.TemporaryDirectory() as d:
     _leg = lb.Legacy(os.path.join(HERE, "tests", "fake_engine"), d, allow_api=True)
     _p7, _p1 = _leg.product({"viid": "7"}, SPEC), _leg.product({"viid": "1"}, SPEC)
 check("19 검수 불필요 품목: DG 신호는 있고 TG 대상은 아님", _p7["facts"].get("gate_DG") is True
       and _p7["facts"].get("gate_TG") is False and _p7["facts"].get("dg_verdict") == "APPROVE", _p7["facts"])
-check("19 검수 대상 품목은 TG 대상", _p1["facts"].get("gate_TG") is True, _p1["facts"])
+check("19 방향제는 DG 검수 대상이지만 TG 지정 품목이 아님 (품목표)", _p1["facts"].get("gate_DG") is True and _p1["facts"].get("gate_TG") is False, _p1["facts"])
 
 # 20. 도장 도구: LLM이 도료로 잘못 잡아도 도구로 걸러 낸다. 내용물이 함께 오면 걸러 내지 않는다
 _oos = {r["id"]: r for r in lb.load_out_of_scope()}
@@ -464,6 +464,8 @@ _why, _basis = rp.summarize(_res1, {"legacy": {"categories": ["DG/TG(vision_dg:�
 check("25 결과표: 이유는 짧은 문장, 근거는 기존 엔진 분류", _why == "유해화학물질 (TG): MSDS §3 CAS번호 조회 확인 필요 (MSDS 없음)"
       and "vision_dg:접착제" in _basis, (_why, _basis))
 _f, _rows = rp.build_rows({"1": _res1}, {}, {"1": {"verdict": "APPROVE", "reason": "대상아님"}})
+_f2, _rows2 = rp.build_rows({"1": _res1}, {"1": {"legacy": {"verdict": ["APPROVE", "비대상", "PASS"]}}}, {"1": {"verdict": "APPROVE"}})
+check("25 결과표: 기존 엔진 판정과 일치", _rows2[0]["기존 엔진"] == "APPROVE" and _rows2[0]["기존 일치"] == "O" and _f2[-3:] == ["기존 엔진", "기존 엔진 사유", "기존 일치"], _rows2)
 check("25 결과표: 열 구성과 일치 표시", _f[:5] == ["VIID", "상품명", "새엔진", "판정 이유", "대상 근거"] and _rows[0]["일치"] == "X"
       and _rows[0]["TG_ROOT"] == "HOLD", _rows)
 
@@ -477,9 +479,9 @@ check("25 품목 후보: 일상 단어·품목명 그대로·무관한 상품", 
 check("25 품목 판단 세 갈래", lb.md_item_status([], False, None, False) == ("품목아님", "")
       and lb.md_item_status(["보호대"], False, "MEDICAL", False)[0] == "품목_표시없음"
       and lb.md_item_status(["보호대"], False, "MEDICAL", True)[0] == "품목_표시있음"
-      and lb.md_item_status([], True, "OTHER", False)[0] == "품목아님"
+      and lb.md_item_status([], True, "MEDICAL", False)[0] == "품목아님"
       and lb.md_item_status(["보호대"], False, "UNSURE", False)[0] is None
-      and lb.md_item_status([], True, None, False)[0] is None and lb.parse_md_answer(" medical. ") == "MEDICAL")
+      and lb.md_item_status(["보호대"], True, None, False)[0] is None and lb.parse_md_answer(" medical. ") == "MEDICAL")
 _mc = rp.mismatch_causes({"1": _res1, "2": dict(_res1, id="2")}, {"1": {"verdict": "APPROVE"}, "2": {"verdict": "APPROVE"}})
 check("25 불일치 원인별 집계", _mc and _mc[0][0] == 2 and "유해화학물질" in _mc[0][1] and "확인 필요" in _mc[0][1], _mc)
 _cl = pi.build({"name": "여성 니트 가디건", "notices": {"소재": "면"}, "image_texts": ["100% COTTON"], "images_total": 1, "images_read": 1,
@@ -488,6 +490,37 @@ _dt = pi.build({"name": "주방 세정제", "notices": {"품명": "세정제"}, 
                 "understand": {"product_type": "세정제", "dg_tg_match": "세정제"}})
 check("25 한글 상세가 없을 때: 대상 유형이 없으면 통과, 대상이면 국문 SDP 요청",
       _cl["facts"].get("sdp_quality") == "정상" and _dt["facts"].get("sdp_quality") == "SDP부족", (_cl["facts"].get("sdp_quality"), _dt["facts"].get("sdp_quality")))
+
+# 25-5. DG/TG 품목표
+_L = lb.dgtg_lookup
+check("25 품목표: 검수 대상 품목은 DG, TG 지정 품목만 TG", _L("방향제", "차량용 방향제")["kind"] == "DG" and not _L("방향제", "차량용 방향제")["tg"]
+      and _L("유성페인트", "유성페인트 1L")["tg"] and _L(None, "자동차 배터리 80Ah")["tg"] and not _L(None, "자동차 배터리 AGM 70Ah")["tg"])
+check("25 품목표: 승인·등록불가·조건부", _L("슬라임", "말랑이 슬라임")["kind"] == "APPROVE" and _L("니코틴", "니코틴 액상 30ml")["kind"] == "DROP"
+      and _L("무니코틴", "무니코틴 전자담배")["kind"] == "DG" and _L("석고방향제", "석고방향제", "아로마 오일 증정")["kind"] == "DG"
+      and _L("과탄산소다", "과탄산소다 1kg")["kind"] == "HOLD" and _L("과탄산소다", "과탄산소다 100% 1kg")["kind"] == "APPROVE"
+      and _L("끈끈이", "바퀴 끈끈이 유인제")["kind"] == "DG" and _L("수성페인트", "수성 페인트")["kind"] == "APPROVE",
+      [_L("과탄산소다", "과탄산소다 1kg"), _L("석고방향제", "석고방향제", "아로마 오일 증정")])
+check("25 품목표: '스테인리스'·'테니스'는 스테인·니스로 보지 않음", not _L(None, "스테인리스 냄비")["tg"] and _L("니스", "테니스공 니스")["kind"] == "DG")
+_dg_page = pi.build({"name": "차량용 방향제", "notices": {"품명": "방향제"}, "image_texts": ["방향제 사용법"], "images_total": 1, "images_read": 1,
+                     "understand": {"product_type": "방향제", "dg_tg_match": "방향제"}})
+check("25 품목표: 방향제는 TG 검사 안 함", _dg_page["facts"].get("gate_TG") is False and _dg_page["facts"].get("dg_verdict") == "REJECT", _dg_page["facts"].get("gate_TG"))
+
+# 25-6. 사용법·금지문 문구, 화장품 향 제품, 소화기 부속품
+_nr = lb.storage_not_rule
+check("25 보관방법: 사용법·금지문·개봉 후는 보관방법 아님", _nr("냉동실에 넣으면 더 재미있게 놀 수 있어요") and _nr("냉장보관하지 마세요")
+      and _nr("개봉 후 냉장보관") and not _nr("-18℃ 이하 냉동 보관") and not _nr("냉장고에 넣어 보관하세요"))
+_toy = pi.build({"name": "말랑이 슬라임", "notices": {"품명": "완구"}, "image_texts": ["냉동실에 넣으면 더 재미있게 놀 수 있어요"],
+                 "images_total": 1, "images_read": 1, "understand": {"product_type": "완구"}})
+check("25 말랑이: 사용법 문구로 냉장냉동 대상이 되지 않음", _toy["facts"].get("gate_CF") is False, _toy["facts"].get("gate_CF"))
+_cos = {"name": "탄력 세럼", "notices": {"화장품책임판매업자": "상세참조"}, "image_texts": ["세럼"], "images_total": 1, "images_read": 1,
+        "understand": {"product_type": "세럼", "dg_tg_match": "세정제"}}
+_dif = dict(_cos, name="퍼퓸 카 디퓨저", understand={"product_type": "차량용 디퓨저", "dg_tg_match": "디퓨저"})
+check("25 화장품 고시: 일반 화장품은 위험물 제외, 향 제품(디퓨저)은 위험물 검수",
+      pi.build(_cos)["facts"].get("gate_DG") is False and pi.build(_dif)["facts"].get("gate_DG") is True)
+_acc = [r for r in lb.load_out_of_scope() if r["id"] == "FIRE_EXT_ACCESSORY"][0]
+check("25 소화기 부속품: 거치대는 고압가스 면제, 소화기 세트는 면제 안 함",
+      lb.oos_status(_acc, "차량용 소화기 고정 브라켓", "브라켓 12x22cm", False, "")[0] is True
+      and lb.oos_status(_acc, "소화기 거치대 + 소화기 세트", "분말 소화약제 0.5kg", False, "")[0] is not True)
 
 # 26. 반려동물용은 식품이 아니다 (사람이 먹는 것만 식품). 애매하면 고치지 않고 사람 확인
 _ps = lambda *a: lb.pet_status(*a)[0]

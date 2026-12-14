@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import re
 
-from .legacy_bridge import TARGET_GATES, component_watch, md_item_hits, md_item_status, parse_md_answer, pet_status, watch_text
+from .legacy_bridge import FRAGRANCE_ITEMS, TARGET_GATES, dgtg_lookup, storage_not_rule, component_watch, md_item_hits, md_item_status, parse_md_answer, pet_status, watch_text
 from .legacy_bridge import (CANCEL_RE, GIFT_WORDS, HANGUL_RE, HAZARD_RE, ORIGIN_RE,
                             PLEDGE_BLOCK_WORDS, SANCTIONED, load_out_of_scope, oos_key, oos_status)
 
@@ -84,16 +84,22 @@ def build(page: dict) -> dict:
 
     # 위험물 (DG/TG)
     dg = u.get("dg_tg_match")
-    if dg and (u.get("is_cosmetics") or u.get("contains_hazardous") is False):
+    cosmetic = u.get("is_cosmetics") or any(w in notice_text for w in ("화장품제조업자", "화장품책임판매업자", "화장품법"))
+    if dg and ((cosmetic and not any(w in dg for w in FRAGRANCE_ITEMS)) or u.get("contains_hazardous") is False):
         dg = None
     if dg or not u_why:
         facts["dg_tg_match"] = dg or None  # None은 '확인했고 대상 아님'
     else:
         unknown["dg_tg_match"] = u_why
+    dgtg = dgtg_lookup(dg, name, f"{notice_text} {img}")
     positive("gate_DG", bool(dg), u_why)
-    positive("gate_TG", bool(dg) and (u.get("dg_verdict") or "REJECT") == "REJECT", u_why)
+    positive("gate_TG", dgtg["tg"], u_why)
     if dg:
-        put("dg_verdict", u.get("dg_verdict") or "REJECT")
+        kind = {"DROP": "DROP", "APPROVE": "APPROVE", "DG": "REJECT"}.get(dgtg["kind"])
+        if dgtg["kind"] == "HOLD":
+            put("dg_verdict", None, dgtg["why"])
+        else:
+            put("dg_verdict", kind or u.get("dg_verdict") or "REJECT")
     put("label_hazard_mark", *neg("위험물표시 있음", HAZARD_RE.search(f"{notice_text} {img}"), "위험물표시 없음", vision_why))
     for row in load_out_of_scope():
         put(oos_key(row), *oos_status(row, name, f"{notice_text} {img}", bool(HAZARD_RE.search(f"{notice_text} {img}")), vision_why))
@@ -136,7 +142,9 @@ def build(page: dict) -> dict:
         put("EXC_MD_COMPONENT", False if name else None, "상품명 없음")
 
     # 냉장냉동
-    storage_text = " ".join(v for k, v in notices.items() if "보관" in k) + " " + img
+    # 사용법·금지문·개봉 후 문장은 보관방법으로 보지 않는다 (문장 단위로 거름)
+    _sents = [x for x in re.split(r"[\n.!?/·]|(?<=요)\s", " ".join(v for k, v in notices.items() if "보관" in k) + "\n" + "\n".join(img_texts)) if x.strip()]
+    storage_text = " ".join(x for x in _sents if not storage_not_rule(x))
     cold, room = bool(COLD_RE.search(storage_text)), bool(ROOM_RE.search(storage_text))
     # 사람이 먹는 것만 식품. 먹는 반려동물용은 비식품이지만 보관방법은 확인돼야 통과한다
     pet, pet_why = pet_status(name, ptype, page.get("category", "")) if u.get("is_food") else ("human", "")
