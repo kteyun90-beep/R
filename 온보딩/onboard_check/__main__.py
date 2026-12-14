@@ -7,6 +7,9 @@
     python -m onboard_check schema 캐시폴더1 캐시폴더2 --values lighter_type,verdict
     python -m onboard_check legacy <기존 엔진 상위 폴더> 입력.json --facts local/rules.facts.json -o local/products.jsonl
     python -m onboard_check report local/results.jsonl --products local/products.jsonl --workers local/workers.csv -o local/검수결과
+    (report는 local/golden.json 기준과 자동 비교해 엑셀에 '변화' 열과 '지난 결과와 비교' 시트를 넣는다. --save-base로 기준 갱신)
+    python -m onboard_check golden local/results.jsonl            (기준과 비교. 기준이 없으면 지금 결과를 기준으로 저장)
+    python -m onboard_check golden local/results.jsonl --save     (비교한 뒤 지금 결과를 새 기준으로 저장)
 """
 from __future__ import annotations
 
@@ -63,21 +66,67 @@ def _compare(a):
 
 
 def _report(a):
+    from . import regress as rg
     from . import report as rp
     results = rp.load_jsonl(a.results)
     if not results:
         sys.exit("엔진 결과가 비어 있습니다")
-    fields, rows = rp.build_rows(results, rp.load_jsonl(a.products), rp.load_workers(a.workers))
-    for path in rp.write(a.out, fields, rows):
+    products, workers = rp.load_jsonl(a.products), rp.load_workers(a.workers)
+    fields, rows = rp.build_rows(results, products, workers)
+    # 정답 세트: 기준(지난 결과)이 있으면 비교해서 결과표에 '지난 판정', '변화' 열과 '지난 결과와 비교' 시트를 넣는다
+    extra, golden_text = [], ""
+    if a.base:
+        now = rg.snapshot(results, workers, products)
+        if os.path.exists(a.base):
+            gr = rg.diff(rg.load(a.base), now)
+            fields = rp.add_golden(fields, rows, gr)
+            golden_text = rg.summary_text(gr)
+            extra.append(("지난 결과와 비교", golden_text.splitlines(), rg.FIELDS, gr["rows"]))
+            if a.save_base:
+                rg.save(a.base, now)
+                golden_text += f"\n지금 결과를 새 기준으로 저장 → {a.base}"
+        else:
+            rg.save(a.base, now)
+            same, n = rg._rate(now)
+            golden_text = (f"기준이 없어 지금 결과 {len(now)}건을 기준으로 저장 → {a.base}\n"
+                           f"작업자와 최종 판정 일치: {same}/{n}건" + (f" ({same / n * 100:.1f}%)" if n else ""))
+            extra.append(("지난 결과와 비교", golden_text.splitlines(), rg.FIELDS, []))
+    for path in rp.write(a.out, fields, rows, extra):
         print(f"결과표 {len(rows)}건 → {path}")
-    if a.workers and os.path.exists(a.workers):
+    if workers:
         n = sum(1 for r in rows if r["일치"] == "X")
         print(f"작업자와 최종 판정이 다른 건: {n}건 ('일치' 열 X로 걸러 보면 됨)")
-        causes = rp.mismatch_causes(results, rp.load_workers(a.workers))
+        causes = rp.mismatch_causes(results, workers)
         if causes:
             print("다른 건을 원인별로 묶으면 (많은 순, 괄호는 예시 VIID):")
             for cnt, key, ids in causes:
                 print(f"  {cnt:>4}건  {key}  ({', '.join(ids)})")
+    if golden_text:
+        print("\n[지난 결과와 비교] (엑셀 '지난 결과와 비교' 시트, 검수결과 시트의 '변화' 열)")
+        print(golden_text)
+
+
+def _golden(a):
+    from . import regress as rg
+    from . import report as rp
+    results = rp.load_jsonl(a.results)
+    if not results:
+        sys.exit("엔진 결과가 비어 있습니다")
+    now = rg.snapshot(results, rp.load_workers(a.workers), rp.load_jsonl(a.products))
+    if not os.path.exists(a.base):
+        rg.save(a.base, now)
+        same, n = rg._rate(now)
+        print(f"기준이 없어 지금 결과 {len(now)}건을 기준으로 저장 → {a.base}")
+        print(f"작업자와 최종 판정 일치: {same}/{n}건" + (f" ({same / n * 100:.1f}%)" if n else ""))
+        return
+    rep = rg.diff(rg.load(a.base), now)
+    print(rg.summary_text(rep))
+    if rep["rows"] and a.out:
+        rg.write_csv(a.out, rep["rows"])
+        print(f"바뀐 상품 {len(rep['rows'])}건 → {a.out}")
+    if a.save:
+        rg.save(a.base, now)
+        print(f"지금 결과를 새 기준으로 저장 → {a.base}")
 
 
 def _write(path, text):
@@ -238,7 +287,17 @@ def main(argv=None):
     c.add_argument("--products", default="local/products.jsonl")
     c.add_argument("--workers", default="local/workers.csv")
     c.add_argument("-o", "--out", default="local/검수결과")
+    c.add_argument("--base", default="local/golden.json", help="지난 결과(기준) 파일. 없으면 이번 결과로 만든다. 빈 값이면 비교 안 함")
+    c.add_argument("--save-base", action="store_true", help="비교한 뒤 이번 결과를 새 기준으로 저장")
     c.set_defaults(fn=_report)
+    c = sub.add_parser("golden", help="지난 결과(기준)와 비교해 일치율 변화와 바뀐 상품을 보여준다")
+    c.add_argument("results")
+    c.add_argument("--products", default="local/products.jsonl")
+    c.add_argument("--workers", default="local/workers.csv")
+    c.add_argument("--base", default="local/golden.json", help="기준 파일. 없으면 지금 결과로 만든다")
+    c.add_argument("--save", action="store_true", help="비교한 뒤 지금 결과를 새 기준으로 저장")
+    c.add_argument("-o", "--out", default="local/golden_diff.csv")
+    c.set_defaults(fn=_golden)
     k = sub.add_parser("convert", help="사이퍼 트리를 규칙 JSON으로 변환하고 구멍을 찾는다")
     k.add_argument("cypher")
     k.add_argument("-o", "--out", default="local/rules.json")

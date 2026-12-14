@@ -302,7 +302,8 @@ def food_doc_state(details, ours):
 
 # ---- 의료기기 허가번호 ----
 LICENSE_RE = re.compile(r"(체외\s*)?(수허|수인|수신|제허|제신|제인)\s*\d{2,4}\s*-\s*\d{1,6}\s*호?")
-LICENSE_PHRASE_RE = re.compile(r"(의료기기\s*)?(품목\s*)?(허가|인증|신고)\s*번호\s*[:：]?\s*[가-힣A-Za-z]{0,4}\s*\d")
+# 의료기기 맥락의 허가번호 문구만 본다. 'KC 인증번호', '사업자 신고번호' 같은 일반 번호는 제외
+LICENSE_PHRASE_RE = re.compile(r"(의료기기\s*(품목\s*)?(허가|인증|신고)|품목\s*(허가|인증|신고)|(제조|수입)업\s*허가)\s*번호\s*[:：]?\s*[가-힣A-Za-z]{0,4}\s*\d[\d\s\-호]*")
 
 
 def find_license(text):

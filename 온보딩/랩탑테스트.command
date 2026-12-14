@@ -37,5 +37,7 @@ fi
 run "결과표 만들기 (판정 이유 포함)" "$PY" -m onboard_check report local/results.jsonl --products local/products.jsonl --workers local/workers.csv -o local/검수결과
 echo
 echo "결과표: local/검수결과.xlsx (엑셀이 없으면 local/검수결과.csv). '판정 이유' 열에 왜 그렇게 판정했는지 나옴."
+echo "지난 결과와 비교: 결과표의 '변화' 열(새로 틀림/새로 맞음…)과 '지난 결과와 비교' 시트. 처음 돌리면 이번 결과가 기준(local/golden.json)으로 저장됨."
+echo "  비교 결과가 괜찮으면 기준 갱신: $PY -m onboard_check report local/results.jsonl --save-base"
 echo "끝. 화면 내용은 $LOG 에도 저장됨. 이 창을 사진으로 찍어 공유하면 됨 (상품명과 값은 나오지 않음)."
 read -r

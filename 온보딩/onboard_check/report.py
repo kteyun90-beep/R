@@ -81,7 +81,7 @@ def summarize(result, product=None):
                   for c in result.get("checks") or [] if c.get("exempt")]
         on = [c.get("name") for c in result.get("checks") or [] if c.get("verdict") not in ("NA", None)]
         parts = exempt or ["대상 유형 모두 통과: " + ", ".join(on) if on else "대상 유형 없음"]
-    for k in ("sdp_note", "md_note", "hpg_note", "tf_note", "sc_note", "ml_quote", "storage_alt", "doc_note"):
+    for k in ("sdp_note", "md_note", "hpg_note", "tf_note", "sc_note", "ml_quote", "storage_alt", "doc_note", "gate_note", "word_note"):
         note = ((product or {}).get("legacy") or {}).get(k)
         if note:
             parts.extend(note if isinstance(note, list) else [note])
@@ -165,8 +165,44 @@ def mismatch_causes(results, workers, top=15):
     return sorted(((len(v), k, v[:3]) for k, v in groups.items()), reverse=True)[:top]
 
 
-def write(path, fields, rows):
-    """CSV를 쓰고, openpyxl이 있으면 같은 이름의 .xlsx도 쓴다. 쓴 파일 목록을 돌려준다."""
+def add_golden(fields, rows, rep):
+    """결과표 행마다 지난 결과(기준)와의 비교를 붙인다: '지난 판정', '변화' 열 (검수결과 시트에서 걸러 볼 수 있게)."""
+    by = {r["id"]: r for r in rep["rows"]}
+    for row in rows:
+        r = by.get(str(row["VIID"]))
+        row["지난 판정"] = r["기준 판정"] if r else row.get("새엔진", "")
+        row["변화"] = r["구분"] if r else ""
+    i = fields.index("새엔진") + 1
+    return fields[:i] + ["지난 판정", "변화"] + fields[i:]
+
+
+def _extra_sheet(wb, title, lines, xfields, xrows, fill, openpyxl, Font, PatternFill):
+    xs = wb.create_sheet(title)
+    for line in lines:
+        xs.append([line])
+    xs.append([])  # 빈 줄 (append는 빈 목록도 한 줄로 센다)
+    head = len(lines) + 2
+    xs.append(xfields)
+    for r in xrows:
+        xs.append([r.get(k, "") for k in xfields])
+    for cell in xs[head]:
+        cell.font = Font(bold=True)
+    for row in xs.iter_rows(min_row=head + 1):
+        for cell in row:
+            color = fill.get(str(cell.value or ""))
+            if color:
+                cell.fill = PatternFill("solid", fgColor=color)
+    widths = {"상품명": 40, "바뀐 유형": 45, "작업자 사유": 30, "구분": 22}
+    for i, k in enumerate(xfields, 1):
+        xs.column_dimensions[openpyxl.utils.get_column_letter(i)].width = widths.get(k, 14)
+    if xrows:
+        xs.auto_filter.ref = f"A{head}:{openpyxl.utils.get_column_letter(len(xfields))}{head + len(xrows)}"
+
+
+def write(path, fields, rows, extra=None):
+    """CSV를 쓰고, openpyxl이 있으면 같은 이름의 .xlsx도 쓴다. 쓴 파일 목록을 돌려준다.
+
+    extra: [(시트 이름, 요약 줄 목록, 열 이름, 행 목록)]. 엑셀에 시트로 더 넣는다 (CSV에는 안 들어감)."""
     os.makedirs(os.path.dirname(os.path.abspath(path)) or ".", exist_ok=True)
     base = os.path.splitext(path)[0]
     written = []
@@ -186,7 +222,8 @@ def write(path, fields, rows):
     ws.append(fields)
     for r in rows:
         ws.append([r.get(k, "") for k in fields])
-    fill = {"DROP": "F8CBAD", "REJECT": "FCE4D6", "HOLD": "FFF2CC", "APPROVE": "E2EFDA"}
+    fill = {"DROP": "F8CBAD", "REJECT": "FCE4D6", "HOLD": "FFF2CC", "APPROVE": "E2EFDA",
+            "새로 틀림": "F4B183", "새로 맞음": "A9D08E"}
     for cell in ws[1]:
         cell.font = Font(bold=True)
     for row in ws.iter_rows(min_row=2):
@@ -202,6 +239,11 @@ def write(path, fields, rows):
                 row[0].alignment = Alignment(wrap_text=True, vertical="top")
     ws.freeze_panes = "D2"
     ws.auto_filter.ref = ws.dimensions
+    for title, lines, xfields, xrows in extra or []:
+        try:  # 추가 시트에서 문제가 나도 검수결과 시트는 저장한다
+            _extra_sheet(wb, title, lines, xfields, xrows, fill, openpyxl, Font, PatternFill)
+        except Exception as e:
+            print(f"엑셀 '{title}' 시트를 만들지 못함: {type(e).__name__} (검수결과 시트와 CSV는 그대로 저장)")
     wb.save(base + ".xlsx")
     written.append(base + ".xlsx")
     return written

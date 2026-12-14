@@ -720,6 +720,97 @@ check("34 소화기 라벨 4요소", all(_ex.values()) and not dr.ext_label("소
 check("34 인용 확인과 이어 쓴 보관 문구", dr.quote_in("통증 완화에 도움", "무릎 통증완화에 도움을 줍니다") and not dr.quote_in("관절염 치료", "편안한 착용감")
       and lb.STORAGE_ALT_RE.search("냉장 또는 실온 보관") and not lb.STORAGE_ALT_RE.search("실온 보관. 개봉 후 냉장"))
 
+# 35. 도구 면제: 상품명이 '클리너·세척'처럼 애매해도 도구 근거가 있으면 도구로 보고, 약품·액체 근거가 있으면 면제하지 않는다
+_tool = next(r for r in lb.load_out_of_scope() if r["id"] == "TOOL")
+_nm = "자동차 유리 클리너 앞유리 세척 차량 세차용품"
+check("35 이름이 애매한 도구: 극세사 패드·손잡이 근거로 면제, '워셔액 없이도'는 막지 않음",
+      lb.oos_status(_tool, _nm, "극세사 패드로 닦아요 손잡이 각도 조절 워셔액 없이도 깨끗하게", False, ptype="차량용 앞유리 클리너")[0] is True
+      and lb.oos_status(_tool, _nm, "앞유리 닦기", False, ptype="자동차 유리 청소 브러시")[0] is True)
+check("35 액체·약품이 든 것은 면제 안 함 (용량, 세정제, 발수코팅 앰플)",
+      lb.oos_status(_tool, _nm, "유리 세정제 500ml 뿌리고 닦아내세요 패드", False)[0] is None
+      and lb.oos_status(_tool, _nm, "Sealed glass ampoule See box and/or MSDS 펠트 패드 발수 코팅", False)[0] is None
+      and lb.oos_status(_tool, _nm, "패드 1000ml", False)[0] is None
+      and lb.oos_status(_tool, "에어 스프레이건", "컵 용량 600ml", False)[0] is True
+      and lb.oos_status(_tool, _nm, "깨끗한 유리", False, ptype="유리 세정제")[0] is False)
+check("35 '없이·별도'가 붙으면 들어 있지 않은 것으로 봄", not lb._mentioned("세정제", "세정제 별도 구매") and lb._mentioned("세정제", "세정제 포함"))
+
+# 36. 상세 이미지에만 의료기기 품목·허가번호가 있는 상품 (상품명 '자기발생파스', 고시는 일반 양식)
+_mt = "의료용 자기 발생기 근육 통증완화 제품명 영구자석 자기발생기 제조업허가번호 633호 품목허가번호 제호 97-4호 사용목적 혈액순환개선"
+check("36 품목 후보를 상세 글자에서도 찾고, 의료기기 맥락의 허가번호 문구만 인정",
+      lb.md_item_hits("영구 자석 자기발생파스 100개입", _mt) and dr.LICENSE_PHRASE_RE.search(_mt)
+      and not dr.LICENSE_PHRASE_RE.search("KC 인증번호 R-R-abc-123 통신판매업 신고번호 2020-서울"))
+
+# 37. 의료기기 라벨 기준 (가이드 Q&A): 상세는 실물 라벨 사진만, 기재사항 글자·도안은 구비서류가 있어야 인정
+_pj = json.load(open(os.path.join(HERE, "rules", "legacy_patch.json"), encoding="utf-8"))
+check("37 의료기기 라벨: AI가 실물·도안·기재사항 글자를 구분하고, 실물 라벨 없음/라벨 미확인은 반려",
+      '"md_label": "real|design|text|none|unclear"' in lb.MD_LABEL_ONLY_PROMPT
+      and {"도안 라벨만", "라벨 미확인"} <= set(_pj["nodes"]["MD_LABEL_CHECK"]["cases"]))
+
+# 38. 이미지 일부를 못 읽어도 근거 단어가 없으면 CF·HPG·TF 대상 아님 (스포이드 세럼 사례)
+_se = "샴페인세럼 모공 탄력 케어 40ml 스포이드로 적당량을 덜어 바릅니다"
+check("38 근거 단어: 세럼은 냉장·가스·화약 단어 없음, 미스트·폭죽·냉장보관은 걸림",
+      not lb.COLD_WORD_RE.search(_se) and not lb.GAS_WORD_RE.search(_se) and not lb.FIRE_WORD_RE.search(_se)
+      and lb.GAS_WORD_RE.search("샴페인 미스트") and lb.FIRE_WORD_RE.search("파티 폭죽") and lb.COLD_WORD_RE.search("개봉 후 냉장보관"))
+
+# 39. '신나'(시너)는 '신나는', '신나게'로 쓰이면 위험물 단어로 보지 않음
+check("39 신나: '신나는 여름' 무시, '신나 희석제'는 걸림",
+      not lb.has_word("신나", "신나는 여름 물놀이 선크림") and lb.has_word("신나", "신나 희석제 1L")
+      and not lb.component_watch("선크림 2종 세트", "신나게 놀아도 지워지지 않는", {"gate_DG": False}))
+
+# 40. 스포이드 용기는 미스트·스프레이 단어가 있어도 고압가스 면제 (가스·분사제 표기, 에어로졸 캔이면 아님)
+_im = [{"spray_device": "none", "aerosol_can": False}]
+check("40 스포이드: 미스트 단어가 있어도 고압가스 면제, 분사제 표기가 있으면 면제 아님",
+      lb.hpg_recheck(["gemini_aerosol"], _im, "샴페인 미스트 세럼", "스포이드로 덜어 쓰세요 미스트처럼 산뜻")[0] == "pass"
+      and lb.hpg_recheck(["gemini_aerosol"], _im, "샴페인 미스트 세럼", "스포이드 분사제 LPG")[0] != "pass")
+
+# 41. 단어로 걸린 것을 AI가 문맥으로 다시 판단 (word_judge): 근거 문장이 원문에 있고 그 단어가 들어 있을 때만 취소
+from onboard_check import word_judge as wj
+_wt = "선크림 2종 세트 비타민과 시너지 효과로 촉촉하게 그리스 산 올리브 추출물"
+_wa = wj.clean_answer({"words": {"시너": {"use": "other", "quote": "비타민과 시너지 효과로"},
+                                  "그리스": {"use": "other", "quote": "원문에 없는 문장 그리스"},
+                                  "본드": {"use": "real", "quote": "본드"}}}, ["시너", "그리스", "본드"], _wt)
+check("41 단어 문맥 판단: 근거가 확인된 '시너'만 취소, 지어낸 근거·real은 취소 안 함",
+      wj.cancelled(_wa) == {"시너"} and "시너지" in wj.build_prompt("선크림", "화장품", "x", ["시너"], _wt)
+      and wj.clean_answer("이상한 답", ["시너"], _wt) == {})
+_fake = lambda words, meaning, text: wj.cancelled(wj.clean_answer(
+    {"words": {w: {"use": "other", "quote": "비타민과 시너지 효과로"} for w in words}}, words, text))
+check("41 구성품 확인: AI가 '시너지'로 확인하면 보류 안 함, AI가 없으면 지금처럼 보류",
+      not lb.component_watch("선크림 2종 세트", _wt[:30], {"gate_DG": False, "gate_TG": False}, judge=_fake)
+      and lb.component_watch("선크림 2종 세트", _wt[:30], {"gate_DG": False, "gate_TG": False})
+      and lb.component_watch("선크림 2종 세트", _wt, {"gate_DG": False, "gate_TG": False}, judge=_fake))  # '그리스'는 근거가 없어 남는다
+_tool = next(r for r in lb.load_out_of_scope() if any("브러시" in w for w in r.get("type_any", [])))
+_tt = "극세사 패드 유리닦이 논슬립 코팅 손잡이로 편하게"
+_fake2 = lambda words, meaning, text: wj.cancelled(wj.clean_answer(
+    {"words": {"코팅": {"use": "other", "quote": "논슬립 코팅 손잡이로"}}}, words, text))
+check("41 도구 면제: '코팅 손잡이'는 AI 확인 후 면제, AI가 없으면 확정 안 함",
+      lb.oos_status(_tool, "자동차 유리 클리너 세차용품", _tt, False, judge=_fake2)[0] is True
+      and lb.oos_status(_tool, "자동차 유리 클리너 세차용품", _tt, False)[0] is None)
+
+# 42. 스포이드 용기를 이미지에서 본 경우에도 고압가스 면제
+check("42 이미지의 스포이드 답으로 고압가스 면제",
+      "dropper" in lb.SPRAY_ONLY_PROMPT
+      and lb.hpg_recheck(["gemini_aerosol"], [{"spray_device": "dropper", "aerosol_can": False}], "미스트 세럼", "산뜻한 미스트 제형")[0] == "pass")
+
+# 43. 정답 세트: 기준과 비교해 새로 맞은 것·새로 틀린 것을 가른다
+from onboard_check import regress as rg
+_res = lambda f, dg: {"final": f, "checks": [{"check": "DG_ROOT", "verdict": dg}]}
+_base = rg.snapshot({"1": _res("HOLD", "HOLD"), "2": _res("APPROVE", "NA"), "3": _res("REJECT", "REJECT")},
+                    {"1": {"verdict": "approve"}, "2": {"verdict": "APPROVE"}, "3": {"verdict": "REJECT"}})
+_now = rg.snapshot({"1": _res("APPROVE", "NA"), "2": _res("REJECT", "REJECT"), "3": _res("REJECT", "REJECT"), "4": _res("DROP", "DROP")})
+_rep = rg.diff(_base, _now)
+check("43 정답 세트 비교: 일치 2/3 → 2/3, 새로 맞음 1, 새로 틀림 1, 새 상품 1",
+      _rep["before"] == (2, 3) and _rep["after"] == (2, 3)
+      and [(r["구분"], r["id"]) for r in _rep["rows"]] == [("새로 틀림", "2"), ("새로 맞음", "1"), ("새 상품", "4")]
+      and "DG_ROOT HOLD→NA" in _rep["rows"][1]["바뀐 유형"] and "새로 틀림" in rg.summary_text(_rep))
+from onboard_check import report as rpt
+_gf = ["VIID", "상품명", "새엔진", "판정 이유"]
+_gr = [{"VIID": k, "새엔진": v["final"]} for k, v in _now.items()]
+_gf = rpt.add_golden(_gf, _gr, _rep)
+check("43 결과표에 '지난 판정'·'변화' 열이 새엔진 옆에 붙음",
+      _gf == ["VIID", "상품명", "새엔진", "지난 판정", "변화", "판정 이유"]
+      and [(r["VIID"], r["지난 판정"], r["변화"]) for r in _gr]
+      == [("1", "HOLD", "새로 맞음"), ("2", "APPROVE", "새로 틀림"), ("3", "REJECT", ""), ("4", "", "새 상품")])
+
 print()
 print(f"{'실패 ' + str(len(fails)) + '건: ' + ', '.join(fails) if fails else '전부 통과'}")
 sys.exit(1 if fails else 0)

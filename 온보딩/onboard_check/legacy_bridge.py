@@ -43,6 +43,7 @@ import re
 import sys
 import time
 
+from . import word_judge as wj
 from .doc_rules import (DOC_PROMPT, FLASH_LIMIT_C, KIND_KO, LICENSE_PHRASE_RE, MAIN_ORIGIN_ITEMS, ORIGIN_NOINFO, TF_KINDS, TF_PROMPT,
                         TF_STRONG_RE, chem_pledge_state, clean_detail, ext_label, find_license, food_doc_state, gas_cert_state,
                         hpg_phrases, label_issue, msds_state, of_kind, quote_in, same_name, same_pledge_state, tg_stated)
@@ -74,6 +75,9 @@ CHECKS = {
     "CHK_SOLEMN_VISION": {"understand", "vision"},
     "CHK_SOLEMN_CATEGORY": {"understand"},
 }
+COLD_WORD_RE = re.compile(r"냉장|냉동|0\s*~\s*10\s*℃|-\s*18\s*℃|아이스박스|드라이아이스")
+GAS_WORD_RE = re.compile(r"스프레이|에어로졸|에어졸|미스트|분사|가스|부탄|LPG|무스|휘핑|폼\s*클렌|충전식|압축|고압|aerosol|spray", re.I)
+FIRE_WORD_RE = re.compile(r"화약|불꽃|꽃불|폭죽|축포|스파클|크래커|팡팡|연막|신호탄|신호기|조명탄|성냥|딱총|폭음|firework|sparkler", re.I)
 TARGET_GATES = ("gate_ML", "gate_MD", "gate_MDI", "gate_CF", "gate_DG", "gate_HPG", "gate_TF", "gate_SC", "gate_TG", "gate_food")
 MD_MARK_RE = re.compile(r"(체외진단)?의료기기(?!\s*(가|이)?\s*(아닌|아님|아닙))")
 GATES = ("gate_MD_LICENSE", "gate_MDI", "gate_ML", "gate_MD", "gate_CF", "gate_DG", "gate_HPG", "gate_food", "gate_TF", "gate_SC", "gate_HPG_CERT", "gate_TG", "hpg_plain_container")
@@ -119,18 +123,61 @@ def oos_key(row):
     return "oos_" + row["id"]
 
 
-def oos_status(row, name, other_text, hazard_mark_found, text_incomplete_why="", ptype=""):
+_NOT_INCLUDED_RE = re.compile(r"^\s*(은|는|이|가|을|를|도)?\s*(없이|없어도|필요\s*없|필요없|불필요|미포함|별도|X\b|안\s*써도|사용\s*안)")
+
+
+# 짧은 단어가 다른 낱말의 일부로 쓰인 경우 (예: '신나'(시너) ↔ '신나는', '신나게'). 단어 바로 뒤 글자로 거른다
+_FALSE_FRIEND_NEXT = {"신나": re.compile(r"[는게요고서며지도했해하던든니ㄴ]")}
+
+
+def has_word(word, text):
+    """단어가 글자에 있는지. 다른 낱말의 일부로 쓰인 경우(_FALSE_FRIEND_NEXT)는 없는 것으로 본다."""
+    guard = _FALSE_FRIEND_NEXT.get(word)
+    i = text.find(word)
+    while i >= 0:
+        if not guard or not guard.match(text[i + len(word):i + len(word) + 1]):
+            return True
+        i = text.find(word, i + 1)
+    return False
+
+
+def _mentioned(word, text):
+    """단어가 글자에 있는지. '워셔액 없이도', '세정제 별도 구매'처럼 들어 있지 않다는 뜻이거나
+    다른 낱말의 일부('신나는')면 없는 것으로 본다."""
+    guard = _FALSE_FRIEND_NEXT.get(word)
+    i = text.find(word)
+    while i >= 0:
+        nxt = text[i + len(word):i + len(word) + 12]
+        if not _NOT_INCLUDED_RE.match(nxt) and not (guard and guard.match(nxt[:1])):
+            return True
+        i = text.find(word, i + 1)
+    return False
+
+
+def oos_status(row, name, other_text, hazard_mark_found, text_incomplete_why="", ptype="", judge=None):
     """상품이 표의 한 유형(row)에 해당해 검수를 면제해도 되는지. (값, 이유)를 돌려준다.
 
     True   상품명이 그 유형이고, 막는 단어·위험물 표기가 없고, 자료를 다 읽었음 → 면제
     False  그 유형이 아님 → 면제 없이 정상 검사
     None   그 유형으로 보이지만 확정할 수 없음 → 면제하지 않고 정상 검사, 이유를 남김
+
+    judge(단어들, 확인하려는 것, 글자) → 취소할 단어 집합. 막는 단어가 걸렸을 때 AI가 문맥으로 다시 본다 (없으면 단어만으로 판단).
     """
     label = row.get("label", row["id"])
+
+    def first_left(hits, meaning):
+        if hits and judge:
+            drop = judge(hits, meaning, f"{name} {other_text}")
+            hits = [w for w in hits if w not in drop]
+        return hits[0] if hits else ""
+
     if not name:
         return None, "상품명 없음"
     by_type = next((w for w in row.get("type_any", []) if w in str(ptype or "")), "")
-    if not any(w in name for w in row.get("name_any", [])) and not by_type:
+    # 상품명은 '클리너·세척'처럼 애매한데, 상품 종류나 이미지 글자에 도구 근거(극세사 패드, 손잡이 등)가 있는 경우
+    by_clue = any(w in name for w in row.get("clue_name_any", [])) and \
+        next((w for w in row.get("clue_text_any", []) if w in f"{ptype or ''} {other_text}"), "")
+    if not any(w in name for w in row.get("name_any", [])) and not by_type and not by_clue:
         return False, ""
     if hazard_mark_found:
         return None, f"{label}(으)로 보이지만 위험물 유별 표기가 있음"
@@ -140,14 +187,21 @@ def oos_status(row, name, other_text, hazard_mark_found, text_incomplete_why="",
     # 세트·증정 상품은 이름만으로 막지 않고 구성품을 본다: 고시·이미지에 화학제품 구성품이 있으면 면제하지 않는다
     set_word = next((w for w in row.get("set_words", []) if w in name), "")
     if set_word:
-        hit = next((w for w in row.get("set_block", []) if w in f"{name} {other_text}"), "")
+        hit = first_left([w for w in row.get("set_block", []) if has_word(w, f"{name} {other_text}")],
+                         f"{label} {set_word} 상품의 구성품에 화학제품이 실제로 들어 있는지")
         if hit:
             return None, f"{label} {set_word} 상품인데 구성품에 '{hit}'가 있음"
         if text_incomplete_why:
             return None, f"{label} {set_word} 상품인데 구성품을 다 확인하지 못함 ({text_incomplete_why})"
-    hit = next((w for w in row.get("text_block", []) if w in f"{name} {other_text}"), "")
+    hit = first_left([w for w in row.get("text_block", []) if _mentioned(w, f"{name} {other_text}")],
+                     f"{label}(으)로 보이는 이 상품에 화학제품·액체가 실제로 들어 있는지")
     if hit:
         return None, f"{label}(으)로 보이지만 고시·이미지에 '{hit}' 문구가 있음"
+    # 용량 표기는 상품명이 애매해 도구 근거로만 판단한 경우에만 막는다 (스프레이건 '컵 용량 600ml' 같은 도구 사양은 막지 않음)
+    by_name = any(w in name for w in row.get("name_any", [])) or by_type
+    m = re.search(row["volume_block"], f"{name} {other_text}") if row.get("volume_block") and not by_name else None
+    if m:
+        return None, f"{label}(으)로 보이지만 용량 표기('{m.group(0)}')가 있어 액체 제품일 수 있음"
     if text_incomplete_why:
         return None, f"{label}(으)로 보이지만 자료를 다 확인하지 못함 ({text_incomplete_why})"
     return True, ""
@@ -172,13 +226,14 @@ _GHS_HELP = ("- ghs_types: 빨간 마름모 테두리 안의 GHS 그림문자가
              "  * skull: 해골과 교차한 뼈 (급성독성)\n  * exclamation: 느낌표 (자극성)\n"
              "  * health_hazard: 사람 상반신에 별 모양 (건강유해)\n  * environment: 죽은 나무와 물고기 (환경유해)\n")
 # ---- 분사 장치: '에어로졸 캔인가(예/아니오)' 하나로는 금속 펌프 용기와 구분이 안 된다. 더 잘게 묻는다 ----
-SPRAY_DEVICES = ["aerosol_valve", "finger_pump", "trigger", "none", "unknown"]
-_SPRAY_FIELD = ('  "spray_device": "aerosol_valve|finger_pump|trigger|none|unknown",\n'
+SPRAY_DEVICES = ["aerosol_valve", "finger_pump", "trigger", "dropper", "none", "unknown"]
+_SPRAY_FIELD = ('  "spray_device": "aerosol_valve|finger_pump|trigger|dropper|none|unknown",\n'
                 '  "gas_marking": true/false,\n  "spray_confidence": "high|low",\n')
 _SPRAY_HELP = ("- spray_device: 제품이 내용물을 뿌리는 용기일 때, 분사 장치를 고르세요.\n"
                "  * aerosol_valve: 에어로졸 밸브. 누르고 있는 동안 가스 압력으로 계속 나오는 버튼. 밀봉된 금속 캔 위에 달려 있음\n"
                "  * finger_pump: 손가락 펌프. 한 번 누를 때 한 번 나옴. 향수병·미스트·공병 형태, 머리 부분을 돌려 열 수 있음\n"
                "  * trigger: 방아쇠(트리거)식 분무기\n"
+               "  * dropper: 스포이드(드로퍼) 용기. 고무 꼭지를 눌러 방울로 덜어 쓰는 병. 뿌리는 용기가 아님\n"
                "  * none: 뿌리는 용기가 아님\n  * unknown: 뿌리는 용기 같지만 이 이미지로는 장치를 알 수 없음\n"
                "- gas_marking: 이미지에 가스·분사제 표기(LPG, 부탄, 프로판, DME, 질소, 압축가스, 분사제, 고압가스)나 "
                "가압 용기 경고(화기 주의, 40℃ 이상 보관 금지, 구멍을 뚫어 버릴 것)가 글자로 보이면 true\n"
@@ -191,9 +246,12 @@ def _only_prompt(what, field, help_text):
 
 
 MD_LABEL_ONLY_PROMPT = _only_prompt(
-    "'의료기기' 표시가 어디에 있는지", '  "md_label": "real|design|none|unclear",\n',
-    "- md_label: '의료기기' 또는 '체외진단의료기기' 글자가 제품·포장에 실제로 붙은 라벨 사진에 있으면 real, "
-    "인쇄용 도안·시안·그림에만 있으면 design, 그런 글자가 없으면 none, 구분할 수 없으면 unclear\n")
+    "'의료기기' 표시가 어디에 있는지", '  "md_label": "real|design|text|none|unclear",\n',
+    "- md_label: '의료기기' 또는 '체외진단의료기기' 글자가\n"
+    "  * real: 실제 제품·포장(상자, 용기, 파우치)을 찍은 사진 위에 인쇄돼 있음\n"
+    "  * design: 인쇄용 도안·시안·평면 그림(전개도, 라벨 디자인 파일)에만 있음\n"
+    "  * text: 상세페이지에 글자로 따로 적은 표·안내 문구(제품명·모델명·허가번호를 나열한 기재사항 박스, '본 제품은 의료기기입니다' 문구)에만 있음\n"
+    "  * none: 그런 글자가 없음\n  * unclear: 구분할 수 없음\n")
 GHS_ONLY_PROMPT = _only_prompt("GHS 그림문자(빨간 마름모 테두리 안의 경고 그림)가 있는지", _GHS_FIELD, _GHS_HELP)
 SPRAY_ONLY_PROMPT = _only_prompt("분사 장치와 가스 표기를", _SPRAY_FIELD, _SPRAY_HELP)
 
@@ -227,6 +285,8 @@ def clean_ghs_types(value):
 
 
 HPG_WEAK = ("gemini_aerosol", "opencv_ghs04")
+# 스포이드(드로퍼) 용기: 분사 장치가 아니므로 '미스트·스프레이·분사' 같은 말이 있어도 고압가스 근거로 보지 않는다 (업무 기준)
+DROPPER_RE = re.compile(r"스포이드|스포이트|드로퍼|드롭퍼|dropper|피펫", re.I)
 
 
 def hpg_recheck(reasons, images, name, all_text, vision_incomplete_why="", ghs_types=None):
@@ -260,6 +320,9 @@ def hpg_recheck(reasons, images, name, all_text, vision_incomplete_why="", ghs_t
     gas = bool(word) or any(x.get("gas_marking") is True for x in images) or (ghs_types is not None and "gas_cylinder" in ghs_types)
     if can and gas:
         return "drop", ""
+    dropper_seen = any(str(x.get("spray_device") or "").strip().lower() == "dropper" for x in images)
+    if not can and not gas and (dropper_seen or DROPPER_RE.search(f"{name} {all_text}")):
+        return "pass", ""  # 스포이드 용기 + 에어로졸 모양·가스 표기 없음
     ask = "분사 방식과 분사제 유무를 확인해야 함: "
     if vision_incomplete_why or not images:
         return "hold", ask + f"이미지를 다 확인하지 못함 ({vision_incomplete_why or '분석된 이미지 없음'})"
@@ -659,7 +722,7 @@ def storage_temp_rule(text, is_food=True):
     return ""
 
 
-def component_watch(name, text, facts, cfg=None):
+def component_watch(name, text, facts, cfg=None, judge=None):
     """세트·증정 상품인데 어떤 유형이 '대상 아님'(진입 신호 False)이고, 상품명·고시·이미지 글자에 그 유형의
     단어가 있으면 그 유형을 사람 확인으로 올린다. {검수 유형 id: 이유}를 돌려준다 (엔진의 holds 입력).
     판정 규칙과 fact는 건드리지 않는다: 본품 기준 판정은 그대로 두고, 구성품 확인만 추가로 요청한다."""
@@ -669,9 +732,16 @@ def component_watch(name, text, facts, cfg=None):
     if not set_word:
         return holds
     blob = f"{name} {text}"
+    asked = {}  # 같은 단어 묶음은 한 번만 묻는다 (위험물·유해화학물질 목록이 거의 같다)
     for gate, row in cfg.get("gates", {}).items():
         if facts.get(gate) is False:
-            hit = next((w for w in row.get("words", []) if w in blob), "")
+            hits = [w for w in row.get("words", []) if has_word(w, blob)]
+            if hits and judge:  # 단어가 걸리면 AI가 문맥으로 다시 본다 ('신나는', '시너지', '세정제 없이도' 같은 경우를 거른다)
+                key = tuple(hits)
+                if key not in asked:
+                    asked[key] = judge(hits, f"세트·증정 상품의 구성품이 {row.get('label', gate)} 같은 규제 대상 물질·제품인지", blob)
+                hits = [w for w in hits if w not in asked[key]]
+            hit = hits[0] if hits else ""
             if hit:
                 why = f"'{set_word}' 상품이고 구성품 설명에 '{hit}'가 있음. 구성품이 {row.get('label', gate)} 대상인지 확인 필요"
                 for check in row.get("checks", []):
@@ -803,6 +873,7 @@ class Legacy:
         self.md_ask = self._md_ask_llm  # 테스트에서 바꿔 끼울 수 있다
         self.detail_dir = os.path.join(cache_dir, "doc_detail")
         self.tf_dir = os.path.join(cache_dir, "tf")
+        self.word_dir = os.path.join(cache_dir, "words")
         self.doc_ask = self._doc_ask_llm  # 테스트에서 바꿔 끼울 수 있다
         self._s3_memo = {}
         self.timing = {}
@@ -999,8 +1070,36 @@ class Legacy:
             json.dump(ans, f, ensure_ascii=False)
         return ans
 
+    def word_answer(self, name, ptype, meaning, words, text):
+        """단어로 걸린 것을 AI에게 문맥으로 다시 묻는다 (word_judge 참고). {단어: {"use","quote","cancel"}}. 못 물으면 {}.
+
+        같은 상품·같은 단어는 한 번만 묻고 답을 저장한다. 걸린 단어가 있을 때만 부르므로 대부분의 상품은 호출이 없다."""
+        words = [w for w in dict.fromkeys(words) if w][:wj.MAX_WORDS]
+        if not words:
+            return {}
+        prompt = wj.build_prompt(name, ptype, meaning, words, text)
+        p = os.path.join(self.word_dir, hashlib.md5(prompt.encode("utf-8")).hexdigest() + ".json")
+        try:
+            with open(p, encoding="utf-8") as f:
+                return wj.clean_answer(json.load(f), words, text)
+        except (OSError, ValueError):
+            pass
+        if not self.allow_api:
+            return {}
+        try:
+            raw = _parse_vision({"result": self.md_ask(prompt) or ""})
+        except Exception as e:
+            MON.record(f"LLM(단어 문맥): {type(e).__name__}")
+            return {}
+        ans = wj.clean_answer(raw, words, text)
+        if ans:
+            os.makedirs(self.word_dir, exist_ok=True)
+            with open(p, "w", encoding="utf-8") as f:
+                json.dump({"words": {w: {"use": a["use"], "quote": a["quote"]} for w, a in ans.items()}}, f, ensure_ascii=False)
+        return ans
+
     def md_label_kind(self, v, parsed):
-        """의료기기 표시가 보이는 이미지가 실물 라벨 사진인지 도안인지. real | design | unclear | None(못 물음)."""
+        """의료기기 표시가 보이는 이미지가 실물 라벨 사진인지. real | design | text | none | unclear | None(못 물음)."""
         if parsed.get("md_label"):
             return str(parsed["md_label"]).lower()
         ans = self._side_ask(v, "mdlabel", MD_LABEL_ONLY_PROMPT, "md_label")
@@ -1397,7 +1496,7 @@ class Legacy:
                 "details": details, "detail_missing": detail_missing, "ours": [x for x in ours if x], "doc_text": doc_text,
                 "vision_pairs": vision_pairs,
                 "ptype": f"{understanding.get('product_type', '')} {understanding.get('summary', '')}", "rg_cat": rg_cat,
-                "ai_md": understanding.get("medical_device"), "ghs_types": ghs_types,
+                "ai_md": understanding.get("medical_device"), "ghs_types": ghs_types, "und": understanding,
                 "pet_edible": pet_edible, "pet_unsure": understanding.get("_pet_unsure", ""), "storage": storage_comparison}
 
     # ---- fact 계산 ----
@@ -1440,6 +1539,15 @@ class Legacy:
             if msg and msg not in notes:
                 notes.append(msg)
 
+        def judge(words, meaning, text):
+            """단어로 걸린 것을 AI가 문맥으로 다시 판단한다. 취소할 단어 집합을 돌려주고 결과표에 이유를 남긴다."""
+            ans = self.word_answer(env["name"], env.get("ptype", ""), meaning, words, text)
+            for line in wj.note(ans):
+                notes = out.setdefault("legacy", {}).setdefault("word_note", [])
+                if line not in notes:
+                    notes.append(line)
+            return wj.cancelled(ans)
+
         def old(node):
             """기존 엔진 값. 기본값이 나왔는데 의존 출처가 실패했으면 (None, 이유)."""
             deps, default = NODES[node]
@@ -1472,11 +1580,17 @@ class Legacy:
 
         # 트리 진입 신호
         positive("gate_ML", ctx["has_misleading"], {"understand"})
-        positive("gate_MD", ctx["md_confirmed"] or "의료기기" in cats, {"understand"})
+        _md_notice0 = any("의료기기" in f"{n.get('noticeCategoryDetailName')} {n.get('content')}" or "품목허가" in str(n.get("noticeCategoryDetailName") or "")
+                          for n in env["s3"].get("notices") or [] if isinstance(n, dict))
+        _md_doc = any(d["label_md_mark"] for d in details)
+        # 의료기기 고시로 들어왔거나 구비서류 라벨에 의료기기 표시가 있으면 의료기기 검수를 한다
+        positive("gate_MD", ctx["md_confirmed"] or "의료기기" in cats or _md_notice0 or _md_doc, {"understand"})
         # 의료기기 품목 후보: 상품명·고시(회사 이름 칸 제외)에서 찾는다. 후보이거나 효능 문구가 있을 때만 AI에게 품목인지 묻는다.
         md_pairs = [(n.get("noticeCategoryDetailName"), n.get("content")) for n in env["s3"].get("notices") or [] if isinstance(n, dict)]
         md_text = watch_text(md_pairs, env["tags"])
         md_hits = md_item_hits(env["name"], md_text)
+        if not md_hits:  # 상품명·고시에 없으면 상세 이미지 글자·상세 글에서도 찾는다 (예: 상품명 '자기발생파스', 상세 '의료용 자기 발생기')
+            md_hits = md_item_hits(env["name"], f"{md_text} {env['vision_text']} {env.get('sdp_text', '')}")
         put("gate_MDI", bool(md_hits))
         md_marked = bool(ctx["has_md_label"] or ctx["md_confirmed"] or MD_MARK_RE.search(env["notices"]))
         # 의료기기 유사 품목(품목표)인데 오인 문구가 있으면 AI 답과 상관없이 의료기기 증빙을 요청한다 (업무 기준)
@@ -1486,13 +1600,17 @@ class Legacy:
         md_status = md_item_status(md_hits, bool(ctx["has_misleading"] or md_words), md_ans, md_marked)
         # 의료기기 표시가 없는데 허가·신고번호 문구가 있으면 확인 요청
         md_lic = find_license(f"{blob} {env.get('sdp_text', '')}") or (LICENSE_PHRASE_RE.search(f"{blob} {env.get('sdp_text', '')}") or [""])[0]
+        md_notice = any("의료기기" in f"{k} {v}" or "품목허가" in str(k or "") for k, v in md_pairs)
         put("gate_MD_LICENSE", bool(md_lic) and not md_marked)
-        if md_status[0] == "품목아님" and md_lic and not md_marked:
+        if md_lic and not md_marked and md_pairs and not md_notice and not NOT_DEVICE_RE.search(f"{env['vision_text']} {env.get('sdp_text', '')}"):
+            # 상세에 의료기기 허가번호가 있는데 고시가 의료기기 양식이 아님 → 고시 변경 요청 (가이드 p14~15)
+            md_status = ("고시변경", "")
+            out.setdefault("legacy", {})["md_note"] = f"상세에 의료기기 허가번호 문구({md_lic[:30]})가 있는데 고시가 의료기기 양식이 아님 → 고시 변경 요청"
+        elif md_status[0] == "품목아님" and md_lic and not md_marked:
             md_status = ("허가문구", "")
             out.setdefault("legacy", {})["md_note"] = f"의료기기 표시는 없는데 허가·신고번호 문구가 있음: {md_lic[:30]}"
         put("md_item_status", *md_status)
         # 의료기기 대기열로 들어왔고 고시가 의료기기 양식인데, 의료기기가 아니면 → 상품정보제공고시 변경 요청 (업무 기준: 의료기기 대기열만)
-        md_notice = any("의료기기" in f"{k} {v}" or "품목허가" in str(k or "") for k, v in md_pairs)
         if "의료기기" not in str(env.get("rg_cat") or "") or not md_notice:
             put("EXC_MD_NOTICE_CHANGE", False)
         elif "understand" in failed:
@@ -1523,11 +1641,38 @@ class Legacy:
         put("hpg_plain_container", hpg_decision == "pass")
         positive("gate_food", ctx["is_food"], {"understand"})
         positive("gate_TF", "꽃불류" in cats, {"vision"})
+        # 이미지 일부를 못 읽어 CF·HPG·TF가 '확인 불가'가 됐더라도, 상품 이해가 끝났고 대상일 근거가 하나도 없으면
+        # 대상 아님으로 확정한다 (예: 스포이드 세럼이 냉장냉동·고압가스·꽃불류 보류로 나오던 문제). DG의 '대상 아님 확정'과 같은 방식.
+        und = env.get("und") or {}
+        if und and "understand" not in failed:
+            seen = f"{env['name']} {env['notices']} {env['tags']} {env.get('ptype', '')} {env['vision_text']} {env.get('sdp_text', '')}"
+            img_why = failed.get("vision", "")
+            def words_clear(regex, meaning):
+                """근거 단어가 없거나, 있어도 AI가 문맥상 다른 뜻·들어 있지 않다는 뜻으로 확인한 경우."""
+                hits = list(dict.fromkeys(m.group(0) for m in regex.finditer(seen)))
+                return not hits or not (set(hits) - judge(hits, meaning, seen))
+
+            def rule_out(key, ok, why):
+                if key in unknown and ok():
+                    unknown.pop(key)
+                    facts[key] = False
+                    out.setdefault("legacy", {}).setdefault("gate_note", []).append(f"{why} (이미지 일부 못 읽음: {img_why[:40]})")
+            rule_out("gate_CF", lambda: und.get("is_food") is not True and und.get("storage_cold") is not True
+                     and words_clear(COLD_WORD_RE, "냉장·냉동으로 보관·배송해야 하는 상품인지"),
+                     "냉장냉동 대상 아님: 식품이 아니고 읽은 글자에 냉장·냉동 보관 근거 없음")
+            dropper = DROPPER_RE.search(seen) or any(str(x.get("spray_device") or "").lower() == "dropper" for x in env["vision"])
+            strong_gas = next((w for w in GAS_TEXT_WORDS if w in seen), "")
+            rule_out("gate_HPG", lambda: und.get("is_aerosol") is not True and not strong_gas
+                     and (dropper or words_clear(GAS_WORD_RE, "가스가 충전된 분사 제품(에어로졸)인지")),
+                     "고압가스 대상 아님: 스포이드 용기이고 가스·분사제 표기 없음" if dropper
+                     else "고압가스 대상 아님: AI가 에어로졸 아님으로 보고, 읽은 글자에 가스 충전·분사 제품 근거 없음")
+            rule_out("gate_TF", lambda: words_clear(FIRE_WORD_RE, "화약을 쓰는 제품(폭죽·불꽃놀이 등)인지"),
+                     "꽃불류 대상 아님: 읽은 글자에 화약·불꽃·폭죽 근거 없음")
         # 유해물질(TG)은 '검수 대상'으로 분류된 품목만 본다. 기존 엔진이 '검수 불필요'(_dg_approve)나
         # '등록불가'(DG/TG_DROP)로 끝낸 품목은 MSDS를 받지 않으므로 TG를 따로 걸지 않는다.
         for row in load_out_of_scope():
             put(oos_key(row), *oos_status(row, env["name"], f"{blob} {env['tags']}", bool(HAZARD_RE.search(blob)), ptype=env.get("ptype", ""), text_incomplete_why=
-                                          failed.get("vision", "")))
+                                          failed.get("vision", ""), judge=judge))
         tg_settled = dg_ruled_out or "_dg_approve" in cats or "DG/TG_DROP" in cats
         # 품목표: TG는 지정 품목(유성페인트류, 자동차용품, 붕산·붕사, 자동차·오토바이 배터리)만 검사한다
         dgtg = dgtg_lookup(ctx["dg_tg_match"], env["name"], f"{blob} {env['tags']}")
@@ -1612,19 +1757,36 @@ class Legacy:
             return None, failed["vision"]
 
         def label_medical():
-            marks = [str(v.get("medical_mark")).strip().lower() for v in env["vision"] if "medical_mark" in v]
-            if ctx["has_md_label"] or any(d["label_md_mark"] for d in details):
+            """라벨의 의료기기 표시 (가이드 의료기기 Q&A).
+            구비서류(라벨·허가증)에 표시가 있으면 도안 여부를 따지지 않고 인정한다.
+            상세 이미지는 실제 제품·포장 사진에 표시가 있어야 인정한다. 도안이나 글자로 적은 기재사항 표만 있으면 인정하지 않는다.
+            고시가 의료기기 양식인 것만으로는 라벨로 보지 않는다 (기존 엔진은 이것도 '표시 있음'으로 봄)."""
+            if any(d["label_md_mark"] and d["kind"] in ("label", "md_license") for d in details):
                 return "의료기기 표시 있음", ""
-            if any(m not in NEGATIVE_MARKS for m in marks):
-                # 상세 이미지의 표시가 전부 도안(시안)이면 실물 라벨로 인정하지 않는다 (의료기기 고시·대기열일 때만 확인)
-                if md_notice or "의료기기" in str(env.get("rg_cat") or ""):
-                    kinds = [self.md_label_kind(v, x) for v, x in env.get("vision_pairs") or []
-                             if str(x.get("medical_mark")).strip().lower() not in NEGATIVE_MARKS and "medical_mark" in x]
-                    if kinds and all(k == "design" for k in kinds):
-                        dnote("상세 이미지에 도안(시안) 라벨만 있음 → 실물 라벨 필요", "gate_MD")
-                        return "도안 라벨만", ""
-                return "의료기기 표시 있음", ""
-            return ("의료기기 표시 없음", "") if vision_ok else (None, failed["vision"])
+            marked = [(v, x) for v, x in env.get("vision_pairs") or []
+                      if "medical_mark" in x and str(x.get("medical_mark")).strip().lower() not in NEGATIVE_MARKS]
+            if marked:
+                kinds = [self.md_label_kind(v, x) for v, x in marked]
+                if "real" in kinds:
+                    return "의료기기 표시 있음", ""
+                if any(k is None for k in kinds):
+                    return None, "의료기기 표시가 실물 라벨 사진인지 AI로 확인하지 못함"
+                if any(k == "unclear" for k in kinds):
+                    return None, "의료기기 표시가 실물 라벨 사진인지 도안·기재사항 글자인지 구분되지 않음"
+                if missing_why:
+                    return None, missing_why + " (구비서류 라벨로 인정될 수 있음)"
+                dnote("상세에 실물 라벨이 없고 도안·기재사항 글자로만 의료기기 표시 → 실물 라벨 사진 또는 구비서류(라벨) 요청", "gate_MD")
+                return "도안 라벨만", ""
+            if ctx["has_md_label"] and not md_notice:
+                return "의료기기 표시 있음", ""  # 기존 엔진이 고시 외의 근거로 확정한 경우
+            if not vision_ok:
+                return None, failed["vision"]
+            if md_notice:
+                if missing_why:
+                    return None, missing_why
+                dnote("의료기기 고시인데 의료기기 표시가 있는 라벨(실물 사진·구비서류)을 찾지 못함 → 라벨 요청", "gate_MD")
+                return "라벨 미확인", ""
+            return "의료기기 표시 없음", ""
 
         def dg_verdict():
             if ctx["dg_tg_match"] is None and "DG/TG" not in cats:
@@ -1765,6 +1927,14 @@ class Legacy:
             elif loose:
                 v = "형식 불일치"
                 dnote(f"허가번호가 '제허 12-345 호' 형식에 맞지 않음: {loose.group(0).strip()}", "gate_MD")
+            elif missing_why:
+                return None, missing_why
+            elif not vision_ok:
+                return None, failed["vision"]
+            else:
+                # 기존 엔진은 서류 판정이 '승인'이면 허가번호 없이도 유효로 봤다. 표시와 허가번호가 모두 있어야 한다 (가이드)
+                v = "형식 불일치"
+                dnote("의료기기 표시는 있으나 허가번호를 상세·서류에서 찾지 못함 → 허가번호 확인 요청", "gate_MD")
             if lic and md_pairs and not md_notice:
                 dnote("의료기기 라벨·허가번호는 확인되나 상품정보제공고시가 의료기기 양식이 아님", "gate_MD")
                 return "고시아님", ""
@@ -1990,7 +2160,7 @@ class Legacy:
             facts.pop("is_food", None)
             unknown["is_food"] = "식품 여부 확인 필요: " + env["pet_unsure"]
         pairs = [(n.get("noticeCategoryDetailName"), n.get("content")) for n in env["s3"].get("notices") or [] if isinstance(n, dict)]
-        out["holds"] = component_watch(env["name"], watch_text(pairs, env["vision_text"], env["tags"]), facts)
+        out["holds"] = component_watch(env["name"], watch_text(pairs, env["vision_text"], env["tags"]), facts, judge=judge)
 
 
 def _doc_count(s3_mod, s3_data):

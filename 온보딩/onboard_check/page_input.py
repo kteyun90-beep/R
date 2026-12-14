@@ -129,6 +129,7 @@ def build(page: dict) -> dict:
     positive("gate_ML", misleading, u_why)
     # 의료기기 품목: 후보(상품명·고시)이거나 효능 문구가 있으면 입력의 understand.md_item(MEDICAL/OTHER/UNSURE)로 정한다
     md_hits = md_item_hits(name, watch_text(notices.items()))
+    md_hits = md_hits or md_item_hits(name, f"{watch_text(notices.items())} {img}")
     facts["gate_MDI"] = bool(md_hits)
     md_words = md_mislead_words(f"{name} {watch_text(notices.items())} {img}") if md_hits else []
     put("md_item_status", *md_item_status(md_hits, bool(misleading or md_words), parse_md_answer(u.get("md_item")), bool(md_mark)))
