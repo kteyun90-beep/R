@@ -1,0 +1,221 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>공개 페이지 판정</title>
+<style>
+  :root { --ink:#1c2430; --sub:#5b6675; --line:#d9dee6; --bg:#f5f6f8; --card:#fff; --accent:#2457c5;
+          --drop:#b3261e; --reject:#b25e00; --hold:#6b5b00; --ok:#1e7a46; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:15px/1.55 "Malgun Gothic","Apple SD Gothic Neo",system-ui,sans-serif; color:var(--ink); background:var(--bg); }
+  header { padding:18px 28px 10px; }
+  h1 { font-size:20px; margin:0 0 4px; }
+  header p { margin:0; color:var(--sub); font-size:13.5px; }
+  main { display:grid; grid-template-columns:minmax(360px,1fr) minmax(380px,1.1fr); gap:18px; padding:10px 28px 40px; align-items:start; }
+  @media (max-width: 900px) { main { grid-template-columns:1fr; } }
+  section { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:16px 18px; }
+  h2 { font-size:15px; margin:0 0 10px; }
+  label { display:block; font-size:13px; color:var(--sub); margin:12px 0 4px; }
+  input[type=text], input[type=number], textarea { width:100%; padding:8px 10px; border:1px solid var(--line); border-radius:7px; font:inherit; background:#fff; color:var(--ink); }
+  textarea { resize:vertical; }
+  input:focus, textarea:focus, button:focus-visible { outline:2px solid var(--accent); outline-offset:1px; }
+  .row { display:flex; gap:10px; } .row > div { flex:1; }
+  .hint { font-size:12.5px; color:var(--sub); margin-top:3px; }
+  fieldset { border:1px solid var(--line); border-radius:8px; margin:14px 0 0; padding:10px 12px 12px; }
+  legend { font-size:13px; color:var(--sub); padding:0 6px; }
+  .checks { display:grid; grid-template-columns:1fr 1fr; gap:4px 12px; }
+  .checks label { margin:0; color:var(--ink); font-size:14px; display:flex; gap:7px; align-items:flex-start; }
+  .bar { display:flex; gap:8px; flex-wrap:wrap; margin-top:16px; align-items:center; }
+  button { font:inherit; padding:8px 14px; border-radius:7px; border:1px solid var(--line); background:#fff; color:var(--ink); cursor:pointer; }
+  button.primary { background:var(--accent); border-color:var(--accent); color:#fff; font-weight:600; }
+  button:hover { filter:brightness(.97); }
+  .conclusion { padding:12px 14px; border-radius:8px; font-weight:600; margin-bottom:6px; border-left:5px solid; background:#f3f4f6; }
+  .conclusion.DROP { border-color:var(--drop); color:var(--drop); background:#fdf0ef; }
+  .conclusion.REJECT { border-color:var(--reject); color:var(--reject); background:#fdf4e7; }
+  .conclusion.HOLD { border-color:var(--hold); color:var(--hold); background:#fbf8e2; }
+  .conclusion.APPROVE { border-color:var(--ok); color:var(--ok); background:#ecf7f0; }
+  h3 { font-size:13.5px; margin:18px 0 6px; color:var(--sub); }
+  ul { list-style:none; margin:0; padding:0; }
+  li { padding:8px 0; border-top:1px solid var(--line); display:flex; gap:10px; align-items:flex-start; }
+  li:first-child { border-top:0; }
+  .tag { flex:none; font-size:12px; font-weight:700; padding:2px 8px; border-radius:20px; color:#fff; min-width:48px; text-align:center; }
+  .tag.DROP { background:var(--drop); } .tag.REJECT { background:var(--reject); } .tag.APPROVE { background:var(--ok); }
+  .tag.DOC { background:#5b6675; } .tag.LACK { background:var(--hold); }
+  .what b { display:block; font-size:14px; } .what span { font-size:13.5px; color:var(--sub); overflow-wrap:anywhere; }
+  .empty { color:var(--sub); font-size:13.5px; padding:4px 0; }
+  .error { color:var(--drop); }
+  details { margin-top:16px; } summary { cursor:pointer; color:var(--sub); font-size:13px; }
+  table { border-collapse:collapse; width:100%; font-size:12.5px; margin-top:8px; }
+  td { border-top:1px solid var(--line); padding:4px 6px; vertical-align:top; overflow-wrap:anywhere; }
+  td:first-child { color:var(--sub); width:40%; }
+</style>
+</head>
+<body>
+<header>
+  <h1>공개 페이지 판정</h1>
+  <p>상품 페이지에서 볼 수 있는 자료만으로 유형별 검수를 돌립니다. 셀러 구비서류가 있어야 정해지는 부분은 따로 표시합니다. 입력한 내용은 이 PC 밖으로 나가지 않습니다.</p>
+</header>
+<main>
+  <section>
+    <h2>1. 페이지 자료</h2>
+    <label for="name">상품명</label>
+    <input type="text" id="name">
+    <label for="category">카테고리</label>
+    <input type="text" id="category" placeholder="예: 생활용품 > 방향제">
+    <label for="notices">필수 표기정보 (한 줄에 하나, 항목: 내용)</label>
+    <textarea id="notices" rows="5" placeholder="품명: 방향제&#10;제조국: 대한민국&#10;보관방법: 실온보관"></textarea>
+    <label for="images">상세 이미지에서 읽은 글자</label>
+    <textarea id="images" rows="7" placeholder="이미지에 적힌 글자를 그대로 적습니다."></textarea>
+    <div class="row">
+      <div><label for="total">상세 이미지 전체 장수</label><input type="number" id="total" min="0"></div>
+      <div><label for="read">그중 글자를 읽은 장수</label><input type="number" id="read" min="0"></div>
+    </div>
+    <div class="hint">다 읽지 못했으면 "표시 없음"으로 치지 않고 "판단 못 함"으로 나옵니다.</div>
+
+    <fieldset>
+      <legend>2. 상품 이해 (페이지를 보고 사람이 판단)</legend>
+      <label style="margin-top:2px"><input type="checkbox" id="u_on" checked> 아래 내용을 채웠음 (끄면 "확인 불가"로 처리)</label>
+      <label for="ptype">상품 유형</label>
+      <input type="text" id="ptype" placeholder="예: 에어로졸 방향제">
+      <label for="dg">위험물(DG/TG) 품목명. 해당 없으면 비움</label>
+      <input type="text" id="dg" placeholder="예: 방향제, 접착제, 도료">
+      <div class="checks" style="margin-top:12px">
+        <label><input type="checkbox" id="contains_hazardous"> 가스·오일·화학물질이 실제로 들어 있음</label>
+        <label><input type="checkbox" id="is_aerosol"> 에어로졸·가스 제품</label>
+        <label><input type="checkbox" id="is_food"> 식품</label>
+        <label><input type="checkbox" id="storage_cold"> 냉장·냉동 보관 제품</label>
+        <label><input type="checkbox" id="medical_device"> 의료기기</label>
+        <label><input type="checkbox" id="medical_claim"> 의료 효능을 주장하는 문구 있음</label>
+        <label><input type="checkbox" id="is_cosmetics"> 화장품</label>
+        <label><input type="checkbox" id="is_medical_exempt"> 의약외품·의약품·동물용·생활화학제품</label>
+      </div>
+    </fieldset>
+
+    <div class="bar">
+      <button class="primary" id="go">판정하기</button>
+      <button id="load">자료 파일 열기</button>
+      <button id="save">자료 파일로 저장</button>
+      <button id="clear">비우기</button>
+      <input type="file" id="file" accept=".json" hidden>
+    </div>
+  </section>
+
+  <section aria-live="polite">
+    <h2>결과</h2>
+    <div id="out"><div class="empty">왼쪽에 자료를 넣고 "판정하기"를 누르세요.</div></div>
+  </section>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const FLAGS = ["contains_hazardous","is_aerosol","is_food","storage_cold","medical_device","medical_claim","is_cosmetics","is_medical_exempt"];
+
+function collect() {
+  const notices = {};
+  for (const line of $("notices").value.split("\n")) {
+    const i = line.search(/[:：]/);
+    if (i > 0) notices[line.slice(0, i).trim()] = line.slice(i + 1).trim();
+    else if (line.trim()) notices[line.trim()] = "";
+  }
+  const img = $("images").value.trim();
+  const page = { name: $("name").value.trim(), category: $("category").value.trim(), notices,
+                 image_texts: img ? [img] : [] };
+  if ($("total").value !== "") {
+    page.images_total = Number($("total").value);
+    page.images_read = $("read").value !== "" ? Number($("read").value) : page.images_total;
+  }
+  if ($("u_on").checked) {
+    const u = { product_type: $("ptype").value.trim(), dg_tg_match: $("dg").value.trim() || null };
+    for (const f of FLAGS) u[f] = $(f).checked;
+    page.understand = u;
+  }
+  return page;
+}
+
+function fill(page) {
+  $("name").value = page.name || "";
+  $("category").value = page.category || "";
+  const n = page.notices || {};
+  $("notices").value = (Array.isArray(n) ? n.map(x => `${x.name}: ${x.content}`) : Object.entries(n).map(([k, v]) => `${k}: ${v}`)).join("\n");
+  $("images").value = (page.image_texts || []).join("\n\n");
+  $("total").value = page.images_total ?? "";
+  $("read").value = page.images_read ?? "";
+  const u = page.understand;
+  $("u_on").checked = !!u;
+  $("ptype").value = (u && u.product_type) || "";
+  $("dg").value = (u && u.dg_tg_match) || "";
+  for (const f of FLAGS) $(f).checked = !!(u && u[f]);
+}
+
+function el(tag, cls, text) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text != null) e.textContent = text;
+  return e;
+}
+
+function list(title, rows, tagOf) {
+  const box = document.createDocumentFragment();
+  box.append(el("h3", "", title));
+  if (!rows.length) { box.append(el("div", "empty", "없음")); return box; }
+  const ul = el("ul");
+  for (const r of rows) {
+    const li = el("li");
+    const [cls, label] = tagOf(r);
+    li.append(el("span", "tag " + cls, label));
+    const w = el("div", "what");
+    w.append(el("b", "", r.check), el("span", "", r.message));
+    li.append(w);
+    ul.append(li);
+  }
+  box.append(ul);
+  return box;
+}
+
+function show(res) {
+  const out = $("out");
+  out.replaceChildren();
+  if (res.error) { out.append(el("div", "error", res.error)); return; }
+  const g = res.groups;
+  const label = { DROP: "등록불가", REJECT: "반려", APPROVE: "통과" };
+  out.append(el("div", "conclusion " + g.level, g.conclusion));
+  out.append(list("공개 자료만으로 확정", g.decided, r => [r.verdict, label[r.verdict]]));
+  out.append(list("대상이지만 셀러 서류가 있어야 판단", g.need_docs, () => ["DOC", "서류"]));
+  out.append(list("자료가 부족해 판단 못 함", g.lacking, () => ["LACK", "보류"]));
+  out.append(el("h3", "", "대상 아님"));
+  out.append(el("div", "empty", g.skipped.join(", ") || "없음"));
+  const d = el("details");
+  d.append(el("summary", "", "판정에 쓴 값 보기"));
+  const t = el("table");
+  for (const [k, v] of Object.entries(res.facts)) { const tr = el("tr"); tr.append(el("td", "", k), el("td", "", String(v))); t.append(tr); }
+  for (const [k, v] of Object.entries(res.unknown)) { const tr = el("tr"); tr.append(el("td", "", k), el("td", "", "확인 불가: " + v)); t.append(tr); }
+  d.append(t);
+  out.append(d);
+}
+
+$("go").onclick = async () => {
+  $("out").replaceChildren(el("div", "empty", "판정 중..."));
+  try {
+    const r = await fetch("/judge", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(collect()) });
+    show(await r.json());
+  } catch (e) { show({ error: "서버에 연결하지 못했습니다: " + e.message }); }
+};
+$("clear").onclick = () => { fill({}); $("u_on").checked = true; $("out").replaceChildren(el("div", "empty", "왼쪽에 자료를 넣고 \"판정하기\"를 누르세요.")); };
+$("load").onclick = () => $("file").click();
+$("file").onchange = async e => {
+  const f = e.target.files[0];
+  if (!f) return;
+  try { fill(JSON.parse((await f.text()).replace(/^﻿/, ""))); $("go").click(); }
+  catch (err) { show({ error: "파일을 읽지 못했습니다: " + err.message }); }
+  e.target.value = "";
+};
+$("save").onclick = () => {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([JSON.stringify(collect(), null, 1)], { type: "application/json" }));
+  a.download = "page.json";
+  a.click();
+  URL.revokeObjectURL(a.href);
+};
+</script>
+</body>
+</html>

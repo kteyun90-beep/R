@@ -1,0 +1,4 @@
+def load_all_doc_parses():
+    return {"1": {"docs": [{"parse": {"doc_type": "MSDS", "text": "석유류"}}]}}
+def ensure_doc_parsed(viid, s3, dp):
+    return dp.get(viid, {})

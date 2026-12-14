@@ -34,3 +34,7 @@ Thumbs.db
 desktop.ini
 .vscode/
 .idea/
+
+# 복원한 기존 엔진 (회사 코드). 저장소에 올리지 않는다.
+RG/
+.claude/

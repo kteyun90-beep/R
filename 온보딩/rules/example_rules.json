@@ -1,0 +1,120 @@
+{
+  "version": "example-1",
+  "_note": "구조를 보여주기 위한 예시 규칙. 실제 매뉴얼 기준이 아님. 실제 규칙은 회사 랩탑에서 이 형식으로 따로 만든다.",
+  "checks": [
+    {
+      "id": "DG",
+      "name": "위험물(DG/TG)",
+      "triggers": [
+        {"label": "상품명·고시·태그 키워드", "when": {"text_any": {"paths": ["fields.name", "fields.notice", "fields.tags"], "words": ["방향제", "디퓨저", "접착제", "세정제", "페인트"]}}},
+        {"label": "LLM 위험물 품목", "when": {"present": "llm.dg_tg_match"}},
+        {"label": "이미지 위험물 표시", "when": {"true": "vision.hazard_mark"}}
+      ],
+      "exemptions": [
+        {"id": "DG-EX1", "reason": "화장품 (손소독제류 제외)",
+         "when": {"all": [{"true": "llm.is_cosmetics"}, {"not": {"text_any": {"paths": ["fields.name"], "words": ["손소독"]}}}]}}
+      ],
+      "start": "DG_ROOT",
+      "nodes": {
+        "DG_ROOT": {"each": ["DG_MARK", "DG_DOC"]},
+        "DG_MARK": {"label": "이미지 위험물 표시", "if": {"true": "vision.hazard_mark"},
+                    "then": {"verdict": "DROP", "rule_id": "DG-01", "message": "위험물 표시가 있는 이미지"},
+                    "else": {"verdict": "APPROVE", "rule_id": "DG-01", "message": "위험물 표시 없음"}},
+        "DG_DOC": {"label": "MSDS 첨부", "if": {"present": "docs.msds_class"}, "then": "DG_MSDS",
+                   "else": {"verdict": "REJECT", "rule_id": "DG-02", "message": "MSDS 미첨부"}},
+        "DG_MSDS": {"label": "MSDS 분류", "if": {"eq": ["docs.msds_class", "비위험물"]},
+                    "then": {"verdict": "APPROVE", "rule_id": "DG-03", "message": "MSDS 비위험물"},
+                    "else": "DG_MSDS2"},
+        "DG_MSDS2": {"label": "MSDS 위험물", "if": {"eq": ["docs.msds_class", "위험물"]},
+                     "then": {"verdict": "DROP", "rule_id": "DG-04", "message": "MSDS상 위험물"},
+                     "else": {"verdict": "HOLD", "rule_id": "DG-05", "message": "MSDS 분류를 사람이 확인"}}
+      }
+    },
+    {
+      "id": "HPG",
+      "name": "고압가스",
+      "triggers": [
+        {"label": "키워드", "when": {"text_any": {"paths": ["fields.name", "fields.notice"], "words": ["에어로졸", "부탄가스", "스프레이", "소화기"]}}},
+        {"label": "LLM 에어로졸", "when": {"true": "llm.is_aerosol"}}
+      ],
+      "start": "HPG_ROOT",
+      "nodes": {
+        "HPG_ROOT": {"label": "가스실린더 그림문자", "if": {"true": "vision.ghs04"},
+                     "then": {"verdict": "DROP", "rule_id": "HPG-01", "message": "가스실린더 그림문자"},
+                     "else": "HPG_DOC"},
+        "HPG_DOC": {"label": "고압가스 확인서", "if": {"present": "docs.hpg_confirm"},
+                    "then": {"verdict": "APPROVE", "rule_id": "HPG-02", "message": "확인서 있음"},
+                    "else": {"verdict": "REJECT", "rule_id": "HPG-03", "message": "고압가스 확인서 필요"}}
+      }
+    },
+    {
+      "id": "MD",
+      "name": "의료기기·오인광고",
+      "triggers": [
+        {"label": "LLM 의료기기", "when": {"true": "llm.medical_device"}},
+        {"label": "고시 '의료기기'", "when": {"text_any": {"paths": ["fields.notice"], "words": ["의료기기"]}}},
+        {"label": "효능 표현", "when": {"true": "llm.medical_claim"}}
+      ],
+      "start": "MD_ROOT",
+      "nodes": {
+        "MD_ROOT": {"each": ["MD_PERMIT", "MD_CLAIM"]},
+        "MD_PERMIT": {"label": "의료기기 여부", "if": {"true": "llm.medical_device"}, "then": "MD_PERMIT2",
+                      "else": {"verdict": "APPROVE", "rule_id": "MD-01", "message": "의료기기 아님"}},
+        "MD_PERMIT2": {"label": "허가번호 형식", "if": {"regex": ["docs.permit_no", "^제?\\s?\\d{2}-\\d+\\s?호?$"]},
+                       "then": {"verdict": "APPROVE", "rule_id": "MD-02", "message": "허가번호 형식 맞음"},
+                       "else": {"verdict": "REJECT", "rule_id": "MD-03", "message": "허가번호 형식 불일치"}},
+        "MD_CLAIM": {"label": "비의료기기 효능 표현", "if": {"all": [{"true": "llm.medical_claim"}, {"not": {"true": "llm.medical_device"}}]},
+                     "then": "MD_DISCLAIM",
+                     "else": {"verdict": "APPROVE", "rule_id": "MD-04", "message": "오인 표현 없음"}},
+        "MD_DISCLAIM": {"label": "의료기기 아님 소명", "if": {"text_any": {"paths": ["fields.detail"], "words": ["의료기기가 아닙니다"]}},
+                        "then": {"verdict": "APPROVE", "rule_id": "MD-05", "message": "소명 있음"},
+                        "else": {"verdict": "DROP", "rule_id": "MD-06", "message": "의료기기 오인 광고"}}
+      }
+    },
+    {
+      "id": "CF",
+      "name": "냉장냉동",
+      "triggers": [
+        {"label": "LLM 냉장 보관", "when": {"true": "llm.storage_cold"}},
+        {"label": "고시 보관방법", "when": {"text_any": {"paths": ["fields.notice"], "words": ["냉장", "냉동"]}}},
+        {"label": "이미지 보관 문구", "when": {"text_any": {"paths": ["vision.storage_text"], "words": ["냉장", "냉동"]}}}
+      ],
+      "start": "CF_ROOT",
+      "nodes": {
+        "CF_ROOT": {"label": "실온 보관 확인", "if": {"text_any": {"paths": ["vision.storage_text"], "words": ["실온", "상온"]}},
+                    "then": {"verdict": "APPROVE", "rule_id": "CF-01", "message": "이미지에서 실온 보관 확인"},
+                    "else": "CF_DOC"},
+        "CF_DOC": {"label": "공문", "if": {"present": "docs.official_letter"},
+                   "then": {"verdict": "APPROVE", "rule_id": "CF-02", "message": "공문 있음"},
+                   "else": {"verdict": "DROP", "rule_id": "CF-03", "message": "냉장/냉동 상품"}}
+      }
+    },
+    {
+      "id": "FW",
+      "name": "꽃불류",
+      "triggers": [
+        {"label": "키워드", "when": {"text_any": {"paths": ["fields.name", "fields.tags"], "words": ["폭죽", "불꽃", "꽃불"]}}},
+        {"label": "이미지 꽃불류", "when": {"true": "vision.firework"}}
+      ],
+      "start": "FW_ROOT",
+      "nodes": {
+        "FW_ROOT": {"label": "화약 없음 소명", "if": {"text_any": {"paths": ["fields.detail"], "words": ["화약 없음", "화약 미사용"]}},
+                    "then": {"verdict": "APPROVE", "rule_id": "FW-01", "message": "화약 없음"},
+                    "else": {"verdict": "DROP", "rule_id": "FW-02", "message": "꽃불류"}}
+      }
+    },
+    {
+      "id": "SC",
+      "name": "제재국가",
+      "triggers": [
+        {"label": "원산지 확인 (모든 제품)", "when": {"present": "fields.origin"}}
+      ],
+      "start": "SC_ROOT",
+      "nodes": {
+        "SC_ROOT": {"label": "원산지", "if": {"text_any": {"paths": ["fields.origin"], "words": ["이란", "북한", "조선민주주의인민공화국", "쿠바", "Iran", "DPRK", "Cuba"]}},
+                    "then": {"verdict": "DROP", "rule_id": "SC-01", "message": "제재국가 원산지"},
+                    "else": {"verdict": "APPROVE", "rule_id": "SC-02", "message": "제재국가 아님"}}
+      }
+    }
+  ]
+}

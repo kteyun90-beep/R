@@ -1,0 +1,12 @@
+# 자료 공유 보드에서 내보낸 회사 자료. 저장소에 올리지 않는다.
+inbox/
+# 회사 화면을 찍은 사진. 참고용으로만 쓰고 저장소에 올리지 않는다.
+툴 html 캡쳐/
+*.jpg
+*.jpeg
+*.png
+onboarding-materials-*.json
+onboarding-materials-*.md
+local/
+__pycache__/
+.claude/

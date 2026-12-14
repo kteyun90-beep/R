@@ -1,0 +1,28 @@
+{
+ "id": "예시-냉동",
+ "name": "예시 왕만두 1kg",
+ "category": "식품",
+ "notices": {
+  "품명": "만두",
+  "원산지": "대한민국",
+  "보관방법": "-18도 이하 냉동보관"
+ },
+ "image_texts": [
+  "맛있는 왕만두",
+  "조리방법"
+ ],
+ "images_total": 2,
+ "images_read": 2,
+ "understand": {
+  "product_type": "냉동식품",
+  "dg_tg_match": null,
+  "is_aerosol": false,
+  "storage_cold": true,
+  "medical_device": false,
+  "medical_claim": false,
+  "is_cosmetics": false,
+  "is_food": true,
+  "is_medical_exempt": false,
+  "contains_hazardous": false
+ }
+}

@@ -1,0 +1,201 @@
+{
+  "_설명": "기존 판정 트리(사이퍼)를 변환할 때 붙이는 보완. 트리 진입 조건은 사이퍼에 없고 기존 엔진 코드에 있어서 여기서 정한다. 대상 신호는 여러 개를 OR로 묶는다. gate_* 는 기존 엔진의 진입 조건(연결 모듈이 계산), text_any 는 기존 엔진이 놓쳐도 잡기 위한 추가 신호(제안값, 업무 기준으로 확인 필요).",
+  "checks": {
+    "ALL_ROOT": {
+      "name": "공통 검수",
+      "triggers": [
+        {
+          "label": "모든 제품",
+          "when": {
+            "always": true
+          }
+        }
+      ]
+    },
+    "ML_ROOT": {
+      "name": "의료기기 오인광고",
+      "triggers": [
+        {
+          "label": "기존 엔진 오인광고 신호",
+          "when": {
+            "true": "facts.gate_ML"
+          }
+        },
+        {
+          "label": "상품 정보 의료 효능 문구",
+          "when": {
+            "text_any": {
+              "paths": [
+                "text.name",
+                "text.notices",
+                "text.vision"
+              ],
+              "words": [
+                "통증완화",
+                "치료",
+                "교정",
+                "혈액순환",
+                "의료용"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "DG_ROOT": {
+      "name": "위험물 (DG)",
+      "triggers": [
+        {
+          "label": "기존 엔진 DG/TG 신호",
+          "when": {
+            "true": "facts.gate_DG"
+          }
+        }
+      ]
+    },
+    "TG_ROOT": {
+      "name": "유해화학물질 (TG)",
+      "triggers": [
+        {
+          "label": "기존 엔진 DG/TG 신호",
+          "when": {
+            "true": "facts.gate_DG"
+          }
+        }
+      ]
+    },
+    "HPG_ROOT": {
+      "name": "고압가스",
+      "triggers": [
+        {
+          "label": "기존 엔진 고압가스 신호",
+          "when": {
+            "true": "facts.gate_HPG"
+          }
+        },
+        {
+          "label": "상품명 가스 제품",
+          "when": {
+            "text_any": {
+              "paths": [
+                "text.name"
+              ],
+              "words": [
+                "에어로졸",
+                "라이터",
+                "부탄",
+                "소화기",
+                "스프레이"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "HPG_CERT_CHECK": {
+      "name": "고압가스 압력 기준",
+      "triggers": [
+        {
+          "label": "고압가스확인서 제출됨",
+          "when": {
+            "true": "facts.gate_HPG_CERT"
+          }
+        }
+      ]
+    },
+    "MD_ROOT": {
+      "name": "의료기기",
+      "triggers": [
+        {
+          "label": "기존 엔진 의료기기 신호",
+          "when": {
+            "true": "facts.gate_MD"
+          }
+        }
+      ]
+    },
+    "CF_ROOT": {
+      "name": "냉장냉동",
+      "triggers": [
+        {
+          "label": "기존 엔진 냉장냉동 신호",
+          "when": {
+            "true": "facts.gate_CF"
+          }
+        },
+        {
+          "label": "보관방법 문구",
+          "when": {
+            "text_any": {
+              "paths": [
+                "text.notices",
+                "text.vision"
+              ],
+              "words": [
+                "냉장",
+                "냉동"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "TF_ROOT": {
+      "name": "꽃불류",
+      "triggers": [
+        {
+          "label": "기존 엔진 꽃불류 신호",
+          "when": {
+            "true": "facts.gate_TF"
+          }
+        },
+        {
+          "label": "상품명 불꽃놀이 제품",
+          "when": {
+            "text_any": {
+              "paths": [
+                "text.name",
+                "text.tags"
+              ],
+              "words": [
+                "폭죽",
+                "불꽃놀이",
+                "꽃불",
+                "스파클라"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "SC_ROOT": {
+      "name": "제재국가 원산지",
+      "triggers": [
+        {
+          "label": "원산지에 제재국가 표기",
+          "when": {
+            "true": "facts.gate_SC"
+          }
+        }
+      ]
+    }
+  },
+  "nodes": {
+    "CF_GRAIN": {
+      "cases": {
+        "해당없음": {
+          "verdict": "APPROVE",
+          "rule_id": "CF-가변정보없음",
+          "message": "쌀/잡곡 가변정보(도정일자/포장일자) 노출 없음"
+        }
+      }
+    },
+    "ALL_CROSS_CHECK": {
+      "replace": {
+        "verdict": "APPROVE",
+        "rule_id": "ALL-공통통과",
+        "message": "공통 검수 통과. 다른 유형은 각 트리에서 모두 검사함"
+      }
+    }
+  }
+}

@@ -1,0 +1,27 @@
+{
+ "id": "예시-스프레이",
+ "name": "예시 방향 스프레이 300ml",
+ "category": "생활용품",
+ "notices": {
+  "품명": "방향제",
+  "제조국": "대한민국"
+ },
+ "image_texts": [
+  "상쾌한 향기 방향 스프레이",
+  "고압가스 사용 가연성 제품 화기주의 에어로졸"
+ ],
+ "images_total": 2,
+ "images_read": 2,
+ "understand": {
+  "product_type": "에어로졸 방향제",
+  "dg_tg_match": "방향제",
+  "is_aerosol": true,
+  "storage_cold": false,
+  "medical_device": false,
+  "medical_claim": false,
+  "is_cosmetics": false,
+  "is_food": false,
+  "is_medical_exempt": false,
+  "contains_hazardous": true
+ }
+}

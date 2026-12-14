@@ -1,0 +1,13 @@
+{
+ "id": "예시-일부만읽음",
+ "name": "예시 면 수건 5매",
+ "category": "생활용품",
+ "notices": {
+  "품명": "수건"
+ },
+ "image_texts": [
+  "부드러운 면 수건"
+ ],
+ "images_total": 5,
+ "images_read": 1
+}

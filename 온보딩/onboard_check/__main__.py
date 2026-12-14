@@ -1,0 +1,197 @@
+"""사용법 (온보딩 폴더에서):
+
+    python -m onboard_check validate rules.json
+    python -m onboard_check run rules.json products.jsonl -o results.jsonl
+    python -m onboard_check compare results.jsonl workers.csv --alias alias.json -o mismatches.csv
+    python -m onboard_check convert decision_tree_init.cypher -o local/rules.json
+    python -m onboard_check schema 캐시폴더1 캐시폴더2 --values lighter_type,verdict
+    python -m onboard_check legacy <기존 엔진 상위 폴더> 입력.json --facts local/rules.facts.json -o local/products.jsonl
+"""
+from __future__ import annotations
+
+import argparse
+import os
+import json
+import sys
+
+from . import compare as cmp
+from . import cypher_convert as cc
+from . import schema_dump as sd
+from .engine import CoverageError, Engine, RuleError, validate_rules
+
+
+def _validate(a):
+    with open(a.rules, encoding="utf-8") as f:
+        rules = json.load(f)
+    warns = validate_rules(rules)
+    print(f"규칙 정상: 검사 유형 {len(rules['checks'])}개 ({', '.join(c['id'] for c in rules['checks'])})")
+    for w in warns:
+        print("경고:", w)
+
+
+def _run(a):
+    eng = Engine.from_file(a.rules)
+    counts, n = {}, 0
+    with open(a.products, encoding="utf-8") as fin, open(a.out, "w", encoding="utf-8") as fout:
+        for lineno, line in enumerate(fin, 1):
+            if not line.strip():
+                continue
+            try:
+                res = eng.run(json.loads(line))
+            except CoverageError as e:
+                sys.exit(f"{lineno}행: 전수 검사 실패, 중단합니다: {e}")
+            fout.write(json.dumps(res, ensure_ascii=False) + "\n")
+            counts[res["final"]] = counts.get(res["final"], 0) + 1
+            n += 1
+    print(f"{n}건 판정 → {a.out}")
+    print("최종 판정:", ", ".join(f"{k} {v}" for k, v in sorted(counts.items())))
+
+
+def _compare(a):
+    alias = cmp.load_alias(a.alias)
+    results = cmp.load_results(a.results)
+    workers = cmp.load_workers(a.workers, alias)
+    if not results:
+        sys.exit("엔진 결과가 비어 있습니다")
+    check_ids = [c["check"] for c in next(iter(results.values()))["checks"]]
+    rep = cmp.compare(results, workers, check_ids)
+    print(cmp.summary_text(rep))
+    if a.out:
+        cmp.write_mismatches(rep["mismatches"], a.out)
+        print(f"\n불일치 {len(rep['mismatches'])}건 → {a.out}")
+
+
+def _write(path, text):
+    os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(text)
+
+
+def _convert(a):
+    with open(a.cypher, encoding="utf-8-sig") as f:
+        text = f.read()
+    patch = None
+    if a.patch:
+        with open(a.patch, encoding="utf-8") as f:
+            patch = json.load(f)
+    rules, report, facts = cc.convert(text, patch, version=a.version)
+    base = os.path.splitext(a.out)[0]
+    summary = cc.report_text(rules, report, facts)
+    _write(a.out, json.dumps(rules, ensure_ascii=False, indent=1))
+    _write(base + ".report.txt", summary)
+    _write(base + ".facts.json", json.dumps(facts, ensure_ascii=False, indent=1))
+    print(summary)
+    print(f"\n규칙 → {a.out}\n리포트 → {base}.report.txt\n필요한 fact 목록 → {base}.facts.json")
+
+
+def _schema(a):
+    show = [x.strip() for x in (a.values or "").split(",") if x.strip()]
+    for t in a.targets:
+        print(sd.dump(t, show, a.sample))
+        print()
+
+
+def _page(a):
+    from . import page_input as pi
+    with open(a.rules, encoding="utf-8") as f:
+        rules = json.load(f)
+    with open(a.page, encoding="utf-8-sig") as f:
+        page = json.load(f)
+    product = pi.build(page)
+    result = Engine(rules).run(product)
+    print(pi.report(result, product))
+    if a.out:
+        with open(a.out, "w", encoding="utf-8") as f:
+            json.dump({"product": product, "result": result}, f, ensure_ascii=False, indent=1)
+
+
+def _legacy(a):
+    from collections import Counter
+
+    from . import legacy_bridge as lb
+    with open(a.facts, encoding="utf-8") as f:
+        spec = json.load(f)
+    rows = lb.load_rows(a.input)
+    if a.limit:
+        rows = rows[:a.limit]
+    print(f"입력 {len(rows)}건. 기존 엔진 불러오는 중...")
+    leg = lb.Legacy(a.engine_root, a.cache, allow_api=not a.no_api)
+    print(f"  외부 호출 감시: {', '.join(leg.watched) or '없음 (패키지 없음)'}")
+    fail_c, n = Counter(), 0
+    os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)
+    with open(a.out, "w", encoding="utf-8") as f:
+        for i, row in enumerate(rows, 1):
+            p = leg.product(row, spec)
+            if not p["id"]:
+                continue
+            f.write(json.dumps(p, ensure_ascii=False) + "\n")
+            n += 1
+            fail_c.update(p["failed_sources"].keys())
+            if i % 20 == 0:
+                print(f"  {i}/{len(rows)}")
+    print(f"\n{n}건 → {a.out}")
+    print("못 구한 출처 (제품 수): " + (", ".join(f"{k} {v}" for k, v in fail_c.most_common()) or "없음"))
+    base = os.path.dirname(os.path.abspath(a.out))
+    w = lb.write_workers(rows, os.path.join(base, "workers.csv"))
+    if w:
+        with open(os.path.join(base, "alias.json"), "w", encoding="utf-8") as f:
+            json.dump(lb.WORKER_ALIAS, f, ensure_ascii=False, indent=1)
+        print(f"작업자 정답 {w}건 → {base}/workers.csv (대조용 alias.json 함께 생성)")
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(prog="onboard_check", description="누락 없는 온보딩 판정 엔진")
+    sub = p.add_subparsers(dest="cmd", required=True)
+    v = sub.add_parser("validate", help="규칙 파일 검사")
+    v.add_argument("rules")
+    v.set_defaults(fn=_validate)
+    r = sub.add_parser("run", help="제품 JSONL 판정")
+    r.add_argument("rules")
+    r.add_argument("products")
+    r.add_argument("-o", "--out", default="results.jsonl")
+    r.set_defaults(fn=_run)
+    c = sub.add_parser("compare", help="작업자 결과와 대조")
+    c.add_argument("results")
+    c.add_argument("workers")
+    c.add_argument("--alias")
+    c.add_argument("-o", "--out")
+    c.set_defaults(fn=_compare)
+    k = sub.add_parser("convert", help="사이퍼 트리를 규칙 JSON으로 변환하고 구멍을 찾는다")
+    k.add_argument("cypher")
+    k.add_argument("-o", "--out", default="local/rules.json")
+    k.add_argument("--patch", help="끊긴 노드나 그 외 경로를 보완하는 JSON")
+    k.add_argument("--version", default="")
+    k.set_defaults(fn=_convert)
+    s = sub.add_parser("schema", help="데이터 파일의 구조만 출력 (값은 출력 안 함)")
+    s.add_argument("targets", nargs="+")
+    s.add_argument("--values", help="값 종류까지 볼 키 이름 (쉼표로 구분)")
+    s.add_argument("--sample", type=int, default=5)
+    s.set_defaults(fn=_schema)
+    g = sub.add_parser("page", help="공개 상품 페이지에서 읽은 자료(JSON) 한 건을 판정한다")
+    g.add_argument("page", help="페이지 자료 JSON (형식은 page_input.py 참고)")
+    g.add_argument("--rules", default="local/rules.json")
+    g.add_argument("-o", "--out", help="입력과 결과 전체를 저장할 JSON")
+    g.set_defaults(fn=_page)
+    g = sub.add_parser("web", help="공개 페이지 자료를 입력하고 결과를 보는 화면을 연다")
+    g.add_argument("--rules", default="local/rules.json")
+    g.add_argument("--port", type=int, default=8765)
+    g.add_argument("--no-browser", action="store_true")
+    g.set_defaults(fn=lambda a: __import__("onboard_check.web", fromlist=["serve"]).serve(a.rules, a.port, not a.no_browser))
+    g = sub.add_parser("legacy", help="기존 엔진을 불러 새 엔진 입력(products.jsonl)을 만든다")
+    g.add_argument("engine_root", help="engine/ 폴더가 들어 있는 상위 폴더")
+    g.add_argument("input", help="VIID 목록(.txt/.xlsx) 또는 테스트셋(.json)")
+    g.add_argument("--facts", default="local/rules.facts.json")
+    g.add_argument("-o", "--out", default="local/products.jsonl")
+    g.add_argument("--cache", default="local", help="상품 이해 결과를 저장할 폴더")
+    g.add_argument("--no-api", action="store_true", help="외부 호출 없이 캐시만 사용 (없는 값은 HOLD)")
+    g.add_argument("--limit", type=int, default=0, help="앞에서 N건만")
+    g.set_defaults(fn=_legacy)
+    a = p.parse_args(argv)
+    try:
+        a.fn(a)
+    except RuleError as e:
+        sys.exit(f"규칙 오류: {e}")
+
+
+if __name__ == "__main__":
+    main()

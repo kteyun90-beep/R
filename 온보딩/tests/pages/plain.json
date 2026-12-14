@@ -1,0 +1,27 @@
+{
+ "id": "예시-일반",
+ "name": "예시 면 수건 5매",
+ "category": "생활용품",
+ "notices": {
+  "품명": "수건",
+  "제조국": "대한민국"
+ },
+ "image_texts": [
+  "부드러운 면 수건",
+  "세탁 방법"
+ ],
+ "images_total": 3,
+ "images_read": 3,
+ "understand": {
+  "product_type": "수건",
+  "dg_tg_match": null,
+  "is_aerosol": false,
+  "storage_cold": false,
+  "medical_device": false,
+  "medical_claim": false,
+  "is_cosmetics": false,
+  "is_food": false,
+  "is_medical_exempt": false,
+  "contains_hazardous": false
+ }
+}
