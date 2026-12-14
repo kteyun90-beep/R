@@ -237,6 +237,9 @@ def convert(text: str, patch: dict | None = None, version: str = "") -> tuple:
 
     # patch: 사람이 정한 보완을 덮어쓴다
     for node_id, pz in ((patch or {}).get("nodes") or {}).items():
+        if "new" in pz:  # 사이퍼에 없는 노드를 새로 만든다 (다른 노드의 replace에서 이름으로 가리킨다)
+            built[node_id] = dict(pz["new"])
+            continue
         if node_id not in built:
             report["problems"].append(f"patch: 없는 노드 {node_id}")
             continue

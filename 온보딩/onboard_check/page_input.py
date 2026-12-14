@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import re
 
+from .legacy_bridge import TARGET_GATES, component_watch, md_item_hits, md_item_status, parse_md_answer, pet_status, watch_text
 from .legacy_bridge import (CANCEL_RE, GIFT_WORDS, HANGUL_RE, HAZARD_RE, ORIGIN_RE,
                             PLEDGE_BLOCK_WORDS, SANCTIONED, load_out_of_scope, oos_key, oos_status)
 
@@ -80,10 +81,6 @@ def build(page: dict) -> dict:
 
     # 공통
     put("seller_cancel", ("취소문구 있음" if CANCEL_RE.search(name) else "정상") if name else None, "상품명 없음")
-    if total == 0:
-        put("sdp_quality", "SDP부족")
-    else:
-        put("sdp_quality", *neg("정상", HANGUL_RE.search(img), "SDP부족", vision_why))
 
     # 위험물 (DG/TG)
     dg = u.get("dg_tg_match")
@@ -122,6 +119,10 @@ def build(page: dict) -> dict:
     misleading = u.get("medical_claim") and not (u.get("is_cosmetics") or u.get("is_food") or u.get("is_medical_exempt"))
     positive("gate_MD", u.get("medical_device") or "의료기기" in notice_text, u_why)
     positive("gate_ML", misleading, u_why)
+    # 의료기기 품목: 후보(상품명·고시)이거나 효능 문구가 있으면 입력의 understand.md_item(MEDICAL/OTHER/UNSURE)로 정한다
+    md_hits = md_item_hits(name, watch_text(notices.items()))
+    facts["gate_MDI"] = bool(md_hits)
+    put("md_item_status", *md_item_status(md_hits, bool(misleading), parse_md_answer(u.get("md_item")), bool(md_mark)))
     put("label_medical", *neg("의료기기 표시 있음", md_mark, "의료기기 표시 없음", vision_why))
     put("md_exemption", *neg("의약외품/화장품/동물용 명시", exempt, "명시 없음", u_why))
     put("md_suspicious", *neg("오인문구 or 유사품목", u.get("medical_claim") or u.get("medical_device"), "해당없음", u_why))
@@ -137,10 +138,16 @@ def build(page: dict) -> dict:
     # 냉장냉동
     storage_text = " ".join(v for k, v in notices.items() if "보관" in k) + " " + img
     cold, room = bool(COLD_RE.search(storage_text)), bool(ROOM_RE.search(storage_text))
-    is_food = bool(u.get("is_food"))
+    # 사람이 먹는 것만 식품. 먹는 반려동물용은 비식품이지만 보관방법은 확인돼야 통과한다
+    pet, pet_why = pet_status(name, ptype, page.get("category", "")) if u.get("is_food") else ("human", "")
+    is_food = bool(u.get("is_food")) and pet != "pet"
+    pet_edible = bool(u.get("is_food")) and pet == "pet"
     positive("gate_food", is_food, u_why)
-    positive("gate_CF", u.get("storage_cold") or is_food or cold, u_why, vision_why)
-    put("is_food", *neg("Food", is_food, "Non-food", u_why))
+    positive("gate_CF", u.get("storage_cold") or is_food or pet_edible or cold, u_why, vision_why)
+    if pet == "unsure":
+        unknown["is_food"] = "식품 여부 확인 필요: " + pet_why
+    else:
+        put("is_food", *neg("Food", is_food, "Non-food", u_why))
     if cold and room:
         cls = "CONDITIONAL"
     elif cold:
@@ -151,7 +158,7 @@ def build(page: dict) -> dict:
         cls = "UNKNOWN" if not vision_why else None
     put("storage_class", cls, vision_why + " (냉장/냉동 표기를 놓쳤을 수 있음)")
     put("nonfood_storage_class", {"DROP": "등록불가", "CONDITIONAL": "조건부", "APPROVE": "등록가능",
-                                  "UNKNOWN": "등록가능"}.get(cls), vision_why)
+                                  "UNKNOWN": "조건부" if pet_edible else "등록가능"}.get(cls), vision_why)
     grain = any(w in name for w in GRAIN_WORDS)
     put("grain_variable_info", *neg("날짜노출", GRAIN_DATE_RE.search(img), "해당없음", vision_why if grain else ""))
 
@@ -171,8 +178,21 @@ def build(page: dict) -> dict:
         unknown["gate_SC"] = unknown["cate5_origin"] = "원산지 표기를 찾지 못했고 " + vision_why
     unknown["EXC_SC_CATE5"] = "판단 기준(가이드라인 주재료 목록) 없음"
 
+    # 공통: 한글 상세 정보가 없을 때, 확인할 것이 있는 상품(어느 유형이든 대상)에만 국문 SDP를 요청한다
+    if total == 0:
+        put("sdp_quality", "SDP부족")
+    elif HANGUL_RE.search(img):
+        put("sdp_quality", "정상")
+    elif vision_why:
+        put("sdp_quality", None, vision_why)
+    elif any(facts.get(g) is True for g in TARGET_GATES) or pet_edible:
+        put("sdp_quality", "SDP부족")
+    elif any(g in unknown for g in TARGET_GATES):
+        put("sdp_quality", None, "한글 상세 정보가 없는데 검수 대상 여부가 확정되지 않음")
+    else:
+        put("sdp_quality", "정상")
     facts = {k: v for k, v in facts.items() if not (v == "" and k != "dg_tg_match")}
-    return {"id": str(page.get("id") or name[:20]), "sources": {"facts": "OK", "text": "OK"},
+    return {"id": str(page.get("id") or name[:20]), "holds": component_watch(name, watch_text(notices.items(), img), facts), "sources": {"facts": "OK", "text": "OK"},
             "facts": facts, "unknown": unknown,
             "text": {"name": name, "notices": notice_text, "tags": str(page.get("category") or ""), "vision": img}}
 

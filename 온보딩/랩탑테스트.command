@@ -34,6 +34,8 @@ run "새 엔진 판정" "$PY" -m onboard_check run local/rules.json local/produc
 if [ -f local/workers.csv ]; then
   run "작업자 결과와 대조" "$PY" -m onboard_check compare local/results.jsonl local/workers.csv --alias local/alias.json -o local/mismatches.csv
 fi
+run "결과표 만들기 (판정 이유 포함)" "$PY" -m onboard_check report local/results.jsonl --products local/products.jsonl --workers local/workers.csv -o local/검수결과
 echo
+echo "결과표: local/검수결과.xlsx (엑셀이 없으면 local/검수결과.csv). '판정 이유' 열에 왜 그렇게 판정했는지 나옴."
 echo "끝. 화면 내용은 $LOG 에도 저장됨. 이 창을 사진으로 찍어 공유하면 됨 (상품명과 값은 나오지 않음)."
 read -r

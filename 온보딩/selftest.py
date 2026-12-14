@@ -286,7 +286,7 @@ with tempfile.TemporaryDirectory() as d:
     alias = cmp.load_alias(None)
     alias.update(json.loads(json.dumps(lb.WORKER_ALIAS)))
     ws = cmp.load_workers(os.path.join(d, "w.csv"), alias)
-    check("15 작업자 정답 CSV", n == 2 and ws["1"] == {"verdict": "REJECT", "checks": {"DG_ROOT"}}
+    check("15 작업자 정답 CSV", n == 2 and (ws["1"]["verdict"], ws["1"]["checks"]) == ("REJECT", {"DG_ROOT"})
           and ws["2"]["checks"] == set(), ws)
 
 # 16. 공개 페이지 입력: 서류 값은 비우고, 덜 읽은 이미지는 '없음'으로 치지 않는다
@@ -329,7 +329,7 @@ with tempfile.TemporaryDirectory() as d:
     _al = cmp.load_alias(None)
     _al.update(json.loads(json.dumps(lb.WORKER_ALIAS)))
     _w = cmp.load_workers(os.path.join(d, "w.csv"), _al)
-check("18 작업자 표기 통일", _w == {"1234567890": {"verdict": "REJECT", "checks": {"DG_ROOT"}}}, _w)
+check("18 작업자 표기 통일", list(_w) == ["1234567890"] and (_w["1234567890"]["verdict"], _w["1234567890"]["checks"]) == ("REJECT", {"DG_ROOT"}), _w)
 
 # 19. 유해물질(TG)은 검수 대상 품목만. '검수 불필요' 품목은 MSDS가 없다고 HOLD하지 않는다
 with tempfile.TemporaryDirectory() as d:
@@ -360,20 +360,26 @@ if True:
                               {"out_of_scope": [{"id": "X", "checks": ["없는트리"], "reason": "r"}]})[1]
 check("21 표에 없는 트리를 적으면 변환기가 알려 줌", any("없는 트리" in p for p in _rep["problems"]), _rep["problems"])
 
-# 22. 고압가스: 글자 추측만으로 잡힌 일반 용기 스프레이는 이미지로 다시 확인해 면제
-_hp = lb.hpg_plain_container
-_no, _can = [{"aerosol_can": False}, {"aerosol_can": False}], [{"aerosol_can": False}, {"aerosol_can": True}]
-check("22 플라스틱 병 스프레이는 면제", _hp(["gemini_aerosol:섬유탈취제"], _no, "섬유탈취 스프레이 500ml", "트리거 분사")[0] is True)
-check("22 캔 형태·가스 문구·다른 근거가 있으면 면제하지 않음",
-      _hp(["gemini_aerosol:x"], _can, "스프레이", "")[0] is False
-      and _hp(["gemini_aerosol:x"], _no, "스프레이", "LPG 함유")[0] is False
-      and _hp(["keyword:에어로졸"], _no, "스프레이", "")[0] is False
-      and _hp(["gemini_aerosol:x", "vision_ghs+aerosol"], _no, "스프레이", "")[0] is False
-      and _hp([], _no, "스프레이", "")[0] is False)
-check("22 라이터는 캔 모양이 아니어도 면제하지 않음", _hp(["gemini_aerosol:x"], _no, "가스 라이터", "")[0] is False
-      and _hp(["gemini_aerosol:x"], [{"aerosol_can": False, "lighter_type": "gas"}], "점화기", "")[0] is False)
-check("22 이미지를 다 못 읽었으면 확정하지 않음", _hp(["gemini_aerosol:x"], _no, "스프레이", "", "5장 중 2장")[0] is None
-      and _hp(["gemini_aerosol:x"], [], "스프레이", "")[0] is None and _hp(["gemini_aerosol:x"], [{}], "스프레이", "")[0] is None)
+# 22. 고압가스: 약한 근거로 잡힌 상품은 등록불가 / 통과 / 사람 확인 세 갈래
+_hp = lb.hpg_recheck
+_img = lambda dev=None, can=False, gas=False, conf="high": dict({"aerosol_can": can}, **(
+    {"spray_device": dev, "gas_marking": gas, "spray_confidence": conf} if dev else {}))
+_W = ["gemini_aerosol:x"]
+check("22 트리거·펌프 + 가스 근거 없음 → 통과", _hp(_W, [_img("trigger"), _img("none")], "섬유탈취 스프레이 500ml", "")[0] == "pass"
+      and _hp(_W, [_img("finger_pump")], "미스트", "")[0] == "pass")
+check("22 에어로졸 모양 + 가스 근거 → 등록불가 유지", _hp(_W, [_img("aerosol_valve", True, True)], "스프레이", "")[0] == "drop"
+      and _hp(_W, [_img("aerosol_valve")], "스프레이", "분사제: LPG")[0] == "drop"
+      and _hp(_W, [_img("none", True)], "스프레이", "", "", {"gas_cylinder"})[0] == "drop")
+_h = _hp(_W, [_img("finger_pump", True)], "호신용 스프레이", "리필 가능")
+check("22 금속 원통인데 펌프 머리, 가스 표기 없음 → 사람 확인", _h[0] == "hold" and "가스·분사제 표기가 없음" in _h[1], _h)
+check("22 엇갈리거나 확인 못 하면 사람 확인", _hp(_W, [_img("trigger")], "스프레이", "LPG")[0] == "hold"
+      and _hp(_W, [_img("none")], "스프레이", "")[0] == "hold"
+      and _hp(_W, [_img("trigger", conf="low")], "스프레이", "")[0] == "hold"
+      and _hp(_W, [_img("trigger"), _img()], "스프레이", "")[0] == "hold"
+      and _hp(_W, [_img("trigger")], "스프레이", "", "5장 중 2장")[0] == "hold" and _hp(_W, [], "스프레이", "")[0] == "hold")
+check("22 확실한 근거·라이터·비대상은 재확인하지 않음", _hp(["keyword:에어로졸"], [_img("trigger")], "스프레이", "")[0] == "skip"
+      and _hp(_W + ["vision_ghs+aerosol"], [_img("trigger")], "스프레이", "")[0] == "skip"
+      and _hp(_W, [_img("trigger")], "가스 라이터", "")[0] == "skip" and _hp([], [_img("trigger")], "스프레이", "")[0] == "skip")
 
 # 23. 그림문자 종류는 이미지 분석 AI에게 묻는다
 _q = lb.add_ghs_question('{\n  "ghs": true/false,\n  "summary": "x"\n}\nJSON만 답변하세요.')
@@ -381,11 +387,13 @@ check("23 질문에 그림문자 종류 항목 추가, 두 번 넣지 않음", '
       and _q.index('"ghs_types"') < _q.index('"summary"') and _q.endswith("JSON만 답변하세요.") and lb.add_ghs_question(_q) == _q)
 check("23 답 정리: 모르는 값은 버리고, 형식이 틀리면 확인 불가", lb.clean_ghs_types(["Flame", "x"]) == ["flame"]
       and lb.clean_ghs_types([]) == [] and lb.clean_ghs_types("flame") is None)
-check("23 OpenCV 가스실린더 근거: AI가 느낌표라고 하면 면제, 가스실린더라고 하면 유지, 못 물었으면 확정 안 함",
-      _hp(["opencv_ghs04:x"], _no, "섬유탈취 스프레이", "", "", {"exclamation"})[0] is True
-      and _hp(["opencv_ghs04:x"], _no, "스프레이", "", "", {"gas_cylinder"})[0] is False
-      and _hp(["gemini_aerosol:x"], _no, "스프레이", "", "", {"gas_cylinder"})[0] is False
-      and _hp(["opencv_ghs04:x"], _no, "스프레이", "", "", None)[0] is None)
+check("23 OpenCV 가스실린더 근거: AI가 느낌표라고 하면 통과, 가스실린더면 사람 확인, 못 물었으면 사람 확인",
+      _hp(["opencv_ghs04:x"], [_img("trigger")], "섬유탈취 스프레이", "", "", {"exclamation"})[0] == "pass"
+      and _hp(["opencv_ghs04:x"], [_img("trigger")], "스프레이", "", "", {"gas_cylinder"})[0] == "hold"
+      and _hp(["opencv_ghs04:x"], [_img("trigger")], "스프레이", "", "", None)[0] == "hold")
+_q2 = lb.add_image_questions('{\n  "ghs": true/false,\n  "summary": "x"\n}\nJSON만 답변하세요.')
+check("23 질문에 분사 장치·가스 표기 항목도 추가", all(k in _q2 for k in ('"spray_device"', '"gas_marking"', "finger_pump"))
+      and lb.add_image_questions(_q2) == _q2 and _q2.endswith("JSON만 답변하세요."))
 with tempfile.TemporaryDirectory() as d:
     _leg = lb.Legacy(os.path.join(HERE, "tests", "fake_engine"), d, allow_api=True)
     _fv = _leg.vision
@@ -398,6 +406,165 @@ with tempfile.TemporaryDirectory() as d:
 check("23 엔진의 이미지 질문이 실행 중에 바뀜", "ghs_types" in _fv.VISION_PROMPT)
 check("23 예전 분석 이미지는 그림문자 있는 장만 한 번 묻고 저장", _r[0] == ["exclamation"] and _r[1] == ["exclamation"]
       and len(_fv.ASKED) == 1 and _r[2] == ["flame"] and _r[3] == [] and _r[4] is None, (_r, len(_fv.ASKED)))
+with tempfile.TemporaryDirectory() as d:
+    _leg = lb.Legacy(os.path.join(HERE, "tests", "fake_engine"), d, allow_api=True)
+    _x1, _x2 = {"aerosol_can": False}, {"aerosol_can": False, "spray_device": "trigger"}
+    _n0 = len(_leg.vision.ASKED)
+    _leg.fill_spray([({"cdn_path": "s1.jpg"}, _x1), ({"cdn_path": "s2.jpg"}, _x2)])
+    _leg.fill_spray([({"cdn_path": "s1.jpg"}, {"aerosol_can": False})])
+check("23 예전 분석 이미지는 분사 장치를 한 번만 다시 묻고 채움", _x1.get("spray_device") == "finger_pump"
+      and _x2["spray_device"] == "trigger" and len(_leg.vision.ASKED) - _n0 == 1, (_x1, len(_leg.vision.ASKED) - _n0))
+
+# 24. 미리 읽기: 이미지 단위 동시 처리, 같은 주소는 한 번만, 실패한 것만 재시도
+with tempfile.TemporaryDirectory() as d:
+    _leg = lb.Legacy(os.path.join(HERE, "tests", "fake_engine"), d, allow_api=True)
+    _calls, _docs, _s3calls = [], [], []
+    _data = {"A": {"notices": [1], "images": [{"cdnPath": "a.jpg"}, {"cdnPath": "shared.jpg"}], "main_image": "flaky.jpg"},
+             "B": {"notices": [1], "images": [{"cdnPath": "shared.jpg"}, {"cdnPath": "dead.jpg"}, {"cdnPath": "cached.jpg"}]}}
+
+    def _one(viid, paths):
+        _calls.append(paths[0])
+        if paths[0] == "dead.jpg" or (paths[0] == "flaky.jpg" and _calls.count("flaky.jpg") == 1):
+            return []
+        return [{"cdn_path": paths[0]}]
+    _leg.vision.analyze_and_cache = _one
+    _leg._image_cached = lambda p: p == "cached.jpg"
+    _leg._load_s3_orig, _leg.index = _leg._load_s3, _data
+    _leg.docp.ensure_doc_parsed = lambda v, s, fn: _docs.append(v)
+    _leg.prewarm([{"viid": "A"}, {"viid": "B"}, {"viid": "A"}], workers=2, image_workers=4, wait=(0, 0))
+    _t = _leg.timing
+check("24 같은 주소는 한 번만, 캐시된 것은 건너뜀", _calls.count("shared.jpg") == 1 and _calls.count("a.jpg") == 1
+      and "cached.jpg" not in _calls and _t["이미지 신규"] == 4 and _t["이미지 캐시"] == 1, (_calls, _t))
+check("24 실패한 이미지만 재시도, 끝내 실패는 기록", _calls.count("flaky.jpg") == 2 and _calls.count("dead.jpg") == 3
+      and _t["이미지 실패"] == 1 and _t["이미지 재시도"] == 3, (_calls, _t))
+check("24 서류는 상품마다 한 번, 자료는 다시 조회하지 않게 보관", sorted(_docs) == ["A", "B"] and set(_leg._s3_memo) == {"A", "B"})
+
+# 25. 작업자 결과표: N차 열은 가장 높은 차수를 읽고, 반려 유형은 사유에서 찾는다
+_tb = lb._rows_from_table(["#", "Vendor Item Id", "Product Name", "Category", "1차 작업결과", "3차 작업결과", "2차 작업결과", "3차 사유", "3차 승인Detail"],
+                          [[1, 111, "가", "고압가스", "Approve", "Reject", "Drop", "상세페이지 정보부족", "해당없음"]])
+check("25 3차 열을 읽음 (1·2차보다 우선)", _tb == [{"viid": "111", "result": "Reject", "reason": "상세페이지 정보부족",
+                                                "detail": "해당없음", "rg_cat": "고압가스", "name": "가"}], _tb)
+check("25 반려 유형은 사유에서, 없으면 Category", lb.worker_check("상세페이지 정보부족", "고압가스") == ("공통", True)
+      and lb.worker_check("등록불가 안내 (고압가스)", "DG/TG") == ("고압가스", True)
+      and lb.worker_check("제품의 보관방법 확인 요청", "고압가스") == ("냉장냉동", True)
+      and lb.worker_check("상품정보제공고시 변경 요청", "의료기기") == ("의료기기", True)
+      and lb.worker_check("상품정보제공고시 변경 요청", "고압가스") == ("고압가스", False))
+
+_tb2 = lb._rows_from_table(["#", "VIID", "상품명", "RG카테고리", "Display Category", "KANBAN판정", "KANBAN사유"],
+                           [[3, 222, "나", "DG/TG", "생활용품>세제", "Reject", "확약서 보완 요청"]])
+check("25 'RG카테고리' 열도 대기열 유형으로 읽음 (Display Category와 혼동하지 않음)", _tb2[0].get("rg_cat") == "DG/TG" and _tb2[0].get("result") == "Reject", _tb2)
+
+# 25-3. 결과표: 짧은 판정 이유와 대상 근거
+from onboard_check import report as rp  # noqa: E402
+_res1 = {"id": "1", "final": "HOLD", "checks": [
+    {"check": "ALL_ROOT", "name": "공통 검수", "verdict": "APPROVE", "findings": [{"verdict": "APPROVE", "message": "통과"}], "signals": []},
+    {"check": "TG_ROOT", "name": "유해화학물질 (TG)", "verdict": "HOLD",
+     "findings": [{"verdict": "HOLD", "message": "판단 불가(MSDS §3 CAS번호 조회?): facts.cas_tg_result MSDS 없음", "unknown": True}], "signals": ["신호"]}]}
+_why, _basis = rp.summarize(_res1, {"legacy": {"categories": ["DG/TG(vision_dg:접착제(SDP텍스트))"]}})
+check("25 결과표: 이유는 짧은 문장, 근거는 기존 엔진 분류", _why == "유해화학물질 (TG): MSDS §3 CAS번호 조회 확인 필요 (MSDS 없음)"
+      and "vision_dg:접착제" in _basis, (_why, _basis))
+_f, _rows = rp.build_rows({"1": _res1}, {}, {"1": {"verdict": "APPROVE", "reason": "대상아님"}})
+check("25 결과표: 열 구성과 일치 표시", _f[:5] == ["VIID", "상품명", "새엔진", "판정 이유", "대상 근거"] and _rows[0]["일치"] == "X"
+      and _rows[0]["TG_ROOT"] == "HOLD", _rows)
+
+# 25-4. 의료기기 품목: 후보 찾기, 세 갈래 판단, 불일치 원인 집계
+_off, _al = lb.load_md_items()
+_names = {i[1] for i in json.load(open(os.path.join(HERE, "rules", "md_items.json"), encoding="utf-8"))["items"]}
+check("25 품목 목록을 읽고, 일상 단어가 가리키는 품목명이 모두 목록에 있음", len(_names) > 2000 and _al
+      and not [n for v in _al.values() for n in v if not n.startswith("(") and n not in _names], len(_names))
+check("25 품목 후보: 일상 단어·품목명 그대로·무관한 상품", lb.md_item_hits("아기 콧물흡입기 1P")[0].startswith("콧물흡입기(")
+      and lb.md_item_hits("가정용 전자 체온계") and lb.md_item_hits("여성 니트 가디건") == [], lb.md_item_hits("가정용 전자 체온계"))
+check("25 품목 판단 세 갈래", lb.md_item_status([], False, None, False) == ("품목아님", "")
+      and lb.md_item_status(["보호대"], False, "MEDICAL", False)[0] == "품목_표시없음"
+      and lb.md_item_status(["보호대"], False, "MEDICAL", True)[0] == "품목_표시있음"
+      and lb.md_item_status([], True, "OTHER", False)[0] == "품목아님"
+      and lb.md_item_status(["보호대"], False, "UNSURE", False)[0] is None
+      and lb.md_item_status([], True, None, False)[0] is None and lb.parse_md_answer(" medical. ") == "MEDICAL")
+_mc = rp.mismatch_causes({"1": _res1, "2": dict(_res1, id="2")}, {"1": {"verdict": "APPROVE"}, "2": {"verdict": "APPROVE"}})
+check("25 불일치 원인별 집계", _mc and _mc[0][0] == 2 and "유해화학물질" in _mc[0][1] and "확인 필요" in _mc[0][1], _mc)
+_cl = pi.build({"name": "여성 니트 가디건", "notices": {"소재": "면"}, "image_texts": ["100% COTTON"], "images_total": 1, "images_read": 1,
+                "understand": {"product_type": "가디건"}})
+_dt = pi.build({"name": "주방 세정제", "notices": {"품명": "세정제"}, "image_texts": ["CLEANER 500ML"], "images_total": 1, "images_read": 1,
+                "understand": {"product_type": "세정제", "dg_tg_match": "세정제"}})
+check("25 한글 상세가 없을 때: 대상 유형이 없으면 통과, 대상이면 국문 SDP 요청",
+      _cl["facts"].get("sdp_quality") == "정상" and _dt["facts"].get("sdp_quality") == "SDP부족", (_cl["facts"].get("sdp_quality"), _dt["facts"].get("sdp_quality")))
+
+# 26. 반려동물용은 식품이 아니다 (사람이 먹는 것만 식품). 애매하면 고치지 않고 사람 확인
+_ps = lambda *a: lb.pet_status(*a)[0]
+check("26 반려동물용으로 확정", _ps("멍심환 150g", "반려동물 영양제") == "pet" and _ps("스프레이 밀렛 햄스터 간식", "건조 곡물") == "pet"
+      and _ps("프리미엄 영양제", "영양제", "반려동물용품 > 강아지") == "pet" and _ps("연어 사료 2kg", "사료") == "pet")
+check("26 동물 이름만 들어간 사람 식품은 식품 그대로", _ps("강아지 모양 쿠키 10개입", "쿠키") == "human"
+      and _ps("고양이 캐릭터 초콜릿", "초콜릿") == "human" and _ps("고양이 발바닥 젤리", "젤리") == "human"
+      and _ps("토끼 모양 과자", "강아지 모양 과자") == "human" and _ps("고기만두 1kg", "냉동만두") == "human")
+check("26 알 수 없으면 불확실", _ps("고양이 혀 초콜릿", "초콜릿") == "unsure" and _ps("강아지 쿠키", "쿠키") == "unsure")
+_fx = lb.fix_pet_food
+check("26 확정일 때만 비식품으로 고침", _fx({"is_food": True, "product_type": "반려동물 영양제"}, "멍심환")["is_food"] is False
+      and _fx({"is_food": True, "product_type": "쿠키"}, "강아지 모양 쿠키") == {"is_food": True, "product_type": "쿠키"}
+      and _fx({"is_food": True, "product_type": "쿠키"}, "강아지 쿠키")["is_food"] is True
+      and "_pet_unsure" in _fx({"is_food": True, "product_type": "쿠키"}, "강아지 쿠키")
+      and _fx({"is_food": False, "product_type": "강아지 장난감"}, "강아지 공") == {"is_food": False, "product_type": "강아지 장난감"})
+def _pp(name, ptype, texts, cat="", **kw):
+    return pi.build(dict({"name": name, "category": cat, "notices": {"품명": ptype}, "image_texts": texts,
+                          "images_total": 1, "images_read": 1, "understand": {"product_type": ptype, "is_food": True}}, **kw))
+_p1, _p2, _p3, _p4 = (_pp("강아지 영양제 150g", "영양제", ["면역 영양제"]), _pp("강아지 영양제 150g", "영양제", ["직사광선을 피해 실온 보관"]),
+                      _pp("강아지 모양 쿠키", "쿠키", ["버터 쿠키"]), _pp("강아지 쿠키", "쿠키", ["쿠키"]))
+check("26 먹는 반려동물용: 비식품이지만 냉장냉동 대상", _p1["facts"].get("is_food") == "Non-food" and _p1["facts"].get("gate_CF") is True
+      and _p1["facts"].get("gate_food") is False)
+check("26 먹는 반려동물용: 보관방법이 없으면 통과 안 됨", _p1["facts"].get("nonfood_storage_class") == "조건부", _p1["facts"].get("nonfood_storage_class"))
+check("26 먹는 반려동물용: 보관방법이 확인되면 통과", _p2["facts"].get("nonfood_storage_class") == "등록가능", _p2["facts"].get("nonfood_storage_class"))
+check("26 사람 식품은 식품 그대로", _p3["facts"].get("is_food") == "Food" and _p3["facts"].get("gate_food") is True)
+check("26 불확실하면 식품 여부를 확정하지 않음", "is_food" not in _p4["facts"] and "반려동물용인지" in _p4["unknown"].get("is_food", ""), _p4["unknown"])
+
+# 27. 세트 상품은 이름만으로 막지 않고 구성품을 본다
+check("27 구성품에 화학제품이 없는 세트는 면제", _ts("고압분사기 스프레이건 세트", "물 호스 연결 분사기 노즐 3종", False) == (True, ""))
+check("27 구성품에 오일·세척제가 있으면 면제 안 함", _ts("에어건 세트", "에어건 본체 윤활 오일 1병 구성", False)[0] is None
+      and "오일" in _ts("에어건 세트", "에어건 본체 윤활 오일 1병 구성", False)[1]
+      and _ts("스프레이건 + 락카 페인트 세트", "", False)[0] is None)
+check("27 세트인데 자료를 다 못 읽었으면 면제 안 함", _ts("스프레이건 세트", "", False, "이미지 3장 중 1장 분석 안 됨")[0] is None)
+
+# 27-2. 세트·증정 상품은 구성품이 다른 유형의 대상인지도 살핀다 (판정은 그대로, 사람 확인만 추가)
+_cw = {"set_words": ["세트", "증정"], "gates": {"gate_MD": {"label": "의료기기", "words": ["체온계"], "checks": ["MD_ROOT"]},
+                                               "gate_HPG": {"label": "고압가스", "words": ["부탄"], "checks": ["HPG_ROOT"]}}}
+_h = lb.component_watch("육아용품 세트", "체온계 1개 손수건 3장", {"gate_MD": False, "gate_HPG": False}, _cw)
+check("27 세트 구성품에 의료기기 단어가 있으면 의료기기를 사람 확인으로", list(_h) == ["MD_ROOT"] and "체온계" in _h["MD_ROOT"], _h)
+check("27 세트가 아니거나 이미 대상이면 추가하지 않음", lb.component_watch("체온계", "체온계", {"gate_MD": False}, _cw) == {}
+      and lb.component_watch("캠핑 세트", "부탄 가스", {"gate_MD": False, "gate_HPG": True}, _cw) == {})
+_set = pi.build({"name": "캠핑 버너 세트", "notices": {"품명": "버너"}, "image_texts": ["버너 본체", "구성품: 락카 스프레이 1개"],
+                 "images_total": 2, "images_read": 2, "understand": {"product_type": "버너"}})
+_noset = pi.build({"name": "캠핑 버너", "notices": {"품명": "버너"}, "image_texts": ["버너 본체", "락카 도장 마감"],
+                   "images_total": 2, "images_read": 2, "understand": {"product_type": "버너"}})
+check("27 실제 규칙표: 세트 구성품 단어로 위험물 확인 요청", "락카" in _set["holds"].get("DG_ROOT", "") and _noset["holds"] == {}, _set["holds"])
+_mk = pi.build({"name": "녹 제거제 + 브러쉬 SET", "notices": {"품목": "녹제거제", "수입자, 제조국 및 제조사": "에어졸플러스, 대한민국"},
+                "image_texts": ["트리거 스프레이", "브러쉬 증정"], "images_total": 2, "images_read": 2, "understand": {"product_type": "녹 제거제"}})
+_mk2 = pi.build({"name": "녹 제거제 + 브러쉬 SET", "notices": {"품목": "녹제거제", "구성": "에어졸 윤활제 1캔 포함"},
+                 "image_texts": ["트리거 스프레이"], "images_total": 1, "images_read": 1, "understand": {"product_type": "녹 제거제"}})
+check("27 회사 이름에 든 단어는 구성품으로 보지 않음", "HPG_ROOT" not in _mk["holds"] and "에어졸" in _mk2["holds"].get("HPG_ROOT", ""), (_mk["holds"], _mk2["holds"]))
+_er = Engine({"version": "t", "checks": [{"id": "A", "name": "가", "triggers": [{"label": "신호", "when": {"true": "facts.g"}}], "start": "n",
+                                          "nodes": {"n": {"if": {"always": True}, "then": {"verdict": "DROP", "rule_id": "r", "message": "등록불가"},
+                                                          "else": {"verdict": "APPROVE", "rule_id": "r2", "message": "통과"}}}}]})
+_r1 = _er.run({"id": "1", "facts": {"g": False}, "holds": {"A": "구성품 확인 필요"}})
+_r2 = _er.run({"id": "2", "facts": {"g": True}, "holds": {"A": "구성품 확인 필요"}})
+_r3 = _er.run({"id": "3", "facts": {"g": False}})
+check("27 엔진: 사람 확인 요청은 통과만 HOLD로 올리고 등록불가는 그대로", _r1["final"] == "HOLD" and "구성품 확인 필요" in _r1["violations"][0]["message"]
+      and _r2["final"] == "DROP" and _r3["final"] == "APPROVE", (_r1["final"], _r2["final"], _r3["final"]))
+
+# 28. 비교: 대상 여부를 먼저 보고, 엔진이 더 잡은 건은 '작업자확인'으로 센다
+check("28 작업자가 본 대상 범위", lb.worker_scope("APPROVE", "대상아님(SDP)", "담배 갑", "고압가스", "") == ("", "고압가스")
+      and lb.worker_scope("APPROVE", "증빙검수후판매가능", "확약서+라벨", "DG/TG", "") == ("DG/TG", "")
+      and lb.worker_scope("REJECT", "상세페이지 정보부족", "해당없음", "고압가스", "공통") == ("공통", ""))
+def _cr(v, app=True): return {"verdict": v, "applicable": app, "findings": [], "degraded": False, "why_not": ""}
+_res = {"1": {"id": "1", "final": "HOLD", "checks": [dict(_cr("APPROVE"), check="ALL_ROOT"), dict(_cr("HOLD"), check="DG_ROOT"), dict(_cr("NA", False), check="HPG_ROOT")]},
+        "2": {"id": "2", "final": "HOLD", "checks": [dict(_cr("APPROVE"), check="ALL_ROOT"), dict(_cr("HOLD"), check="DG_ROOT"), dict(_cr("NA", False), check="HPG_ROOT")]},
+        "3": {"id": "3", "final": "APPROVE", "checks": [dict(_cr("APPROVE"), check="ALL_ROOT"), dict(_cr("NA", False), check="DG_ROOT"), dict(_cr("NA", False), check="HPG_ROOT")]}}
+_wk = {"1": {"verdict": "APPROVE", "checks": set(), "applicable": {"DG_ROOT"}, "not_applicable": set()},
+       "2": {"verdict": "APPROVE", "checks": set(), "applicable": set(), "not_applicable": {"DG_ROOT"}},
+       "3": {"verdict": "DROP", "checks": {"HPG_ROOT"}, "applicable": {"HPG_ROOT"}, "not_applicable": set()}}
+_rp = cmp.compare(_res, _wk, ["ALL_ROOT", "DG_ROOT", "HPG_ROOT"])
+check("28 대상일치·작업자확인·대상놓침을 나눠 셈", _rp["scope"]["DG_ROOT"] == {"대상일치": 1, "작업자확인": 1}
+      and _rp["scope"]["HPG_ROOT"] == {"대상놓침": 1} and _rp["per_check"]["HPG_ROOT"].get("놓침") == 1, _rp["scope"])
+_rp2 = cmp.compare({"1": _res["1"]}, {"1": {"verdict": "REJECT", "checks": {"ALL_ROOT"}, "applicable": {"ALL_ROOT"}, "not_applicable": set()}}, ["ALL_ROOT", "DG_ROOT", "HPG_ROOT"])
+check("28 작업자 정보부족 ↔ 엔진 자료 부족 보류는 같은 방향", _rp2["per_check"]["ALL_ROOT"] == {"보류": 1}, _rp2["per_check"])
+check("28 요약에 대상 여부 표가 나옴", "대상 여부" in cmp.summary_text(_rp) and "작업자확인" in cmp.summary_text(_rp))
 
 # 14. 구조 추출: 값이 새어 나가지 않는다
 with tempfile.TemporaryDirectory() as d:

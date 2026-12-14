@@ -41,6 +41,7 @@ import json
 import os
 import re
 import sys
+import time
 
 SKIP = object()  # 이 제품에는 해당 없는 값 (비우되 '확인 불가'로 세지 않음)
 
@@ -69,7 +70,9 @@ CHECKS = {
     "CHK_SOLEMN_VISION": {"understand", "vision"},
     "CHK_SOLEMN_CATEGORY": {"understand"},
 }
-GATES = ("gate_ML", "gate_MD", "gate_CF", "gate_DG", "gate_HPG", "gate_food", "gate_TF", "gate_SC", "gate_HPG_CERT", "gate_TG", "hpg_plain_container")
+TARGET_GATES = ("gate_ML", "gate_MD", "gate_MDI", "gate_CF", "gate_DG", "gate_HPG", "gate_TF", "gate_SC", "gate_TG", "gate_food")
+MD_MARK_RE = re.compile(r"(체외진단)?의료기기(?!\s*(가|이)?\s*(아닌|아님|아닙))")
+GATES = ("gate_MDI", "gate_ML", "gate_MD", "gate_CF", "gate_DG", "gate_HPG", "gate_food", "gate_TF", "gate_SC", "gate_HPG_CERT", "gate_TG", "hpg_plain_container")
 
 # ---- 보완 계산에 쓰는 문구 (판정 트리의 노드 설명에서 가져옴) ----
 CANCEL_RE = re.compile(r"(사용|등록)\s*[xX×]|판매\s*중지|코드\s*변경")
@@ -111,6 +114,14 @@ def oos_status(row, name, other_text, hazard_mark_found, text_incomplete_why="")
     hit = next((w for w in row.get("name_block", []) if w in name), "")
     if hit:
         return None, f"{label}(으)로 보이지만 상품명에 '{hit}'가 있어 확정할 수 없음"
+    # 세트·증정 상품은 이름만으로 막지 않고 구성품을 본다: 고시·이미지에 화학제품 구성품이 있으면 면제하지 않는다
+    set_word = next((w for w in row.get("set_words", []) if w in name), "")
+    if set_word:
+        hit = next((w for w in row.get("set_block", []) if w in f"{name} {other_text}"), "")
+        if hit:
+            return None, f"{label} {set_word} 상품인데 구성품에 '{hit}'가 있음"
+        if text_incomplete_why:
+            return None, f"{label} {set_word} 상품인데 구성품을 다 확인하지 못함 ({text_incomplete_why})"
     hit = next((w for w in row.get("text_block", []) if w in f"{name} {other_text}"), "")
     if hit:
         return None, f"{label}(으)로 보이지만 고시·이미지에 '{hit}' 문구가 있음"
@@ -137,23 +148,48 @@ _GHS_HELP = ("- ghs_types: 빨간 마름모 테두리 안의 GHS 그림문자가
              "  * gas_cylinder: 비스듬히 누운 가스 용기 (고압가스). 느낌표와 혼동하지 마세요.\n"
              "  * skull: 해골과 교차한 뼈 (급성독성)\n  * exclamation: 느낌표 (자극성)\n"
              "  * health_hazard: 사람 상반신에 별 모양 (건강유해)\n  * environment: 죽은 나무와 물고기 (환경유해)\n")
-GHS_ONLY_PROMPT = ('이 이미지에 GHS 그림문자(빨간 마름모 테두리 안의 경고 그림)가 있는지 보고 JSON으로만 답변하세요.\n'
-                   '```json\n{\n' + _GHS_FIELD.rstrip(",\n") + '\n}\n```\n' + _GHS_HELP + "JSON만 답변하세요.")
+# ---- 분사 장치: '에어로졸 캔인가(예/아니오)' 하나로는 금속 펌프 용기와 구분이 안 된다. 더 잘게 묻는다 ----
+SPRAY_DEVICES = ["aerosol_valve", "finger_pump", "trigger", "none", "unknown"]
+_SPRAY_FIELD = ('  "spray_device": "aerosol_valve|finger_pump|trigger|none|unknown",\n'
+                '  "gas_marking": true/false,\n  "spray_confidence": "high|low",\n')
+_SPRAY_HELP = ("- spray_device: 제품이 내용물을 뿌리는 용기일 때, 분사 장치를 고르세요.\n"
+               "  * aerosol_valve: 에어로졸 밸브. 누르고 있는 동안 가스 압력으로 계속 나오는 버튼. 밀봉된 금속 캔 위에 달려 있음\n"
+               "  * finger_pump: 손가락 펌프. 한 번 누를 때 한 번 나옴. 향수병·미스트·공병 형태, 머리 부분을 돌려 열 수 있음\n"
+               "  * trigger: 방아쇠(트리거)식 분무기\n"
+               "  * none: 뿌리는 용기가 아님\n  * unknown: 뿌리는 용기 같지만 이 이미지로는 장치를 알 수 없음\n"
+               "- gas_marking: 이미지에 가스·분사제 표기(LPG, 부탄, 프로판, DME, 질소, 압축가스, 분사제, 고압가스)나 "
+               "가압 용기 경고(화기 주의, 40℃ 이상 보관 금지, 구멍을 뚫어 버릴 것)가 글자로 보이면 true\n"
+               "- spray_confidence: spray_device 판단이 확실하면 high, 추측이면 low\n")
 
 
-def add_ghs_question(prompt):
-    """기존 엔진의 이미지 분석 질문에 그림문자 종류 항목을 끼워 넣는다. 이미 있으면 그대로 둔다."""
-    if "ghs_types" in prompt:
-        return prompt
-    if '  "summary"' in prompt:
-        prompt = prompt.replace('  "summary"', _GHS_FIELD + '  "summary"', 1)
-    else:
-        prompt += '\n답변 JSON에 "ghs_types" 배열도 넣으세요.\n'
-    tail = "JSON만 답변하세요."
-    if tail in prompt:
-        k = prompt.rindex(tail)
-        return prompt[:k] + _GHS_HELP + prompt[k:]
-    return prompt + "\n" + _GHS_HELP
+def _only_prompt(what, field, help_text):
+    return (f"이 상품 이미지에서 {what} 보고 JSON으로만 답변하세요.\n```json\n{{\n" + field.rstrip(",\n")
+            + "\n}\n```\n" + help_text + "JSON만 답변하세요.")
+
+
+GHS_ONLY_PROMPT = _only_prompt("GHS 그림문자(빨간 마름모 테두리 안의 경고 그림)가 있는지", _GHS_FIELD, _GHS_HELP)
+SPRAY_ONLY_PROMPT = _only_prompt("분사 장치와 가스 표기를", _SPRAY_FIELD, _SPRAY_HELP)
+
+
+def add_image_questions(prompt):
+    """기존 엔진의 이미지 분석 질문에 그림문자 종류, 분사 장치 항목을 끼워 넣는다. 이미 있는 항목은 그대로 둔다."""
+    for key, field, help_text in (("ghs_types", _GHS_FIELD, _GHS_HELP), ("spray_device", _SPRAY_FIELD, _SPRAY_HELP)):
+        if f'"{key}"' in prompt:
+            continue
+        if '  "summary"' in prompt:
+            prompt = prompt.replace('  "summary"', field + '  "summary"', 1)
+        else:
+            prompt += f'\n답변 JSON에 "{key}" 항목도 넣으세요.\n'
+        tail = "JSON만 답변하세요."
+        if tail in prompt:
+            k = prompt.rindex(tail)
+            prompt = prompt[:k] + help_text + prompt[k:]
+        else:
+            prompt += "\n" + help_text
+    return prompt
+
+
+add_ghs_question = add_image_questions  # 예전 이름
 
 
 def clean_ghs_types(value):
@@ -163,37 +199,54 @@ def clean_ghs_types(value):
     return [str(x).strip().lower() for x in value if str(x).strip().lower() in GHS_KINDS]
 
 
-def hpg_plain_container(reasons, images, name, all_text, vision_incomplete_why="", ghs_types=None):
-    """고압가스로 잡혔지만 실제로는 가스가 없는 일반 용기(펌프·트리거식 등)인지. (값, 이유)
+HPG_WEAK = ("gemini_aerosol", "opencv_ghs04")
+
+
+def hpg_recheck(reasons, images, name, all_text, vision_incomplete_why="", ghs_types=None):
+    """약한 근거만으로 고압가스로 잡힌 상품을 이미지 분석 AI의 답으로 다시 확인한다. (결정, 이유)
 
     기존 엔진이 고압가스로 분류하는 근거 가운데 두 가지는 약하다.
       gemini_aerosol  글자만 본 LLM이 '에어로졸'이라고 답함 → 플라스틱 병 스프레이도 걸린다
       opencv_ghs04    도형 규칙이 '가스실린더 그림문자'라고 함 → 느낌표 그림문자도 걸린다
-    근거가 이 둘뿐이면 이미지 분석 AI의 답(캔 형태인지, 그림문자 종류)으로 다시 확인한다.
-    ghs_types: AI가 답한 그림문자 종류 모음. 확인하지 못했으면 None.
+    모양만으로는 가압 여부를 단정할 수 없으므로(금속 펌프 용기, 투명 에어로졸, 리필식 가스 제품이 있다)
+    근거가 겹칠 때만 확정하고, 엇갈리면 사람에게 넘긴다.
 
-    True   약한 근거뿐이고, 읽은 이미지 전부가 에어로졸 캔이 아니며, 가스 문구·가스실린더 그림문자가 없음 → 면제
-    False  고압가스로 잡히지 않았거나, 확실한 근거가 있음 → 그대로 검사
-    None   일반 용기로 보이지만 확정할 수 없음 → 그대로 검사, 이유를 남김
+    "skip"  재확인 대상이 아님 (고압가스로 안 잡힘, 확실한 근거가 있음, 라이터) → 기존 판정 그대로
+    "drop"  에어로졸 용기 모양 + 가스 근거(문구·표기·가스실린더 그림문자)가 함께 있음 → 기존 판정 그대로(등록불가)
+    "pass"  펌프·트리거식 분사 장치가 확인되고, 에어로졸 모양과 가스 근거가 모두 없음 → 고압가스 면제
+    "hold"  그 밖 전부. 근거가 엇갈리거나 확인하지 못함 → 사람 확인, 이유를 남김
     """
-    weak = ("gemini_aerosol", "opencv_ghs04")
-    if not reasons or any(not r.startswith(weak) for r in reasons):
-        return False, ""
+    if not reasons or any(not r.startswith(HPG_WEAK) for r in reasons):
+        return "skip", ""
     if "라이터" in name or any((x.get("lighter_type") or "none") != "none" for x in images):
-        return False, ""  # 라이터는 캔 모양이 아니어도 가스가 들어 있을 수 있다
-    if any(x.get("aerosol_can") is True for x in images):
-        return False, ""
-    if any(w in f"{name} {all_text}" for w in GAS_TEXT_WORDS):
-        return False, ""
-    if ghs_types is not None and "gas_cylinder" in ghs_types:
-        return False, ""
-    if ghs_types is None and any(r.startswith("opencv_ghs04") for r in reasons):
-        return None, "일반 용기로 보이지만 그림문자 종류를 AI로 확인하지 못함"
+        return "skip", ""  # 라이터는 전용 규칙이 있다
+    devices, unanswered = set(), 0
+    for x in images:
+        if "spray_device" not in x:
+            unanswered += 1
+            continue
+        d = str(x.get("spray_device") or "").strip().lower()
+        if d in ("aerosol_valve", "finger_pump", "trigger") and str(x.get("spray_confidence") or "high").lower() != "low":
+            devices.add(d)
+    can = "aerosol_valve" in devices or any(x.get("aerosol_can") is True for x in images)
+    word = next((w for w in GAS_TEXT_WORDS if w in f"{name} {all_text}"), "")
+    gas = bool(word) or any(x.get("gas_marking") is True for x in images) or (ghs_types is not None and "gas_cylinder" in ghs_types)
+    if can and gas:
+        return "drop", ""
+    ask = "분사 방식과 분사제 유무를 확인해야 함: "
     if vision_incomplete_why or not images:
-        return None, f"일반 용기로 보이지만 이미지를 다 확인하지 못함 ({vision_incomplete_why or '분석된 이미지 없음'})"
-    if any("aerosol_can" not in x for x in images):
-        return None, "일반 용기로 보이지만 이미지 분석 결과에 용기 형태 답이 없는 장이 있음"
-    return True, ""
+        return "hold", ask + f"이미지를 다 확인하지 못함 ({vision_incomplete_why or '분석된 이미지 없음'})"
+    if unanswered:
+        return "hold", ask + f"이미지 {len(images)}장 중 {unanswered}장은 분사 장치를 AI로 확인하지 못함"
+    if ghs_types is None and any(r.startswith("opencv_ghs04") for r in reasons):
+        return "hold", ask + "그림문자 종류를 AI로 확인하지 못함"
+    if can:
+        return "hold", ask + "에어로졸 용기 모양으로 보이지만 가스·분사제 표기가 없음"
+    if gas:
+        return "hold", ask + f"가스·분사제 근거{f'({word})' if word else ''}가 있지만 에어로졸 용기 모양은 확인되지 않음"
+    if not devices:
+        return "hold", ask + "이미지에서 분사 장치가 확인되지 않음"
+    return "pass", ""
 
 
 PLEDGE_BLOCK_WORDS = ["무니코틴", "착화탄", "착화제"]
@@ -265,6 +318,170 @@ def install_watchers():
     return sorted(set(done))
 
 
+# ---- 반려동물용은 식품이 아니다 ----
+# 기존 엔진의 상품 파악 질문은 is_food를 '사람 또는 반려동물이 먹는 식품'으로 묻는다.
+# 업무 기준은 '사람이 먹는 것만 식품'이므로, 반려동물용이면 is_food를 false로 바로잡는다.
+# 반려동물용으로 확정하려면 근거가 분명해야 한다. '강아지 모양 쿠키'처럼 동물 이름만 들어간 사람 식품을
+# 비식품으로 바꾸면 식품 검수를 빠뜨리게 되므로, 애매하면 고치지 않고 사람 확인으로 넘긴다.
+PET_TERMS = ["반려동물", "반려견", "반려묘", "애견", "애묘", "애완", "펫푸드", "펫간식", "펫 간식", "소동물", "관상어",
+             "사료", "동물용"]
+PET_ANIMALS = ["강아지", "고양이", "햄스터", "앵무새", "토끼", "고슴도치", "기니피그", "거북이", "열대어", "금붕어"]
+PET_SHAPE_WORDS = ["모양", "캐릭터", "디자인", "무늬", "그림", "얼굴", "프린트", "패턴", "인형", "피규어", "발바닥"]
+PET_USE_RE = re.compile("(?:" + "|".join(PET_ANIMALS) + r")\s*(?:용|전용|간식|사료|영양제|보조제|껌|츄르|우유|캔|트릿|저키|육포|스낵|밥)")
+
+
+def pet_status(name, product_type="", category=""):
+    """먹는 상품이 반려동물용인지. ("pet"|"human"|"unsure", 근거)
+
+    pet     판매 카테고리나 AI가 적은 상품 종류가 반려동물용이거나, 상품명에 '강아지 간식'처럼 용도가 분명함
+    human   동물 단어가 없거나, '모양·캐릭터'처럼 생김새를 말하는 것
+    unsure  동물 이름은 있는데 반려동물용인지 사람용인지 알 수 없음 → 고치지 않고 사람 확인
+    """
+    name, ptype, cat = str(name or ""), str(product_type or ""), str(category or "")
+    has = lambda words, text: next((w for w in words if w in text), "")
+    if has(PET_TERMS, cat):
+        return "pet", f"카테고리 '{has(PET_TERMS, cat)}'"
+    type_shape = has(PET_SHAPE_WORDS, ptype)
+    hit = has(PET_TERMS, ptype) or has(PET_ANIMALS, ptype)
+    if hit and not type_shape:
+        return "pet", f"상품 종류 '{hit}'"
+    term, animal, shape = has(PET_TERMS, name), has(PET_ANIMALS, name), has(PET_SHAPE_WORDS, name) or type_shape
+    if not (term or animal):
+        return "human", ""
+    if shape:
+        return ("unsure", f"상품명에 '{term}'와 '{shape}'가 함께 있음") if term else ("human", "")
+    if term:
+        return "pet", f"상품명 '{term}'"
+    m = PET_USE_RE.search(name)
+    if m:
+        return "pet", f"상품명 '{m.group(0)}'"
+    return "unsure", f"상품명에 '{animal}'가 있지만 반려동물용인지 사람용인지 알 수 없음"
+
+
+def fix_pet_food(out, name):
+    """상품 파악 결과에서 반려동물용인데 식품으로 답한 것을 비식품으로 고친다. 애매하면 고치지 않고 표시만 한다."""
+    if isinstance(out, dict) and out.get("is_food"):
+        st, why = pet_status(name, out.get("product_type", ""))
+        if st == "pet":
+            out = dict(out, is_food=False, _pet_edible=why)
+        elif st == "unsure":
+            out = dict(out, _pet_unsure=why)
+    return out
+
+
+# ---- 세트·증정 상품: 구성품이 다른 유형의 대상일 수 있다 ----
+def load_component_watch(path=None):
+    try:
+        with open(path or OOS_PATH, encoding="utf-8") as f:
+            return json.load(f).get("component_watch", {})
+    except (OSError, ValueError):
+        return {}
+
+
+# 회사 이름에 든 단어(예: 제조사 '에어졸플러스')를 구성품으로 착각하지 않도록, 구성품 감시에서는 이 고시 항목을 뺀다
+WATCH_SKIP_NOTICE = ("제조자", "제조사", "수입자", "수입사", "판매자", "판매업자", "제조업자", "생산자", "소재지", "상담", "전화", "A/S", "보증")
+
+
+def watch_text(notice_pairs, *more):
+    """구성품 감시에 쓸 글자: 회사·연락처 고시 항목을 뺀 고시 내용 + 나머지 글자."""
+    kept = [str(v or "") for k, v in notice_pairs if not any(w in str(k or "") for w in WATCH_SKIP_NOTICE)]
+    return " ".join(kept + [str(m or "") for m in more])
+
+
+# ---- 의료기기 품목 (공개 고시 별표의 품목 목록 + 일상 단어) ----
+MD_ITEMS_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "rules", "md_items.json")
+_MD_ITEMS = {}
+
+MD_ITEM_PROMPT = """상품이 '의료기기 품목'에 해당하는지 판단하세요.
+
+상품명: {name}
+상품 정보: {text}
+의심되는 의료기기 품목: {items}
+
+판단 기준:
+- MEDICAL: 질병·부상의 진단, 치료, 경감, 처치, 교정이나 신체 기능 보조에 쓰는 물건으로, 위 의료기기 품목과 같은 용도다.
+  예: 관절을 고정하는 의료용 보호대, 콧물 흡인기, 체온계, 혈압계, 저주파 자극기, 온열 찜질기, 콘돔, 콘택트렌즈
+- OTHER: 이름은 비슷해도 용도가 다르다.
+  예: 운동·스포츠용 일반 보호대, 패션·지압 양말, 미용 기기, 장난감, 일반 베개·방석, 문구용 교정 테이프
+- UNSURE: 위 정보만으로 어느 쪽인지 알 수 없다.
+
+MEDICAL, OTHER, UNSURE 중 하나만 답하세요."""
+
+
+def load_md_items(path=None, patch_path=None):
+    """(고시 품목명 목록, 일상 단어 → 품목명). 파일이 없으면 빈 값."""
+    key = (path or MD_ITEMS_PATH, patch_path or OOS_PATH)
+    if key not in _MD_ITEMS:
+        names, aliases = [], {}
+        try:
+            with open(key[0], encoding="utf-8") as f:
+                names = [str(i[1]) for i in json.load(f).get("items", []) if len(i) >= 2]
+        except (OSError, ValueError):
+            pass
+        try:
+            with open(key[1], encoding="utf-8") as f:
+                aliases = json.load(f).get("md_items", {}).get("aliases", {}) or {}
+        except (OSError, ValueError):
+            pass
+        # 품목명 그대로 대조할 때: 띄어쓰기를 빼고 4글자 이상인 것만 (짧은 이름은 엉뚱한 상품에 걸린다)
+        official = sorted({n.replace(" ", "") for n in names if len(n.replace(" ", "")) >= 4}, key=len, reverse=True)
+        _MD_ITEMS[key] = (official, aliases)
+    return _MD_ITEMS[key]
+
+
+def md_item_hits(name, text="", data=None):
+    """상품명·고시 글자에서 의료기기 품목 후보를 찾는다 → ['단어(고시 품목명)', ...] 최대 3개."""
+    official, aliases = data or load_md_items()
+    blob = f"{name or ''} {text or ''}"
+    flat = blob.replace(" ", "")
+    hits = [f"{w}({', '.join(v[:2])})" for w, v in aliases.items() if w in blob or w.replace(" ", "") in flat]
+    if not hits:
+        hits = [n for n in official if n in flat][:1]
+    return hits[:3]
+
+
+def md_item_status(hits, misleading, answer, marked):
+    """(값, 이유). 후보도 효능 문구도 없으면 '품목아님'. 있으면 AI 답으로 정하고, 답이 없거나 애매하면 확인 불가."""
+    if not hits and not misleading:
+        return "품목아님", ""
+    if answer == "MEDICAL":
+        return ("품목_표시있음" if marked else "품목_표시없음"), ""
+    if answer == "OTHER":
+        return "품목아님", ""
+    what = f"후보: {', '.join(hits)}" if hits else "효능 문구가 있음"
+    if answer == "UNSURE":
+        return None, f"의료기기 품목인지 애매함 ({what})"
+    return None, f"의료기기 품목 여부를 AI에게 확인하지 못함 ({what})"
+
+
+def parse_md_answer(text):
+    t = str(text or "").upper()
+    for k in ("UNSURE", "MEDICAL", "OTHER"):
+        if k in t:
+            return k
+    return None
+
+
+def component_watch(name, text, facts, cfg=None):
+    """세트·증정 상품인데 어떤 유형이 '대상 아님'(진입 신호 False)이고, 상품명·고시·이미지 글자에 그 유형의
+    단어가 있으면 그 유형을 사람 확인으로 올린다. {검수 유형 id: 이유}를 돌려준다 (엔진의 holds 입력).
+    판정 규칙과 fact는 건드리지 않는다: 본품 기준 판정은 그대로 두고, 구성품 확인만 추가로 요청한다."""
+    cfg = load_component_watch() if cfg is None else cfg
+    set_word = next((w for w in cfg.get("set_words", []) if w in str(name or "")), "")
+    holds = {}
+    if not set_word:
+        return holds
+    blob = f"{name} {text}"
+    for gate, row in cfg.get("gates", {}).items():
+        if facts.get(gate) is False:
+            hit = next((w for w in row.get("words", []) if w in blob), "")
+            if hit:
+                why = f"'{set_word}' 상품이고 구성품 설명에 '{hit}'가 있음. 구성품이 {row.get('label', gate)} 대상인지 확인 필요"
+                for check in row.get("checks", []):
+                    holds[check] = why
+    return holds
+
+
 # ---- 상품 이해 캐시 ----
 class UnderstandCache:
     def __init__(self, folder, allow_api):
@@ -286,7 +503,7 @@ class UnderstandCache:
             p = self._path(product_name or "", combined_text or "")
             if os.path.exists(p):
                 with open(p, encoding="utf-8") as f:
-                    return json.load(f)
+                    return fix_pet_food(json.load(f), product_name)
             if not self.allow_api:
                 self.last_failed = "저장된 상품 이해 결과 없음 (--no-api)"
                 return {}
@@ -296,7 +513,7 @@ class UnderstandCache:
                     json.dump(out, f, ensure_ascii=False)
             else:
                 self.last_failed = "상품 이해(LLM) 실패"
-            return out
+            return fix_pet_food(out, product_name)
         understand._orig = orig
         return understand
 
@@ -383,8 +600,12 @@ class Legacy:
             self.rule_table = None
         # 이미지 분석 질문에 그림문자 종류 항목을 추가 (기존 엔진 파일은 고치지 않고, 실행 중에만 바꾼다)
         if isinstance(getattr(self.vision, "VISION_PROMPT", None), str):
-            self.vision.VISION_PROMPT = add_ghs_question(self.vision.VISION_PROMPT)
-        self.ghs_dir = os.path.join(cache_dir, "ghs_types")
+            self.vision.VISION_PROMPT = add_image_questions(self.vision.VISION_PROMPT)
+        self.extra_dir = os.path.join(cache_dir, "image_extra")
+        self.md_dir = os.path.join(cache_dir, "md_item")
+        self.md_ask = self._md_ask_llm  # 테스트에서 바꿔 끼울 수 있다
+        self._s3_memo = {}
+        self.timing = {}
         self.ucache = UnderstandCache(os.path.join(cache_dir, "understand"), allow_api)
         self.classify.understand_product = self.ucache.wrap(self.classify.understand_product)
         _watch(self.classify, "_get_neo4j", "그래프DB")  # 드라이버 생성 실패도 잡는다
@@ -423,6 +644,8 @@ class Legacy:
 
     def _load_s3(self, viid):
         """기존 서버와 같은 순서: 인덱스 → 상세 조회 → (허용되면) 실시간 조회."""
+        if viid in self._s3_memo:  # 미리 읽기 단계에서 가져온 것을 다시 쓴다 (같은 조회를 두 번 하지 않음)
+            return dict(self._s3_memo[viid])
         s3_data = dict(self.index.get(viid, {}))
         if not s3_data.get("notices"):
             detail = self.s3.get_viid_detail(viid)
@@ -437,22 +660,17 @@ class Legacy:
                 pass
         return s3_data
 
-    def ghs_types_of(self, v, parsed):
-        """이미지 한 장의 그림문자 종류. 확인하지 못하면 None.
+    def _side_ask(self, v, kind, prompt, need):
+        """예전에 분석해 둔 이미지에 빠진 항목만 짧은 질문으로 한 번 더 묻는다. 답(dict) 또는 None.
 
-        새로 분석한 이미지는 답 안에 들어 있다. 예전에 분석해 둔 이미지는 답에 이 항목이 없으므로,
-        그림문자가 있다고 나온 장만 짧은 질문으로 한 번 더 묻고 결과를 따로 저장한다 (기존 캐시는 건드리지 않는다).
+        결과는 이 도구의 캐시 폴더에 따로 저장하고 다시 묻지 않는다. 기존 엔진의 캐시 파일은 건드리지 않는다.
         """
-        if "ghs_types" in parsed:
-            return clean_ghs_types(parsed["ghs_types"])
-        if parsed.get("ghs") is not True and not (v.get("ghs_opencv") or {}).get("found"):
-            return []
         cdn = v.get("cdn_path") or v.get("cdn") or ""
         h = v.get("hash") or hashlib.md5(cdn.encode()).hexdigest()
-        path = os.path.join(self.ghs_dir, f"{h}.json")
+        path = os.path.join(self.extra_dir, f"{h}_{kind}.json")
         try:
             with open(path, encoding="utf-8") as f:
-                return clean_ghs_types(json.load(f).get("ghs_types"))
+                return json.load(f)
         except (OSError, ValueError):
             pass
         ask, load = getattr(self.vision, "_analyze_image_with_prompt", None), getattr(self.vision, "_download_cdn_image", None)
@@ -460,38 +678,163 @@ class Legacy:
             return None
         try:
             data = load(cdn)
-            raw = ask(data, GHS_ONLY_PROMPT) if data else None
+            raw = ask(data, prompt) if data else None
         except Exception:
             raw = None
-        types = clean_ghs_types((_parse_vision({"result": raw or ""}) or {}).get("ghs_types"))
-        if types is not None:
-            os.makedirs(self.ghs_dir, exist_ok=True)
-            with open(path, "w", encoding="utf-8") as f:
-                json.dump({"cdn_path": cdn, "ghs_types": types}, f, ensure_ascii=False)
-        return types
+        ans = _parse_vision({"result": raw or ""})
+        if not ans or need not in ans:
+            return None
+        os.makedirs(self.extra_dir, exist_ok=True)
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(dict(ans, cdn_path=cdn), f, ensure_ascii=False)
+        return ans
 
-    def prewarm(self, rows, workers=10, progress=None):
-        """이미지 분석과 서류 파싱을 병렬로 미리 돌려 캐시에 채운다 (기존 서버의 배치와 같은 방식).
-        여기서 실패한 것은 뒤의 제품별 처리에서 '분석 안 됨'으로 잡힌다."""
+    def ghs_types_of(self, v, parsed):
+        """이미지 한 장의 그림문자 종류. 확인하지 못하면 None.
+
+        새로 분석한 이미지는 답 안에 들어 있다. 예전에 분석해 둔 이미지는 그림문자가 있다고 나온 장만 다시 묻는다.
+        """
+        if "ghs_types" in parsed:
+            return clean_ghs_types(parsed["ghs_types"])
+        if parsed.get("ghs") is not True and not (v.get("ghs_opencv") or {}).get("found"):
+            return []
+        ans = self._side_ask(v, "ghs", GHS_ONLY_PROMPT, "ghs_types")
+        return clean_ghs_types(ans.get("ghs_types")) if ans else None
+
+    def _md_ask_llm(self, prompt):
+        """기존 엔진과 같은 모델에 글자 질문 한 번. 실패하면 예외."""
+        from vertexai.generative_models import GenerativeModel
+        import vertexai
+        vertexai.init(project=getattr(self.classify, "GCP_PROJECT", None) or getattr(self.config, "GCP_PROJECT"),
+                      location="us-central1")
+        model = GenerativeModel(getattr(self.classify, "GEMINI_MODEL", None) or getattr(self.config, "GEMINI_MODEL"))
+        return model.generate_content(prompt).text
+
+    def md_item_answer(self, name, text, hits):
+        """의료기기 품목인지 AI에게 묻는다 (상품당 한 번, 결과는 저장). MEDICAL / OTHER / UNSURE / None(못 물음)."""
+        key = hashlib.md5(f"{name}\n{text[:600]}\n{hits}".encode("utf-8")).hexdigest()
+        p = os.path.join(self.md_dir, key + ".json")
+        if os.path.exists(p):
+            try:
+                with open(p, encoding="utf-8") as f:
+                    return json.load(f).get("answer")
+            except (OSError, ValueError):
+                pass
+        if not self.allow_api:
+            return None
+        try:
+            ans = parse_md_answer(self.md_ask(MD_ITEM_PROMPT.format(
+                name=name, text=text[:600], items=", ".join(hits) or "(목록에서 못 찾음. 효능 문구만 있음)")))
+        except Exception as e:
+            MON.record(f"LLM(의료기기 품목): {type(e).__name__}")
+            return None
+        if ans:
+            os.makedirs(self.md_dir, exist_ok=True)
+            with open(p, "w", encoding="utf-8") as f:
+                json.dump({"answer": ans, "hits": hits}, f, ensure_ascii=False)
+        return ans
+
+    def fill_spray(self, pairs):
+        """분사 장치 답이 없는 이미지(예전 분석분)에 답을 채운다. 약한 근거로 고압가스에 잡힌 상품에만 부른다."""
+        for v, x in pairs:
+            if "spray_device" not in x:
+                ans = self._side_ask(v, "spray", SPRAY_ONLY_PROMPT, "spray_device")
+                if ans:
+                    x.update({k: ans[k] for k in ("spray_device", "gas_marking", "spray_confidence") if k in ans})
+
+    def _image_cached(self, path):
+        try:
+            return (self.config.VISION_CACHE / f"{self.vision._cdn_hash(path)}.json").exists()
+        except Exception:
+            return False
+
+    def prewarm(self, rows, workers=10, progress=None, image_workers=16, retries=2, wait=(2, 6)):
+        """이미지 분석과 서류 파싱을 미리 병렬로 돌려 캐시에 채운다. 판정 결과와 비용은 그대로이고 기다리는 시간만 줄인다.
+
+        이미지는 '상품 단위'가 아니라 '이미지 단위'로 나눠 동시에 읽는다. 기존 엔진은 한 상품의 이미지를 한 장씩
+        차례로 읽으므로 이미지가 10장이면 10번을 기다린다. 여기서는 같은 분석 함수를 이미지 한 장씩 따로 부른다.
+          - 같은 주소의 이미지는 한 번만 읽는다 (옵션이 여러 개인 상품을 동시에 돌려도 중복 호출이 없다)
+          - 실패한 이미지만 잠시 뒤 다시 시도한다 (한도 초과로 거절된 경우)
+        여기서 끝내 실패한 것은 뒤의 제품별 처리에서 '분석 안 됨'으로 잡힌다.
+        """
+        t = self.timing = {"자료 조회": 0.0, "이미지·서류 준비": 0.0, "이미지 신규": 0, "이미지 캐시": 0,
+                           "이미지 재시도": 0, "이미지 실패": 0, "이미지 작업 합계": 0.0, "서류 작업 합계": 0.0}
         if not self.allow_api:
             return
         from concurrent.futures import ThreadPoolExecutor, as_completed
         viids = [str(r.get("viid") or "").strip() for r in rows]
         viids = [v for v in dict.fromkeys(viids) if v]
 
-        def one(v):
+        # 1) 상품 자료
+        t0 = time.time()
+
+        def load(v):
             try:
-                s3_data = self._load_s3(v)
-                if s3_data:
-                    self.vision.get_vision_for_viid(v, s3_data)
-                    self.docp.ensure_doc_parsed(v, s3_data, self.doc_parse)
+                return v, self._load_s3(v)
             except Exception:
-                pass
+                return v, None
 
         with ThreadPoolExecutor(max_workers=workers) as pool:
-            for i, _ in enumerate(as_completed([pool.submit(one, v) for v in viids]), 1):
-                if progress and (i % 20 == 0 or i == len(viids)):
-                    progress(i, len(viids))
+            loaded = dict(pool.map(load, viids))
+        self._s3_memo.update({v: d for v, d in loaded.items() if d})
+        t["자료 조회"] = time.time() - t0
+
+        # 2) 이미지(장 단위)와 서류(상품 단위)를 함께 돌린다
+        t0 = time.time()
+        one_image = getattr(self.vision, "analyze_and_cache", None)
+        todo = {}  # 이미지 주소 → 그 이미지를 처음 만난 상품
+        for v, d in loaded.items():
+            for path in (_image_paths(d) if d and one_image else []):
+                todo.setdefault(path, v)
+        fresh = [p for p in todo if not self._image_cached(p)]
+        t["이미지 캐시"], t["이미지 신규"] = len(todo) - len(fresh), len(fresh)
+
+        def image(path):
+            t1 = time.time()
+            try:
+                ok = bool(one_image(todo[path], [path]))
+            except Exception:
+                ok = False
+            return path, ok, time.time() - t1
+
+        def docs(v):
+            t1 = time.time()
+            try:
+                if loaded.get(v):
+                    if not one_image:  # 장 단위 함수가 없는 엔진이면 예전처럼 상품 단위로 읽는다
+                        self.vision.get_vision_for_viid(v, loaded[v])
+                    self.docp.ensure_doc_parsed(v, loaded[v], self.doc_parse)
+            except Exception:
+                pass
+            return time.time() - t1
+
+        total, done = len(fresh) + len(viids), 0
+        with ThreadPoolExecutor(max_workers=workers) as doc_pool, ThreadPoolExecutor(max_workers=image_workers) as img_pool:
+            doc_jobs = [doc_pool.submit(docs, v) for v in viids]
+            pending = fresh
+            for attempt in range(retries + 1):
+                failed = []
+                for job in as_completed([img_pool.submit(image, p) for p in pending]):
+                    path, ok, took = job.result()
+                    t["이미지 작업 합계"] += took
+                    if not ok:
+                        failed.append(path)
+                    elif progress:
+                        done += 1
+                        if done % 50 == 0:
+                            progress(done, total)
+                pending = failed
+                if not pending or attempt == retries:
+                    break
+                t["이미지 재시도"] += len(pending)
+                time.sleep(wait[min(attempt, len(wait) - 1)])
+            t["이미지 실패"] = len(pending)
+            for job in as_completed(doc_jobs):
+                t["서류 작업 합계"] += job.result()
+                done += 1
+                if progress and (done % 50 == 0 or done == total - len(pending)):
+                    progress(done, total)
+        t["이미지·서류 준비"] = time.time() - t0
 
     # ---- 제품 한 건 ----
     def product(self, row: dict, facts_spec: dict) -> dict:
@@ -557,6 +900,7 @@ class Legacy:
                 ghs_unknown |= t is None
                 ghs_types |= set(t or [])
         ghs_types = None if ghs_unknown and "gas_cylinder" not in ghs_types else ghs_types
+        vision_pairs = [(v, x) for v, x in zip(vision_data, parsed) if x is not None]
         parsed = [x for x in parsed if x is not None]
         vision_text = " ".join(_texts(x) for x in parsed)
 
@@ -582,6 +926,10 @@ class Legacy:
         graph = sorted({f for f in fails[mark:] if f.startswith("그래프DB")})
         if graph:
             failed["graph"] = "그래프 DB 조회 실패 (" + ", ".join(graph) + ")"
+        # 먹는 반려동물용은 비식품이지만 보관방법은 확인해야 한다 → 냉장냉동 검수 대상으로 넣는다
+        pet_edible = understanding.get("_pet_edible", "")
+        if pet_edible and not any(c[0] == "냉장냉동" for c in categories):
+            categories.append(("냉장냉동", "pet_edible"))
         cat_names = [c[0] for c in categories]
 
         # 4. 보관방법
@@ -637,11 +985,17 @@ class Legacy:
         except Exception as e:
             legacy["verdict"] = f"오류: {type(e).__name__}"
         legacy["ghs_types"] = "확인 못 함" if ghs_types is None else sorted(ghs_types)
+        hpg_reasons = [c[1] for c in categories if c[0] == "고압가스"]
+        if hpg_reasons and all(r.startswith(HPG_WEAK) for r in hpg_reasons):
+            self.fill_spray(vision_pairs)
+        legacy["spray"] = [{k: x.get(k) for k in ("aerosol_can", "spray_device", "gas_marking", "spray_confidence") if k in x}
+                           for x in parsed] if hpg_reasons else []
         out["legacy"] = legacy
 
         return {"name": name, "notices": notices, "tags": tags, "s3": s3_data, "ctx": ctx,
                 "categories": categories, "cats": cat_names, "vision": parsed, "vision_text": vision_text,
-                "docs": good, "n_sdp": len(_sdp_paths(s3_data)), "ghs_types": ghs_types}
+                "docs": good, "n_sdp": len(_sdp_paths(s3_data)), "ghs_types": ghs_types,
+                "pet_edible": pet_edible, "pet_unsure": understanding.get("_pet_unsure", ""), "storage": storage_comparison}
 
     # ---- fact 계산 ----
     def _facts(self, env, out, spec):
@@ -685,15 +1039,26 @@ class Legacy:
         # 트리 진입 신호
         positive("gate_ML", ctx["has_misleading"], {"understand"})
         positive("gate_MD", ctx["md_confirmed"] or "의료기기" in cats, {"understand"})
+        # 의료기기 품목 후보: 상품명·고시(회사 이름 칸 제외)에서 찾는다. 후보이거나 효능 문구가 있을 때만 AI에게 품목인지 묻는다.
+        md_pairs = [(n.get("noticeCategoryDetailName"), n.get("content")) for n in env["s3"].get("notices") or [] if isinstance(n, dict)]
+        md_text = watch_text(md_pairs, env["tags"])
+        md_hits = md_item_hits(env["name"], md_text)
+        put("gate_MDI", bool(md_hits))
+        md_ans = self.md_item_answer(env["name"], md_text, md_hits) if (md_hits or ctx["has_misleading"]) else None
+        md_marked = bool(ctx["has_md_label"] or ctx["md_confirmed"] or MD_MARK_RE.search(env["notices"]))
+        put("md_item_status", *md_item_status(md_hits, ctx["has_misleading"], md_ans, md_marked))
+        if md_hits or ctx["has_misleading"]:
+            out.setdefault("legacy", {})["md_item"] = {"hits": md_hits, "answer": md_ans or "답 없음", "marked": md_marked}
         positive("gate_CF", "냉장냉동" in cats, {"understand", "vision"})
         # 분류가 '도구/빈 용기/화장품 등이라 대상 아님'으로 명시한 경우는 이미지가 덜 읽혔어도 대상 아님으로 확정한다
         dg_ruled_out = any(c in cats for c in ("_dg_no_hazard", "_dg_tool", "_dg_exempt"))
         dg_hit = ctx["dg_tg_match"] is not None or "DG/TG" in cats
         positive("gate_DG", dg_hit, set() if dg_ruled_out else {"understand", "vision"})
         positive("gate_HPG", "고압가스" in cats, {"understand", "vision"})
-        put("hpg_plain_container", *hpg_plain_container(
+        hpg_decision, hpg_why = hpg_recheck(
             [c[1] for c in env["categories"] if c[0] == "고압가스"], env["vision"], env["name"],
-            f"{blob} {env['tags']}", failed.get("vision", ""), env["ghs_types"]))
+            f"{blob} {env['tags']}", failed.get("vision", ""), env["ghs_types"])
+        put("hpg_plain_container", hpg_decision == "pass")
         positive("gate_food", ctx["is_food"], {"understand"})
         positive("gate_TF", "꽃불류" in cats, {"vision"})
         # 유해물질(TG)은 '검수 대상'으로 분류된 품목만 본다. 기존 엔진이 '검수 불필요'(_dg_approve)나
@@ -702,7 +1067,10 @@ class Legacy:
             put(oos_key(row), *oos_status(row, env["name"], f"{blob} {env['tags']}", bool(HAZARD_RE.search(blob)),
                                           failed.get("vision", "")))
         tg_settled = dg_ruled_out or "_dg_approve" in cats or "DG/TG_DROP" in cats
-        positive("gate_TG", "DG/TG" in cats, set() if tg_settled else {"understand", "vision"})
+        # 위험물 트리는 품목명(dg_tg_match)이 없으면 '대상 품목 아님 → 등록가능'으로 끝난다. 이미지 글자의 단어만으로
+        # 붙은 DG/TG 분류(예: '접착제 없이 부착')에서 유해물질 쪽만 서류를 요구하면 앞뒤가 맞지 않으므로 같은 기준을 쓴다.
+        positive("gate_TG", "DG/TG" in cats and ctx["dg_tg_match"] is not None,
+                 set() if tg_settled else {"understand", "vision"})
         positive("gate_HPG_CERT", any(p.get("doc_type") == "고압가스확인서" for p in env["docs"]), {"docs"})
         if sanction_hit or origin or label_origins or vision_ok:
             put("gate_SC", bool(sanction_hit))
@@ -716,18 +1084,36 @@ class Legacy:
             return ("취소문구 있음" if CANCEL_RE.search(env["name"]) else "정상"), ""
 
         def sdp_quality():
+            """'SDP 부족 or 외국어만'. 기존 엔진은 이 노드를 판단하지 않는다(반려하지 않음).
+            그래서 근거가 분명할 때만 반려한다: 상세 이미지 목록을 받았고, 다 읽었는데 한글이 하나도 없을 때.
+            목록 자체를 못 받은 경우(자료 출처에 상세 이미지가 없음)는 반려하지 않고 확인 불가로 둔다."""
             if "product" in failed:
                 return None, failed["product"]
-            if not env["s3"].get("contents"):
-                return "SDP부족", ""
-            if HANGUL_RE.search(env["vision_text"]) or any(
-                    HANGUL_RE.search(str((c.get("contentDetails") or [{}])[0].get("content") or ""))
-                    for c in env["s3"]["contents"]
-                    if isinstance(c, dict) and (c.get("contentDetails") or [{}])[0].get("detailType") != "IMAGE"):
+            s3 = env["s3"]
+            contents = [c for c in s3.get("contents") or [] if isinstance(c, dict)]
+            texts = [str((c.get("contentDetails") or [{}])[0].get("content") or "") for c in contents
+                     if (c.get("contentDetails") or [{}])[0].get("detailType") != "IMAGE"]
+            if HANGUL_RE.search(env["vision_text"]) or any(HANGUL_RE.search(t) for t in texts):
                 return "정상", ""
+            if not contents and not s3.get("images"):
+                if s3.get("_presto_missing") or s3.get("_source") == "presto":
+                    return None, "자료 출처에 상세 이미지 목록이 없음 (" + str(s3.get("_presto_missing") or s3.get("_source")) + ")"
+                return "SDP부족", ""  # 상품 자료는 받았는데 대표·상세 이미지가 하나도 없음
             if not vision_ok:
                 return None, failed["vision"]
-            return "SDP부족", ""
+            if not env["vision"]:
+                return None, "이미지 분석 결과가 없음"
+            # 이미지를 다 읽었는데 한글이 없음. 확인할 것이 있는 상품(어느 검수 유형이든 대상)일 때만 국문 SDP를 요청한다.
+            # 옷·가방처럼 어느 유형에도 해당하지 않으면 사진만 있거나 외국어만 있어도 통과시키고 표시만 남긴다.
+            gates = [g for g in TARGET_GATES]
+            if any(facts.get(g) is True for g in gates) or env.get("pet_edible"):
+                return "SDP부족", ""
+            unsure = [g for g in gates if g in unknown]
+            if unsure or "understand" in failed:
+                return None, "한글 상세 정보가 없는데 검수 대상 여부가 확정되지 않음"
+            out.setdefault("legacy", {})["sdp_note"] = ("상세에 외국어만 있음" if re.search(r"[A-Za-z\u3040-\u30ff\u4e00-\u9fff]{2,}", env["vision_text"])
+                                         else "상세에 글자 없이 사진만 있음") + " (검수 대상 유형이 아니라 통과)"
+            return "정상", ""
 
         def label_hazard_mark():
             if self.de._evaluate_condition("DG_LABEL_HAZARD", ctx) == "위험물표시 있음" or HAZARD_RE.search(blob):
@@ -758,6 +1144,11 @@ class Legacy:
                     return None, failed["storage"]
                 if not ctx.get("storage_class"):
                     return None, "보관방법을 확인하지 못함"
+                # 먹는 반려동물용: 기존 엔진은 비식품이면 보관방법이 없어도 통과시키지만, 보관방법이 확인돼야 통과
+                if node == "CF_NONFOOD_STORAGE" and env.get("pet_edible") and "미기재" in str((env.get("storage") or {}).get("final_source", "")):
+                    if not vision_ok:
+                        return None, failed["vision"] + " (라벨 보관방법을 놓쳤을 수 있음)"
+                    return "조건부", ""
                 v = self.de._evaluate_condition(node, ctx)
                 if v != safe_bad and not vision_ok:
                     return None, failed["vision"] + " (라벨 보관방법을 놓쳤을 수 있음)"
@@ -886,6 +1277,16 @@ class Legacy:
                     put(eid, False)
             else:
                 put(eid, None, "기존 엔진이 이 예외를 판단하지 않음")
+        # 고압가스 근거가 엇갈리면 등록불가로 확정하지 않고 사람 확인으로 넘긴다
+        if hpg_decision == "hold":
+            facts.pop("hpg_status", None)
+            unknown["hpg_status"] = hpg_why
+        # 사람이 먹는 식품인지 반려동물용인지 알 수 없으면 식품 여부를 확정하지 않는다
+        if env.get("pet_unsure"):
+            facts.pop("is_food", None)
+            unknown["is_food"] = "식품 여부 확인 필요: " + env["pet_unsure"]
+        pairs = [(n.get("noticeCategoryDetailName"), n.get("content")) for n in env["s3"].get("notices") or [] if isinstance(n, dict)]
+        out["holds"] = component_watch(env["name"], watch_text(pairs, env["vision_text"], env["tags"]), facts)
 
 
 def _doc_count(s3_mod, s3_data):
@@ -903,7 +1304,7 @@ def _doc_count(s3_mod, s3_data):
 
 def _all_fact_keys(spec):
     keys = set(spec.get("present", {})) | set(spec.get("switch", {}))
-    return keys | set(spec.get("checks", {})) | set(spec.get("exceptions", {})) | set(GATES) \
+    return keys | set(spec.get("checks", {})) | set(spec.get("exceptions", {})) | set(GATES) | {"md_item_status"} \
         | {oos_key(r) for r in load_out_of_scope()}
 
 
@@ -911,19 +1312,28 @@ VIID_COLS = ("viid", "vendor item id", "vendor_item_id", "vendoritemid")
 RESULT_COLS = ("kanban판정", "kanban", "판정결과", "result", "작업결과", "2차 작업결과", "1차 작업결과")
 REASON_COLS = ("kanban사유", "사유", "reason", "2차 사유", "1차 사유")
 DETAIL_COLS = ("kanban detail", "detail", "승인 detail", "승인detail", "2차 승인detail", "1차 승인detail")
-CAT_COLS = ("카테고리", "category")
+NAME_COLS = ("product name", "상품명", "productname")
+CAT_COLS = ("카테고리", "category", "rg카테고리", "rg 카테고리", "rg category", "rg_category", "rg_cat", "검수유형", "검수 유형")
 
 
 def _rows_from_table(headers, body):
     """머리글이 있는 표 → [{viid, result, reason, detail, rg_cat}]. VIID 열을 못 찾으면 첫 열."""
     heads = [str(h or "").strip().lower() for h in headers]
 
-    def find(names):  # 같은 종류가 여러 개면 뒤쪽 열 (기존 서버와 같음: 1차보다 2차)
-        hit = [i for i, h in enumerate(heads) if h in names]
-        return hit[-1] if hit else None
+    def find(names):
+        """같은 종류가 여러 개면 차수가 가장 높은 열 (1차 < 2차 < 3차 ...). 차수가 없으면 뒤쪽 열."""
+        best = None
+        for i, h in enumerate(heads):
+            m = re.match(r"^(\d+)\s*차\s*(.+)$", h)
+            base, rnd = (m.group(2).strip(), int(m.group(1))) if m else (h, 0)
+            if h in names or base in names:
+                if best is None or (rnd, i) >= best[0]:
+                    best = ((rnd, i), i)
+        return best[1] if best else None
 
     vi = next((i for i, h in enumerate(heads) if h in VIID_COLS), 0)
-    cols = {"result": find(RESULT_COLS), "reason": find(REASON_COLS), "detail": find(DETAIL_COLS), "rg_cat": find(CAT_COLS)}
+    cols = {"result": find(RESULT_COLS), "reason": find(REASON_COLS), "detail": find(DETAIL_COLS), "rg_cat": find(CAT_COLS),
+            "name": find(NAME_COLS)}
     rows = []
     for r in body:
         val = r[vi] if vi < len(r) else None
@@ -972,8 +1382,49 @@ WORKER_ALIAS = {
                  "NOT APPROVE": "REJECT", "DROP": "DROP", "INFO": "HOLD", "HOLD": "HOLD"},
     "checks": {"DG/TG": "DG_ROOT", "DG": "DG_ROOT", "TG": "TG_ROOT", "고압가스": "HPG_ROOT", "HPG": "HPG_ROOT",
                "의료기기": "MD_ROOT", "MD": "MD_ROOT", "냉장냉동": "CF_ROOT", "CF": "CF_ROOT",
-               "꽃불류": "TF_ROOT", "TF": "TF_ROOT", "제재국가": "SC_ROOT", "SC": "SC_ROOT"},
+               "꽃불류": "TF_ROOT", "TF": "TF_ROOT", "제재국가": "SC_ROOT", "SC": "SC_ROOT", "공통": "ALL_ROOT"},
 }
+
+# 작업자 사유 → 실제로 걸린 검수 유형. 표의 'Category'는 검수 대기열에 들어온 이유일 뿐이고,
+# 반려·등록불가의 실제 이유는 사유 열에 있다 (예: 고압가스로 들어왔지만 '상세페이지 정보부족'으로 반려).
+REASON_CHECKS = [
+    (("상세페이지", "sdp 부족", "정보부족", "카탈로그"), "공통"),
+    (("고압가스",), "고압가스"),
+    (("위험물", "유해화학", "화학물질", "msds", "확약서"), "DG/TG"),
+    (("보관방법", "냉장", "냉동"), "냉장냉동"),
+    (("의료기기",), "의료기기"),
+    (("꽃불", "화약"), "꽃불류"),
+    (("제재국가", "원산지"), "제재국가"),
+]
+
+
+def worker_check(reason, rg_cat):
+    """작업자 사유에서 검수 유형을 찾는다. 못 찾으면 표의 Category를 쓴다. (유형, 사유에서 찾았는지)"""
+    low = str(reason or "").lower()
+    if "의료기기" in str(rg_cat or "") and "고시" in low:
+        return "의료기기", True  # 의료기기가 아닌데 고시가 의료기기로 선택된 경우의 반려
+    for words, check in REASON_CHECKS:
+        if any(w in low for w in words):
+            return check, True
+    return str(rg_cat or ""), False
+
+
+NOT_TARGET_WORDS = ("대상아님", "대상 아님", "비대상")
+
+
+def worker_scope(verdict, reason, detail, rg_cat, check):
+    """작업자가 어느 유형을 '대상'으로, 어느 유형을 '대상 아님'으로 봤는지. (대상, 대상아님)
+
+    통과인데 사유가 '대상아님'이면 대기열 유형(Category)은 대상 아님.
+    통과인데 그 밖의 사유(예: 증빙검수후판매가능)면 대기열 유형은 대상이었고 서류로 통과한 것.
+    반려·등록불가면 사유에서 찾은 유형이 대상.
+    """
+    cat = str(rg_cat or "")
+    if verdict in ("APPROVE", "PASS"):
+        if any(w in f"{reason or ''} {detail or ''}".replace(" ", "") for w in ("대상아님", "비대상")):
+            return "", cat
+        return (cat, "") if (reason or detail) else ("", "")
+    return check, ""
 
 
 def write_workers(rows, path):
@@ -982,12 +1433,13 @@ def write_workers(rows, path):
     n = 0
     with open(path, "w", encoding="utf-8-sig", newline="") as f:
         w = csv.writer(f)
-        w.writerow(["id", "verdict", "checks", "reason"])
+        w.writerow(["id", "verdict", "checks", "reason", "category", "check_from", "applicable", "not_applicable"])
         for r in rows:
             viid = str(r.get("viid") or r.get("Vendor Item Id") or "").strip()
             if viid and r.get("result"):
                 verdict = str(r["result"]).strip().upper()
-                checks = r.get("rg_cat", "") if verdict not in ("APPROVE", "PASS") else ""
-                w.writerow([viid, verdict, checks, r.get("reason", "")])
+                checks, found = worker_check(r.get("reason"), r.get("rg_cat")) if verdict not in ("APPROVE", "PASS") else ("", True)
+                yes, no = worker_scope(verdict, r.get("reason"), r.get("detail"), r.get("rg_cat"), checks)
+                w.writerow([viid, verdict, checks, r.get("reason", ""), r.get("rg_cat", ""), "사유" if found else "Category", yes, no])
                 n += 1
     return n

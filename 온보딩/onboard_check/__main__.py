@@ -6,6 +6,7 @@
     python -m onboard_check convert decision_tree_init.cypher -o local/rules.json
     python -m onboard_check schema 캐시폴더1 캐시폴더2 --values lighter_type,verdict
     python -m onboard_check legacy <기존 엔진 상위 폴더> 입력.json --facts local/rules.facts.json -o local/products.jsonl
+    python -m onboard_check report local/results.jsonl --products local/products.jsonl --workers local/workers.csv -o local/검수결과
 """
 from __future__ import annotations
 
@@ -59,6 +60,24 @@ def _compare(a):
     if a.out:
         cmp.write_mismatches(rep["mismatches"], a.out)
         print(f"\n불일치 {len(rep['mismatches'])}건 → {a.out}")
+
+
+def _report(a):
+    from . import report as rp
+    results = rp.load_jsonl(a.results)
+    if not results:
+        sys.exit("엔진 결과가 비어 있습니다")
+    fields, rows = rp.build_rows(results, rp.load_jsonl(a.products), rp.load_workers(a.workers))
+    for path in rp.write(a.out, fields, rows):
+        print(f"결과표 {len(rows)}건 → {path}")
+    if a.workers and os.path.exists(a.workers):
+        n = sum(1 for r in rows if r["일치"] == "X")
+        print(f"작업자와 최종 판정이 다른 건: {n}건 ('일치' 열 X로 걸러 보면 됨)")
+        causes = rp.mismatch_causes(results, rp.load_workers(a.workers))
+        if causes:
+            print("다른 건을 원인별로 묶으면 (많은 순, 괄호는 예시 VIID):")
+            for cnt, key, ids in causes:
+                print(f"  {cnt:>4}건  {key}  ({', '.join(ids)})")
 
 
 def _write(path, text):
@@ -121,6 +140,8 @@ def _why(a):
     for c in leg.get("categories") or ["(없음)"]:
         print(f"  {c}")
     print(f"AI가 본 그림문자 종류: {leg.get('ghs_types', '(기록 없음)')}")
+    for i, sp in enumerate(leg.get("spray") or [], 1):
+        print(f"AI가 본 분사 장치 (이미지 {i}): {sp}")
     print("첨부 서류 유형: " + (", ".join(leg.get("doc_types") or []) or "(없음)"))
     print("못 구한 출처: " + ("; ".join(f"{k}={v}" for k, v in p.get("failed_sources", {}).items()) or "없음"))
     print("대상 신호: " + ", ".join(f"{k}={p['facts'].get(k, '확인불가')}" for k in sorted(set(p["facts"]) | set(p.get("unknown", {})))
@@ -160,8 +181,10 @@ def _legacy(a):
         else:
             print(f"  클라우드 인증: 유효 ({auth.get('remaining_min', '?')}분 남음)")
         print("이미지 분석과 서류 파싱 준비 중 (병렬)...")
-        leg.prewarm(rows, a.workers, lambda i, n: print(f"  준비 {i}/{n}"))
+        leg.prewarm(rows, a.workers, lambda i, n: print(f"  준비 {i}/{n}"), image_workers=a.image_workers)
         print("제품별 판정 자료 만드는 중...")
+    import time
+    t_products = time.time()
     fail_c, n = Counter(), 0
     os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)
     with open(a.out, "w", encoding="utf-8") as f:
@@ -176,6 +199,12 @@ def _legacy(a):
                 print(f"  {i}/{len(rows)}")
     print(f"\n{n}건 → {a.out}")
     print("못 구한 출처 (제품 수): " + (", ".join(f"{k} {v}" for k, v in fail_c.most_common()) or "없음"))
+    t = dict(leg.timing, **{"제품별 처리": time.time() - t_products})
+    if "자료 조회" in t:
+        print(f"소요 시간: 자료 조회 {t['자료 조회']:.0f}초 | 이미지·서류 준비 {t['이미지·서류 준비']:.0f}초 | 제품별 처리 {t['제품별 처리']:.0f}초")
+        print(f"  이미지: 신규 {t['이미지 신규']}장, 캐시 {t['이미지 캐시']}장, 재시도 {t['이미지 재시도']}회, 끝내 실패 {t['이미지 실패']}장"
+              f" (동시 {a.image_workers}장)")
+        print(f"  차례로 했다면: 이미지 {t['이미지 작업 합계']:.0f}초, 서류 {t['서류 작업 합계']:.0f}초")
     cost = leg.cost_summary()
     if cost:
         print("AI 호출 비용 (기존 엔진 기록, 이번 실행분): " + json.dumps(cost, ensure_ascii=False)[:300])
@@ -204,6 +233,12 @@ def main(argv=None):
     c.add_argument("--alias")
     c.add_argument("-o", "--out")
     c.set_defaults(fn=_compare)
+    c = sub.add_parser("report", help="제품별 결과표(판정 이유 포함)를 CSV·엑셀로")
+    c.add_argument("results")
+    c.add_argument("--products", default="local/products.jsonl")
+    c.add_argument("--workers", default="local/workers.csv")
+    c.add_argument("-o", "--out", default="local/검수결과")
+    c.set_defaults(fn=_report)
     k = sub.add_parser("convert", help="사이퍼 트리를 규칙 JSON으로 변환하고 구멍을 찾는다")
     k.add_argument("cypher")
     k.add_argument("-o", "--out", default="local/rules.json")
@@ -238,7 +273,8 @@ def main(argv=None):
     g.add_argument("--cache", default="local", help="상품 이해 결과를 저장할 폴더")
     g.add_argument("--no-api", action="store_true", help="외부 호출 없이 캐시만 사용 (없는 값은 HOLD)")
     g.add_argument("--limit", type=int, default=0, help="앞에서 N건만")
-    g.add_argument("--workers", type=int, default=10, help="이미지·서류 준비를 동시에 몇 건씩")
+    g.add_argument("--workers", type=int, default=10, help="자료 조회·서류 준비를 동시에 몇 건씩")
+    g.add_argument("--image-workers", type=int, default=16, help="이미지를 동시에 몇 장씩 읽을지. 한도 초과로 재시도가 많으면 줄인다")
     g.add_argument("--force", action="store_true", help="클라우드 인증이 없어도 진행")
     g.set_defaults(fn=_legacy)
     a = p.parse_args(argv)

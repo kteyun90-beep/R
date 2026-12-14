@@ -289,6 +289,17 @@ class Engine:
         ctx = _Ctx(product)
         results = [self.run_check(ctx, c) for c in self.checks]
 
+        # 사람 확인 요청(holds): 규칙은 통과·대상 아님으로 끝났지만 입력 단계에서 사람이 봐야 한다고 표시한 유형.
+        # 예: 세트 상품의 구성품이 이 유형의 대상일 수 있음. 통과를 HOLD로 올리기만 하고, 반려·등록불가는 그대로 둔다.
+        holds = product.get("holds") or {}
+        for r in results:
+            why = holds.get(r.check)
+            if why and _sev(r.verdict) < _sev("HOLD"):
+                r.findings.append(Finding("WATCH:" + r.check, "HOLD", why, unknown=True))
+                r.verdict, r.degraded = "HOLD", True
+                if r.applicable == "NO":
+                    r.applicable = "UNKNOWN"
+
         got = [r.check for r in results]
         want = [c["id"] for c in self.checks]
         if got != want or any(r.verdict not in SEVERITY for r in results):
