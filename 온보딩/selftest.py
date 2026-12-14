@@ -271,13 +271,14 @@ with tempfile.TemporaryDirectory() as d:
           and leg.product({"viid": "4"}, SPEC)["facts"].get("seller_cancel") == "취소문구 있음"
           and p1["facts"].get("cate5_origin") == "확인불가" and p1["facts"].get("gate_SC") is False, p1["facts"])
     p5 = leg.product({"viid": "5"}, SPEC)
-    check("15 이미지 분석 누락 → '표시 없음'이 아니라 확인 불가", "vision" in p5["failed_sources"]
-          and "label_hazard_mark" in p5["unknown"] and p1["facts"].get("label_hazard_mark") == "위험물표시 없음",
-          (p5["failed_sources"], p5["unknown"]))
+    check("15 이미지 분석 누락 → 이미지에 기대는 값은 '없음'이 아니라 확인 불가", "vision" in p5["failed_sources"]
+          and "gate_CF" in p5["unknown"] and "gate_TF" in p5["unknown"], (p5["failed_sources"], p5["unknown"]))
+    check("15 이미지를 다 못 읽었어도 첨부 서류가 없으면 위험물 표시는 '없음'으로 두고 먼저 필수서류 요청",
+          p5["facts"].get("label_hazard_mark") == "위험물표시 없음" and "dg_doc_first" in p5.get("legacy", {}), p5["facts"])
     p6 = leg.product({"viid": "6"}, SPEC)
     check("15 이미지의 위험물 유별 표기를 찾음", p6["facts"].get("label_hazard_mark") == "위험물표시 있음", p6["facts"])
     eng = Engine({"version": "t", "checks": [{"id": "A", "triggers": [{"label": "항상", "when": {"always": True}}],
-                  "start": "n", "nodes": {"n": {"switch": "facts.label_hazard_mark", "cases": {"x": {"verdict": "APPROVE", "rule_id": "r", "message": "m"}},
+                  "start": "n", "nodes": {"n": {"switch": "facts.gate_CF", "cases": {"x": {"verdict": "APPROVE", "rule_id": "r", "message": "m"}},
                                                "default": {"verdict": "APPROVE", "rule_id": "r", "message": "m"}}}}]})
     r5 = eng.run(p5)
     check("15 비운 이유가 HOLD 사유에 실림", r5["final"] == "HOLD" and "분석 안 됨" in json.dumps(r5, ensure_ascii=False), r5)
@@ -537,6 +538,17 @@ check("25 의약외품 상세페이지 표시: 위험물 제외, 손소독제는
 _nd = lb.NOT_DEVICE_RE
 check("25 의료기기 아님 소명 표현", all(_nd.search(t) for t in ("본 제품은 의료기기가 아니다", "의료기기가 아닙니다", "의료기기 아님", "의료용이 아닌 공산품"))
       and not _nd.search("식약처 인증 의료기기"))
+
+# 25-7. 상세 한글 정보 부족, 닦개 도구, 의료기기 후보 단어
+_sp = pi.build({"name": "탄력 크림", "notices": {"품명": "크림"}, "image_texts": ["탄력 크림", "50ml"], "images_total": 2, "images_read": 2,
+                "understand": {"product_type": "크림"}})
+check("25 상세를 다 읽었는데 한글이 거의 없으면 정보부족 반려", _sp["facts"].get("sdp_quality") == "SDP부족", _sp["facts"].get("sdp_quality"))
+_tl = [r for r in lb.load_out_of_scope() if r["id"] == "TOOL"][0]
+check("25 닦개: 상품명이 '클리너'여도 상품 종류가 유리닦개면 도구, 워셔액이 있으면 면제 안 함",
+      lb.oos_status(_tl, "자동차 유리 클리너 앞유리 세차용품", "실리콘 고무 날", False, "", ptype="유리닦개")[0] is True
+      and lb.oos_status(_tl, "자동차 유리 클리너", "워셔액 500ml 증정", False, "", ptype="유리닦개")[0] is not True)
+check("25 의료기기 후보: 자석 파스, 임테기, 관절 보호 패치", lb.md_item_hits("한일 동전 자석 자기 파스 100패치") and lb.md_item_hits("임신 알리기 임테기")
+      and lb.md_item_hits("Allilo 손가락 관절 보호 패치"))
 
 # 26. 반려동물용은 식품이 아니다 (사람이 먹는 것만 식품). 애매하면 고치지 않고 사람 확인
 _ps = lambda *a: lb.pet_status(*a)[0]

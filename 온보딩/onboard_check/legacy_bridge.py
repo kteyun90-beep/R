@@ -97,7 +97,7 @@ def oos_key(row):
     return "oos_" + row["id"]
 
 
-def oos_status(row, name, other_text, hazard_mark_found, text_incomplete_why=""):
+def oos_status(row, name, other_text, hazard_mark_found, text_incomplete_why="", ptype=""):
     """상품이 표의 한 유형(row)에 해당해 검수를 면제해도 되는지. (값, 이유)를 돌려준다.
 
     True   상품명이 그 유형이고, 막는 단어·위험물 표기가 없고, 자료를 다 읽었음 → 면제
@@ -107,7 +107,8 @@ def oos_status(row, name, other_text, hazard_mark_found, text_incomplete_why="")
     label = row.get("label", row["id"])
     if not name:
         return None, "상품명 없음"
-    if not any(w in name for w in row.get("name_any", [])):
+    by_type = next((w for w in row.get("type_any", []) if w in str(ptype or "")), "")
+    if not any(w in name for w in row.get("name_any", [])) and not by_type:
         return False, ""
     if hazard_mark_found:
         return None, f"{label}(으)로 보이지만 위험물 유별 표기가 있음"
@@ -553,6 +554,8 @@ USAGE_RE = re.compile(r"넣(으면|어|고|은|는)|얼려|얼린|얼리면|놀�
 NEG_COLD_RE = re.compile(r"(냉장|냉동)\s*(실|고)?\s*(보관|보존)?\s*(은|을|하지|금지|불가|마시|마세요|피해|삼가|하면\s*안)")
 AFTER_OPEN_RE = re.compile(r"개봉\s*(후|뒤|하신\s*후)|조리\s*후|해동\s*후")
 # 화장품 고시라도 향 제품은 위험물 검수 대상으로 둔다 (업무 확인: 카 디퓨저 사례)
+# 상세페이지 한글이 이 글자 수보다 적으면 정보부족 (상세 이미지를 실제로 읽었을 때만 적용)
+SDP_MIN_HANGUL = 30
 # 한글 없이 외국어 설명만 있는지: 라틴 글자 8자 이상 또는 한자·가나 4자 이상
 FOREIGN_RE = re.compile(r"[A-Za-z]{2,}(?:[^A-Za-z]*[A-Za-z]){6,}|[\u3040-\u30ff\u4e00-\u9fff](?:[^\u3040-\u30ff\u4e00-\u9fff]*[\u3040-\u30ff\u4e00-\u9fff]){3,}")
 # '의료기기가 아니다/아닙니다/아님/아닌', '의료용이 아닌' 등 의료기기 아님 소명 표현
@@ -1148,7 +1151,9 @@ class Legacy:
 
         return {"name": name, "notices": notices, "tags": tags, "s3": s3_data, "ctx": ctx,
                 "categories": categories, "cats": cat_names, "vision": parsed, "vision_text": vision_text,
-                "docs": good, "n_sdp": len(_sdp_paths(s3_data)), "sdp_text": sdp_text, "ghs_types": ghs_types,
+                "docs": good, "n_sdp": len(_sdp_paths(s3_data)), "sdp_text": sdp_text, "attached": attached,
+                "ptype": f"{understanding.get('product_type', '')} {understanding.get('summary', '')}", "rg_cat": rg_cat,
+                "ai_md": understanding.get("medical_device"), "ghs_types": ghs_types,
                 "pet_edible": pet_edible, "pet_unsure": understanding.get("_pet_unsure", ""), "storage": storage_comparison}
 
     # ---- fact 계산 ----
@@ -1201,6 +1206,19 @@ class Legacy:
         md_ans = self.md_item_answer(env["name"], md_text, md_hits) if md_hits else None
         md_marked = bool(ctx["has_md_label"] or ctx["md_confirmed"] or MD_MARK_RE.search(env["notices"]))
         put("md_item_status", *md_item_status(md_hits, ctx["has_misleading"], md_ans, md_marked))
+        # 의료기기 대기열로 들어왔고 고시가 의료기기 양식인데, 의료기기가 아니면 → 상품정보제공고시 변경 요청 (업무 기준: 의료기기 대기열만)
+        md_notice = any("의료기기" in str(k or "") or "의료기기" in str(v or "") for k, v in md_pairs)
+        if "의료기기" not in str(env.get("rg_cat") or "") or not md_notice:
+            put("EXC_MD_NOTICE_CHANGE", False)
+        elif "understand" in failed:
+            put("EXC_MD_NOTICE_CHANGE", None, failed["understand"])
+        else:
+            img_mark = any(str(v.get("medical_mark")).strip().lower() not in NEGATIVE_MARKS for v in env["vision"] if "medical_mark" in v)
+            not_md = not md_hits and env.get("ai_md") is not True and not img_mark and not MD_MARK_RE.search(env["vision_text"])
+            if not_md and not vision_ok:
+                put("EXC_MD_NOTICE_CHANGE", None, "의료기기 표시 여부를 이미지에서 다 확인하지 못함 (" + failed["vision"] + ")")
+            else:
+                put("EXC_MD_NOTICE_CHANGE", bool(not_md))
         if md_hits:
             out.setdefault("legacy", {})["md_item"] = {"hits": md_hits, "answer": md_ans or "답 없음", "marked": md_marked}
         elif ctx["has_misleading"]:
@@ -1220,7 +1238,7 @@ class Legacy:
         # 유해물질(TG)은 '검수 대상'으로 분류된 품목만 본다. 기존 엔진이 '검수 불필요'(_dg_approve)나
         # '등록불가'(DG/TG_DROP)로 끝낸 품목은 MSDS를 받지 않으므로 TG를 따로 걸지 않는다.
         for row in load_out_of_scope():
-            put(oos_key(row), *oos_status(row, env["name"], f"{blob} {env['tags']}", bool(HAZARD_RE.search(blob)),
+            put(oos_key(row), *oos_status(row, env["name"], f"{blob} {env['tags']}", bool(HAZARD_RE.search(blob)), ptype=env.get("ptype", ""), text_incomplete_why=
                                           failed.get("vision", "")))
         tg_settled = dg_ruled_out or "_dg_approve" in cats or "DG/TG_DROP" in cats
         # 품목표: TG는 지정 품목(유성페인트류, 자동차용품, 붕산·붕사, 자동차·오토바이 배터리)만 검사한다
@@ -1254,7 +1272,13 @@ class Legacy:
             contents = [c for c in s3.get("contents") or [] if isinstance(c, dict)]
             texts = [str((c.get("contentDetails") or [{}])[0].get("content") or "") for c in contents
                      if (c.get("contentDetails") or [{}])[0].get("detailType") != "IMAGE"]
-            if HANGUL_RE.search(env["vision_text"]) or any(HANGUL_RE.search(t) for t in texts):
+            hangul = len(HANGUL_RE.findall(env["vision_text"] + " " + " ".join(texts)))
+            n_detail = len([c for c in contents if (c.get("contentDetails") or [{}])[0].get("detailType") == "IMAGE"])
+            if not contents and s3.get("images"):
+                # 상세 이미지 목록 없이 대표 이미지만 있음: 대표 사진의 영어 로고만 보고 '외국어만'·'정보부족'으로 판단하지 않는다
+                out.setdefault("legacy", {})["sdp_note"] = "상세 이미지 목록 없음, 대표 이미지만 확인 (상세 정보 충분 여부는 판단 안 함)"
+                return "정상", ""
+            if hangul >= SDP_MIN_HANGUL:
                 return "정상", ""
             if not contents and not s3.get("images"):
                 if s3.get("_presto_missing") or s3.get("_source") == "presto":
@@ -1264,7 +1288,10 @@ class Legacy:
                 return None, failed["vision"]
             if not env["vision"]:
                 return None, "이미지 분석 결과가 없음"
-            # 이미지를 다 읽었는데 한글이 없음.
+            # 상세 이미지를 다 읽었는데 한글이 (거의) 없음.
+            if hangul and n_detail:
+                out.setdefault("legacy", {})["sdp_note"] = f"정보부족: 상세페이지 한글 정보가 거의 없음 (한글 {hangul}자)"
+                return "SDP부족", ""
             # 외국어 설명만 있으면 상품과 상관없이 정보부족으로 반려한다 (업무 기준).
             if FOREIGN_RE.search(env["vision_text"] + " " + " ".join(texts)):
                 out.setdefault("legacy", {})["sdp_note"] = "정보부족: 상세에 외국어 설명만 있고 한글이 없음"
@@ -1282,7 +1309,12 @@ class Legacy:
         def label_hazard_mark():
             if self.de._evaluate_condition("DG_LABEL_HAZARD", ctx) == "위험물표시 있음" or HAZARD_RE.search(blob):
                 return "위험물표시 있음", ""
-            return ("위험물표시 없음", "") if vision_ok else (None, failed["vision"])
+            if vision_ok:
+                return "위험물표시 없음", ""
+            if not env["docs"] and not env.get("attached") and "docs" not in failed:
+                out.setdefault("legacy", {})["dg_doc_first"] = "이미지를 다 읽지 못했지만 첨부 서류가 없어 먼저 필수서류 요청"
+                return "위험물표시 없음", ""
+            return None, failed["vision"]
 
         def label_medical():
             marks = [str(v.get("medical_mark")).strip().lower() for v in env["vision"] if "medical_mark" in v]
@@ -1484,7 +1516,7 @@ def _doc_count(s3_mod, s3_data):
 
 def _all_fact_keys(spec):
     keys = set(spec.get("present", {})) | set(spec.get("switch", {}))
-    return keys | set(spec.get("checks", {})) | set(spec.get("exceptions", {})) | set(GATES) | {"md_item_status"} \
+    return keys | set(spec.get("checks", {})) | set(spec.get("exceptions", {})) | set(GATES) | {"md_item_status", "EXC_MD_NOTICE_CHANGE"} \
         | {oos_key(r) for r in load_out_of_scope()}
 
 

@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import re
 
-from .legacy_bridge import DISINFECT_WORDS, FOREIGN_RE, NOT_DEVICE_RE, QUASI_DRUG_RE, FRAGRANCE_ITEMS, TARGET_GATES, dgtg_lookup, storage_not_rule, component_watch, md_item_hits, md_item_status, parse_md_answer, pet_status, watch_text
+from .legacy_bridge import SDP_MIN_HANGUL, DISINFECT_WORDS, FOREIGN_RE, NOT_DEVICE_RE, QUASI_DRUG_RE, FRAGRANCE_ITEMS, TARGET_GATES, dgtg_lookup, storage_not_rule, component_watch, md_item_hits, md_item_status, parse_md_answer, pet_status, watch_text
 from .legacy_bridge import (CANCEL_RE, GIFT_WORDS, HANGUL_RE, HAZARD_RE, ORIGIN_RE,
                             PLEDGE_BLOCK_WORDS, SANCTIONED, load_out_of_scope, oos_key, oos_status)
 
@@ -104,7 +104,7 @@ def build(page: dict) -> dict:
             put("dg_verdict", kind or u.get("dg_verdict") or "REJECT")
     put("label_hazard_mark", *neg("위험물표시 있음", HAZARD_RE.search(f"{notice_text} {img}"), "위험물표시 없음", vision_why))
     for row in load_out_of_scope():
-        put(oos_key(row), *oos_status(row, name, f"{notice_text} {img}", bool(HAZARD_RE.search(f"{notice_text} {img}")), vision_why))
+        put(oos_key(row), *oos_status(row, name, f"{notice_text} {img}", bool(HAZARD_RE.search(f"{notice_text} {img}")), vision_why, ptype=ptype))
     positive("EXC_DG_NO_PLEDGE", any(w in name for w in PLEDGE_BLOCK_WORDS))
 
     # 고압가스
@@ -191,10 +191,12 @@ def build(page: dict) -> dict:
     # 공통: 한글 상세 정보가 없을 때, 확인할 것이 있는 상품(어느 유형이든 대상)에만 국문 SDP를 요청한다
     if total == 0:
         put("sdp_quality", "SDP부족")
-    elif HANGUL_RE.search(img):
+    elif len(HANGUL_RE.findall(img)) >= SDP_MIN_HANGUL:
         put("sdp_quality", "정상")
     elif vision_why:
         put("sdp_quality", None, vision_why)
+    elif HANGUL_RE.search(img):  # 상세 이미지를 다 읽었는데 한글 정보가 거의 없음 → 정보부족
+        put("sdp_quality", "SDP부족")
     elif FOREIGN_RE.search(img):  # 외국어 설명만 있으면 정보부족으로 반려
         put("sdp_quality", "SDP부족")
     elif any(facts.get(g) is True for g in TARGET_GATES) or pet_edible:
