@@ -1,0 +1,375 @@
+"""서류를 항목별로 읽은 결과(detail)로 구비서류 기준을 판단한다.
+
+이 파일은 AI를 부르지 않는다. AI에게 물을 질문(DOC_PROMPT)과, 그 답을 받아 기준에 맞는지 따지는 함수만 있다.
+함수는 값을 확정할 수 없으면 None과 이유를 돌려준다 (통과로 가정하지 않음).
+"""
+import re
+
+DOC_PROMPT = '''첨부한 서류(또는 라벨 사진)를 읽고 아래 JSON 하나만 답하세요. 설명 글은 쓰지 마세요.
+보이지 않거나 적혀 있지 않은 것은 추측하지 말고 빈 값("" / [] / null / "unknown")으로 두세요.
+{
+ "kind": 서류 종류 하나. "msds"(물질안전보건자료) | "dg_test"(위험물판정시험결과서) | "chem_pledge"(화학물질첨부확약서) | "same_pledge"(동일제품확약서) | "gas_cert"(고압가스확인서) | "label"(제품 라벨·표시사항 사진) | "mfg_report"(품목제조보고서·신고증) | "letter"(공문) | "explain"(소명서) | "ext_approval"(소화기 형식승인서) | "md_license"(의료기기 허가·인증·신고증) | "test_report"(성적서) | "other",
+ "language": "ko" | "en" | "mixed" | "other",
+ "seal": "stamp"(도장·직인이 찍혀 있음) | "signature"(손으로 쓴 서명만 있음) | "none" | "unclear",
+ "pages_complete": 양식의 모든 쪽이 다 있으면 "yes", 일부 쪽만 있으면 "no", 알 수 없으면 "unknown",
+ "ids": 서류에 적힌 상품 번호(등록상품 ID, 옵션 ID, 판매자 ID 등 숫자)를 문자열 목록으로,
+ "has_product_list": 상품 목록(상품 번호나 상품명 표)이 채워져 있으면 "yes", 비어 있으면 "no", 그런 칸이 없으면 "unknown",
+ "product_names": 서류에 적힌 제품명 목록,
+ "maker": 제조사 또는 수입사 이름, "seller": 판매자 이름, "issuer": 서류를 발행한 곳 이름,
+ "issuer_role": 발행한 곳이 "manufacturer" | "importer" | "seller" | "unknown",
+ "msds15_dg": (MSDS만) 15번 항목의 '위험물안전관리법' 줄. "class"(제품 전체가 제○류·○석유류 등 위험물이라고 적힘) | "substance_only"(제품 전체가 아니라 성분 물질별로만 유별이 적힘) | "not_applicable"(해당없음·비위험물) | "no_data"(자료없음) | "blank"(빈칸) | "absent"(그 줄이 없음),
+ "msds15_dg_text": 그 줄의 원문 그대로,
+ "chem_law_toxic": (MSDS만) 15번 '화학물질관리법' 줄에 유독물질·제한물질·금지물질·사고대비물질에 해당한다고 적혀 있으면 "yes", 해당없음이면 "no", 줄이 없거나 모르면 "unknown",
+ "chem_law_text": 그 줄의 원문,
+ "flash_c": (MSDS만) 9번 항목 인화점 숫자(℃). 숫자가 없으면 null, "flash_text": 인화점 칸 원문,
+ "test_result": (위험물판정시험결과서만) "dangerous" | "non_dangerous" | "unclear",
+ "gas_type": (고압가스확인서만) "compressed" | "liquefied" | "none" | "unknown", "pressure_mpa": 상용압력 숫자(MPa) 또는 null, "pressure_text": 상용압력 칸 원문, "gas_reason": 고압가스가 아닌 상세 사유 원문,
+ "label_kind": (라벨만) "real"(실물에 붙은 라벨 사진) | "design"(인쇄용 도안·시안) | "unclear",
+ "label_ghs": 라벨에 위험 그림문자(빨간 마름모)가 있으면 true, "label_md_mark": 라벨에 '의료기기' 또는 '체외진단의료기기' 글자가 있으면 true,
+ "license_no": 의료기기 허가·인증·신고 번호 원문, "label_origin": 라벨에 적힌 원산지·제조국,
+ "ext_maker": (소화기) 업체명, "ext_type": 소화기 유형·형식, "ext_approval_no": 형식승인번호, "ext_agent_weight": 소화약제 중량 원문,
+ "room_temp_quote": 실온·상온 보관(유통)이 가능하다는 문장 원문, "no_report_phrase": '품목제조보고서 없음' 뜻의 문장이 있으면 true,
+ "not_medical_quote": 의료기기가 아니라는 문장 원문
+}'''
+
+KINDS = ("msds", "dg_test", "chem_pledge", "same_pledge", "gas_cert", "label", "mfg_report", "letter", "explain",
+         "ext_approval", "md_license", "test_report", "other")
+KIND_KO = {"msds": "MSDS", "dg_test": "위험물판정시험결과서", "chem_pledge": "화학물질첨부확약서", "same_pledge": "동일제품확약서",
+           "gas_cert": "고압가스확인서", "label": "라벨", "mfg_report": "품목제조보고서", "letter": "공문", "explain": "소명서",
+           "ext_approval": "소화기 형식승인서", "md_license": "의료기기 허가증", "test_report": "성적서", "other": "기타"}
+_ENUMS = {
+    "kind": (KINDS, "other"), "language": (("ko", "en", "mixed", "other"), "ko"),
+    "seal": (("stamp", "signature", "none", "unclear"), "unclear"),
+    "pages_complete": (("yes", "no", "unknown"), "unknown"), "has_product_list": (("yes", "no", "unknown"), "unknown"),
+    "issuer_role": (("manufacturer", "importer", "seller", "unknown"), "unknown"),
+    "msds15_dg": (("class", "substance_only", "not_applicable", "no_data", "blank", "absent"), "absent"),
+    "chem_law_toxic": (("yes", "no", "unknown"), "unknown"),
+    "test_result": (("dangerous", "non_dangerous", "unclear"), "unclear"),
+    "gas_type": (("compressed", "liquefied", "none", "unknown"), "unknown"),
+    "label_kind": (("real", "design", "unclear"), "unclear"),
+}
+_STRS = ("maker", "seller", "issuer", "msds15_dg_text", "chem_law_text", "flash_text", "pressure_text", "gas_reason",
+         "license_no", "label_origin", "ext_maker", "ext_type", "ext_approval_no", "ext_agent_weight", "room_temp_quote",
+         "not_medical_quote")
+_LISTS = ("ids", "product_names")
+_NUMS = ("flash_c", "pressure_mpa")
+_BOOLS = ("label_ghs", "label_md_mark", "no_report_phrase")
+_EMPTY = {"", "none", "null", "unknown", "없음", "해당없음", "n/a", "-"}
+
+FLASH_LIMIT_C = 250.0  # 15번이 비어 있을 때 9번 인화점이 이 온도 미만이면 석유류로 본다
+
+
+def clean_detail(raw):
+    """AI 답을 정해진 모양으로 맞춘다. 모양이 아니면 None."""
+    if not isinstance(raw, dict) or "kind" not in raw:
+        return None
+    d = {}
+    for k, (allowed, default) in _ENUMS.items():
+        v = str(raw.get(k) or "").strip().lower()
+        d[k] = v if v in allowed else default
+    for k in _STRS:
+        v = raw.get(k)
+        v = "" if v is None or isinstance(v, (dict, list)) else str(v).strip()
+        d[k] = "" if v.lower() in _EMPTY else v
+    for k in _LISTS:
+        v = raw.get(k)
+        v = v if isinstance(v, list) else [v] if v not in (None, "") else []
+        d[k] = [str(x).strip() for x in v if str(x).strip() and str(x).strip().lower() not in _EMPTY]
+    for k in _NUMS:
+        v = raw.get(k)
+        if isinstance(v, str):
+            m = re.search(r"-?\d+(?:\.\d+)?", v)
+            v = float(m.group(0)) if m else None
+        d[k] = float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else None
+    for k in _BOOLS:
+        d[k] = raw.get(k) is True or str(raw.get(k)).strip().lower() == "true"
+    return d
+
+
+def of_kind(details, *kinds):
+    return [d for d in details if d.get("kind") in kinds]
+
+
+def digits(x):
+    return re.sub(r"\D", "", str(x or ""))
+
+
+def ids_state(d, ours):
+    """서류의 상품 번호와 이 상품 번호 → "ok" | "none"(번호가 안 적힘) | "other"(적혔지만 이 상품 번호는 없음)."""
+    theirs = {digits(x) for x in d.get("ids") or []} - {""}
+    if not theirs:
+        return "ok" if d.get("has_product_list") == "yes" and d.get("product_names") else "none"
+    mine = {digits(x) for x in ours} - {""}
+    return "ok" if theirs & mine else "other"
+
+
+def pledge_problems(d, kind, ours):
+    """확약서 필수요소 → (빠진 것 목록, 확인하지 못한 것 목록)."""
+    miss, unsure = [], []
+    st = ids_state(d, ours)
+    if st == "none":
+        miss.append("상품목록(등록상품 ID·옵션 ID)")
+    elif st == "other":
+        unsure.append("확약서의 상품 번호에 이 상품의 옵션 ID가 없음 (등록상품 ID로만 적혔는지 확인)")
+    if d["seal"] in ("signature", "none"):
+        miss.append("직인(자필 서명은 안 됨, 도장 필요)")
+    elif d["seal"] == "unclear":
+        unsure.append("직인을 확인하지 못함")
+    if d["pages_complete"] == "no":
+        miss.append("양식 전체 페이지")
+    if kind == "chem_pledge":
+        if not d["maker"]:
+            miss.append("제조사(수입사)명")
+    else:
+        if not d["product_names"]:
+            miss.append("서류 내 제품명")
+        if not (d["seller"] or d["issuer"]):
+            miss.append("판매자명")
+    return miss, unsure
+
+
+_CLASS_RE = re.compile(r"제?\s*[1-6]\s*류\s*[:,(]?\s*(위험물|인화성\s*액체|특수\s*인화물|제?\s*[1-4]\s*석유류|알코올류|동식물유류|산화성"
+                       r"|가연성\s*고체|자기\s*반응성|금수성|자연\s*발화성)|제\s*[1-4]\s*석유류|특수\s*인화물")
+_NOT_RE = re.compile(r"아님|아닙|아니|않|해당\s*없|비해당|미해당|비대상|제외")
+_NA_RE = re.compile(r"해당\s*(없|되지|하지|사항\s*없|안)|규제\s*(되지|대상\s*아님|없)|비\s*위험물|비해당|미해당|not\s*(applicable|regulated)", re.I)
+_NODATA_RE = re.compile(r"자료\s*없|정보\s*없|no\s*data|not\s*available|확인\s*불가|미확인", re.I)
+
+
+def class_mark(text):
+    """'제4류 제2석유류' 같은 유별 표시 원문. 뒤에 '해당없음' 등이 붙었으면 표시로 보지 않는다."""
+    t = str(text or "")
+    for m in _CLASS_RE.finditer(t):
+        tail = re.split(r"[.\n;]", t[m.end():m.end() + 30])[0]
+        if _NOT_RE.search(tail) or "비위험물" in t[max(0, m.start() - 6):m.start()]:
+            continue
+        return m.group(0).strip()
+    return ""
+
+
+def msds15_status(d):
+    """MSDS 15번 위험물안전관리법 줄의 상태. AI 답과 원문을 함께 보고 더 무거운 쪽을 쓴다."""
+    ai, text = d["msds15_dg"], d["msds15_dg_text"]
+    if not text:
+        return "blank" if ai == "class" else ai  # 원문 없이 '위험물'이라고만 답하면 믿지 않는다
+    mark = class_mark(text)
+    if mark:
+        return "substance_only" if ai == "substance_only" else "class"
+    if ai == "class":
+        return "blank"  # 원문에 유별 표시가 없다
+    if _NA_RE.search(text):
+        return "not_applicable"
+    if _NODATA_RE.search(text):
+        return "no_data"
+    return ai if ai in ("no_data", "blank", "absent", "substance_only") else "blank"
+
+
+def flash_state(d):
+    """MSDS 9번 인화점 → ("dg" | "non_dg" | "unknown", 설명)."""
+    val, text = d["flash_c"], d["flash_text"]
+    if val is None and text:
+        m = re.search(r"(-?\d+(?:\.\d+)?)\s*(℃|°C|도)", text)
+        val = float(m.group(1)) if m else None
+    if val is not None:
+        if val < FLASH_LIMIT_C:
+            return "dg", f"MSDS 9번 인화점 {val:g}℃ ({FLASH_LIMIT_C:g}℃ 미만)"
+        return "non_dg", f"MSDS 9번 인화점 {val:g}℃ ({FLASH_LIMIT_C:g}℃ 이상)"
+    if re.search(r"해당\s*없|불연|비인화", text):
+        return "non_dg", "MSDS 9번 인화점 해당없음"
+    return "unknown", "MSDS 9번 인화점 자료없음·공란"
+
+
+def msds_state(details):
+    """MSDS 전체 → (값, 설명). 값: 석유류 | 인화점위험 | 비위험물 | 자료없음 | None(MSDS 없음)."""
+    msds = of_kind(details, "msds")
+    if not msds:
+        return None, ""
+    states = [(msds15_status(d), d) for d in msds]
+    for st, d in states:
+        if st == "class":
+            return "석유류", f"MSDS 15번 위험물안전관리법: {d['msds15_dg_text'][:40]}"
+    if all(st == "not_applicable" for st, _ in states):
+        return "비위험물", "MSDS 15번 위험물안전관리법 해당없음"
+    fl = [flash_state(d) for st, d in states if st != "not_applicable"]
+    for s, why in fl:
+        if s == "dg":
+            return "인화점위험", "MSDS 15번 자료없음·공란·성분별 표시 → " + why
+    if all(s == "non_dg" for s, _ in fl):
+        return "비위험물", fl[0][1]
+    kinds = {"substance_only": "성분별 표시", "no_data": "자료없음", "blank": "공란", "absent": "항목 없음"}
+    return "자료없음", "MSDS 15번 " + "·".join(dict.fromkeys(kinds.get(st, st) for st, _ in states if st != "not_applicable")) + ", 9번 인화점도 확인 안 됨"
+
+
+def label_issue(details, need_maker, has_msds):
+    labels = of_kind(details, "label")
+    if not labels:
+        return "라벨 미제출 → 라벨 요청"
+    if need_maker and not any(d["maker"] for d in labels):
+        return "라벨에서 제조·수입사 확인 불가 → 라벨 재요청"
+    if not has_msds and any(d["label_ghs"] for d in labels):
+        return "라벨에 위험 그림문자(GHS) 있음 → MSDS 요청 (15번·3번·9번 확인)"
+    return ""
+
+
+def same_pledge_state(details, ours):
+    """동일제품확약서 → ("ok" | "missing" | "bad" | "unsure", 설명)."""
+    same = of_kind(details, "same_pledge")
+    if not same:
+        return "missing", "동일제품확약서 없음"
+    best = min((pledge_problems(d, "same_pledge", ours) for d in same), key=lambda x: (len(x[0]), len(x[1])))
+    if best[0]:
+        return "bad", "동일제품확약서 누락: " + ", ".join(best[0])
+    if best[1]:
+        return "unsure", "동일제품확약서 " + best[1][0]
+    return "ok", ""
+
+
+def chem_pledge_state(details, ours):
+    """화학물질첨부확약서 + 라벨 → ("완전" | "불완전" | "MSDS요청" | None, 설명)."""
+    chem = of_kind(details, "chem_pledge")
+    if not chem:
+        return "불완전", "화학물질첨부확약서 없음"
+    miss, unsure = min((pledge_problems(d, "chem_pledge", ours) for d in chem), key=lambda x: (len(x[0]), len(x[1])))
+    if miss:
+        return "불완전", "화학물질첨부확약서 누락: " + ", ".join(miss)
+    issue = label_issue(details, need_maker=True, has_msds=bool(of_kind(details, "msds")))
+    if issue:
+        return ("MSDS요청" if "MSDS 요청" in issue else "불완전"), issue
+    if unsure:
+        return None, "화학물질첨부확약서 " + unsure[0]
+    return "완전", "화학물질첨부확약서(직인·상품목록·제조사) + 라벨(제조·수입사) 확인"
+
+
+def tg_stated(details):
+    """MSDS 15번 화학물질관리법 줄에 유해화학물질 해당이라고 적혔으면 그 원문."""
+    for d in of_kind(details, "msds"):
+        if d["chem_law_toxic"] == "yes" and not _NOT_RE.search(d["chem_law_text"][-12:]):
+            return d["chem_law_text"][:50] or "유해화학물질 해당"
+    return ""
+
+
+_ZERO_RE = re.compile(r"^\s*0(\.0+)?\s*(mpa)?\s*$|해당\s*없음|해당\s*사항\s*없음|비\s*해당|없음", re.I)
+
+
+def gas_cert_state(d, ours):
+    """고압가스확인서 → ("압력초과" | "비고압가스" | "보완필요", 설명)."""
+    mpa, gas, ptxt = d["pressure_mpa"], d["gas_type"], d["pressure_text"]
+    if mpa is not None and ((gas == "liquefied" and mpa >= 0.2) or mpa >= 1.0):
+        return "압력초과", f"고압가스확인서 상용압력 {ptxt or mpa}"
+    miss = []
+    if not (d["maker"] or d["seller"] or d["issuer"]):
+        miss.append("업체명")
+    if ids_state(d, ours) == "none":
+        miss.append("상품목록(등록상품 ID·옵션 ID)")
+    if mpa is None and not _ZERO_RE.search(ptxt):
+        miss.append("상용압력")
+    elif mpa is not None and mpa >= 0.2 and gas != "compressed":
+        miss.append("가스 종류(압축/액화)")
+    if not d["gas_reason"]:
+        miss.append("상세사유")
+    if miss:
+        return "보완필요", "고압가스확인서 보완 필요: " + ", ".join(miss)
+    return "비고압가스", f"고압가스확인서: 고압가스 아님 (상용압력 {ptxt or mpa})"
+
+
+def letter_problems(d, ours):
+    """실온보관 공문 3요소 가운데 빠진 것."""
+    out = []
+    if d["issuer_role"] == "seller" or (d["issuer_role"] == "unknown" and not (d["issuer"] or d["maker"])):
+        out.append("발행 주체(제조사·수입사) 확인 불가")
+    if not d["room_temp_quote"]:
+        out.append("실온·상온 보관 가능 문구 없음")
+    if ids_state(d, ours) != "ok":
+        out.append("판매자 ID·옵션 ID 불일치 또는 미기재")
+    return out
+
+
+def food_doc_state(details, ours):
+    """식품 보관방법 서류 → ("서류 완전" | "서류 불완전", 설명)."""
+    letters, reports = of_kind(details, "letter", "explain"), of_kind(details, "mfg_report")
+    if not letters and not reports:
+        return "서류 불완전", "실온·상온 보관 가능 공문 필요"
+    if not letters:
+        return "서류 불완전", "품목제조보고서만 제출 → 실온·상온 보관 가능 공문 필요"
+    problems = min((letter_problems(d, ours) for d in letters), key=len)
+    if problems:
+        return "서류 불완전", "공문 보완 필요: " + ", ".join(problems)
+    if reports:
+        return "서류 완전", "품목제조보고서 + 실온·상온 보관 가능 공문"
+    if any(d["no_report_phrase"] for d in letters):
+        return "서류 완전", "'품목제조보고서 없음' 문구가 있는 실온·상온 보관 가능 공문"
+    return "서류 불완전", "품목제조보고서(신고증) 미제출이고 공문에 '품목제조보고서 없음' 문구도 없음"
+
+
+# ---- 의료기기 허가번호 ----
+LICENSE_RE = re.compile(r"(체외\s*)?(수허|수인|수신|제허|제신|제인)\s*\d{2,4}\s*-\s*\d{1,6}\s*호?")
+LICENSE_PHRASE_RE = re.compile(r"(의료기기\s*)?(품목\s*)?(허가|인증|신고)\s*번호\s*[:：]?\s*[가-힣A-Za-z]{0,4}\s*\d")
+
+
+def find_license(text):
+    m = LICENSE_RE.search(str(text or ""))
+    return m.group(0).strip() if m else ""
+
+
+# ---- 고압가스 문구 6종 ----
+HPG_PHRASES = (
+    ("가연성(화기주의)", re.compile(r"가연성\s*[(\[]?\s*화기\s*주의")),
+    ("용기제조자", re.compile(r"용기\s*제조\s*자")),
+    ("충전가스명", re.compile(r"충전\s*가스\s*명")),
+    ("자체검사필", re.compile(r"자체\s*검사\s*필")),
+    ("KC 접합용기", re.compile(r"KC[^가-힣]{0,8}접합|접합\s*용기|접합\s*또는\s*납붙임", re.I)),
+    ("고압가스", re.compile(r"고압\s*가스(?!.{0,24}(아님|아닙|아닌|비\s*대상|해당\s*없|해당되지|해당하지|미사용|미포함|없이|없는))")),
+)
+
+
+def hpg_phrases(text):
+    t = str(text or "")
+    return [name for name, rx in HPG_PHRASES if rx.search(t)]
+
+
+# ---- 소화기 라벨 4요소 ----
+_EXT_NO_RE = re.compile(r"(형식\s*승인\s*번호|승인\s*번호)\s*[:：]?\s*([가-힣A-Za-z]{0,3}\s*\d{2,4}\s*-\s*\d+(-\d+)?)")
+_EXT_W_RE = re.compile(r"(약제\s*(총)?\s*중량|소화\s*약제|총\s*중량|약제량)[^0-9]{0,12}(\d+(\.\d+)?)\s*(kg|㎏|g|그램)", re.I)
+_EXT_MAKER_RE = re.compile(r"(제조\s*(자|사|원|업체|회사)|업체\s*명|상호)\s*[:：]?\s*(\S{2,20})")
+_EXT_TYPE_RE = re.compile(r"(분말|ABC|축압식|가압식|이산화탄소|할로겐|강화액|하론|청정)[가-힣A-Za-z]{0,6}\s*소화기|소화기\s*(유형|형식|종류)\s*[:：]?\s*\S+", re.I)
+
+
+def ext_label(text, details=()):
+    """소화기 라벨 4요소(업체명, 유형, 형식승인번호, 약제중량)를 서류 → 상세 글자 순으로 모은다."""
+    out = {"업체명": "", "소화기 유형": "", "형식승인번호": "", "소화약제 중량": ""}
+    for d in of_kind(details, "label", "ext_approval"):
+        for k, f in (("업체명", "ext_maker"), ("소화기 유형", "ext_type"), ("형식승인번호", "ext_approval_no"), ("소화약제 중량", "ext_agent_weight")):
+            out[k] = out[k] or d.get(f) or (d.get("maker") if k == "업체명" else "")
+    t = str(text or "")
+    for k, rx, g in (("업체명", _EXT_MAKER_RE, 3), ("소화기 유형", _EXT_TYPE_RE, 0), ("형식승인번호", _EXT_NO_RE, 2), ("소화약제 중량", _EXT_W_RE, 0)):
+        if not out[k]:
+            m = rx.search(t)
+            out[k] = m.group(g).strip() if m else ""
+    return out
+
+
+def same_name(a, b):
+    def n(s):
+        return re.sub(r"\(주\)|㈜|주식회사|\(유\)|유한회사|co\.?,?\s*ltd\.?|inc\.?|\s|[^0-9A-Za-z가-힣]", "", str(s or ""), flags=re.I).lower()
+    a, b = n(a), n(b)
+    return bool(a and b) and (a in b or b in a)
+
+
+# ---- 꽃불류 ----
+TF_STRONG_RE = re.compile(r"장난감\s*용\s*꽃불류?|긴급\s*신호\s*용\s*불꽃\s*신호기|안전\s*불꽃\s*신호기|불꽃\s*신호기")
+TF_PROMPT = '''아래 상품이 화약을 쓰는 제품인지 판단해 JSON 하나만 답하세요.
+상품명: {name}
+상품 글자: {text}
+{{"kind": "gunpowder"(화약·불꽃이 실제로 나오는 폭죽·스파클라·불꽃놀이) | "signal_flare"(불꽃신호기·신호탄) | "no_gunpowder"(공기압·스프링·종이 꽃가루 폭죽, LED 경광봉 등 화약이 없는 것) | "unrelated"(폭죽·불꽃과 상관없는 상품) | "unclear", "quote": 근거가 된 상품 글자 원문}}'''
+TF_KINDS = ("gunpowder", "signal_flare", "no_gunpowder", "unrelated", "unclear")
+
+# ---- 제재국가: 주재료 원산지를 확인해야 하는 품목 ----
+MAIN_ORIGIN_ITEMS = ("폴리코사놀", "석류", "아르기닌", "과일칩", "홀빈", "분쇄 커피", "분쇄커피", "캡슐커피", "원두", "피스타치오")
+ORIGIN_NOINFO = ("상세", "표기", "참조", "별도", "표시", "상품", "뒷면", "후면", "제품")
+
+
+def quote_in(quote, text):
+    """AI가 인용한 문구가 원문에 실제로 있는지 (띄어쓰기·기호 무시, 앞 12자 기준)."""
+    def n(s):
+        return re.sub(r"[^0-9A-Za-z가-힣]", "", str(s or "")).lower()
+    q, t = n(quote), n(text)
+    return bool(q) and (q in t or (len(q) >= 6 and q[:12] in t))

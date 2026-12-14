@@ -477,12 +477,19 @@ check("25 품목 목록을 읽고, 일상 단어가 가리키는 품목명이 �
       and not [n for v in _al.values() for n in v if not n.startswith("(") and n not in _names], len(_names))
 check("25 품목 후보: 일상 단어·품목명 그대로·무관한 상품", lb.md_item_hits("아기 콧물흡입기 1P")[0].startswith("콧물흡입기(")
       and lb.md_item_hits("가정용 전자 체온계") and lb.md_item_hits("여성 니트 가디건") == [], lb.md_item_hits("가정용 전자 체온계"))
-check("25 품목 판단 세 갈래", lb.md_item_status([], False, None, False) == ("품목아님", "")
-      and lb.md_item_status(["보호대"], False, "MEDICAL", False)[0] == "품목_표시없음"
-      and lb.md_item_status(["보호대"], False, "MEDICAL", True)[0] == "품목_표시있음"
-      and lb.md_item_status([], True, "MEDICAL", False)[0] == "품목아님"
-      and lb.md_item_status(["보호대"], False, "UNSURE", False)[0] is None
-      and lb.md_item_status(["보호대"], True, None, False)[0] is None and lb.parse_md_answer(" medical. ") == "MEDICAL")
+check("25 품목 판단: 오인 문구가 없으면 통과", lb.md_item_status([], False, None, False) == ("품목아님", "")
+      and lb.md_item_status(["보호대"], False, "MEDICAL", False)[0] == "품목아님"
+      and lb.md_item_status(["보호대"], False, None, False)[0] == "품목아님"
+      and lb.md_item_status(["보호대"], True, "MEDICAL", False)[0] == "품목_표시없음"
+      and lb.md_item_status(["보호대"], True, "MEDICAL", True)[0] == "품목_표시있음"
+      and lb.md_item_status([], True, "MEDICAL", False)[0] == "품목아님" and lb.parse_md_answer(" medical. ") == "MEDICAL")
+# 33. 의료기기 유사 품목 + 오인 문구 → AI 답과 상관없이 증빙 요청. 오인 문구가 없으면 AI 답대로
+check("33 유사 품목에 오인 문구가 있으면 증빙 요청", lb.md_item_status(["보호대"], True, "OTHER", False)[0] == "품목_오인문구"
+      and lb.md_item_status(["보호대"], True, None, False)[0] == "품목_오인문구"
+      and lb.md_item_status(["보호대"], True, "OTHER", True)[0] == "품목_표시있음"
+      and lb.md_item_status(["보호대"], False, "OTHER", False)[0] == "품목아님"
+      and lb.md_item_status([], True, "OTHER", False)[0] == "품목아님"
+      and lb.md_mislead_words("무릎 통증 완화 보호대") == ["통증", "완화"] and lb.md_mislead_words("운동용 보호대") == [])
 _mc = rp.mismatch_causes({"1": _res1, "2": dict(_res1, id="2")}, {"1": {"verdict": "APPROVE"}, "2": {"verdict": "APPROVE"}})
 check("25 불일치 원인별 집계", _mc and _mc[0][0] == 2 and "유해화학물질" in _mc[0][1] and "확인 필요" in _mc[0][1], _mc)
 _cl = pi.build({"name": "여성 니트 가디건", "notices": {"소재": "면"}, "image_texts": ["100% COTTON SOFT KNIT"], "images_total": 1, "images_read": 1,
@@ -549,6 +556,26 @@ check("25 닦개: 상품명이 '클리너'여도 상품 종류가 유리닦개�
       and lb.oos_status(_tl, "자동차 유리 클리너", "워셔액 500ml 증정", False, "", ptype="유리닦개")[0] is not True)
 check("25 의료기기 후보: 자석 파스, 임테기, 관절 보호 패치", lb.md_item_hits("한일 동전 자석 자기 파스 100패치") and lb.md_item_hits("임신 알리기 임테기")
       and lb.md_item_hits("Allilo 손가락 관절 보호 패치"))
+
+_kn = pi.build({"name": "수입 핸드크림", "notices": {"용량": "50ml", "제조국": "프랑스", "사용방법": "적당량을 손에 덜어 펴 바릅니다", "제조업자": "상세페이지 참조"},
+                "image_texts": ["HAND CREAM SHEA BUTTER NOURISHING"], "images_total": 1, "images_read": 1, "understand": {"product_type": "핸드크림"}})
+_kp = pi.build({"name": "수입 핸드크림", "notices": {"용량": "상품 상세페이지 참조", "제조국": "상세참조", "사용방법": "컨텐츠 참조"},
+                "image_texts": ["HAND CREAM SHEA BUTTER NOURISHING"], "images_total": 1, "images_read": 1, "understand": {"product_type": "핸드크림"}})
+check("25 외국어 상세라도 고시에 한글 정보가 있으면 통과, '상세페이지 참조'만 있으면 반려",
+      _kn["facts"].get("sdp_quality") == "정상" and _kp["facts"].get("sdp_quality") == "SDP부족", (_kn["facts"].get("sdp_quality"), _kp["facts"].get("sdp_quality")))
+
+# 25-8. 입점취소 문구, 위험물 표시 부정 문맥, 보관 온도·찬 곳
+check("25 입점취소·판매종료 문구", lb.CANCEL_RE.search("[입점취소] 텀블러") and lb.CANCEL_RE.search("판매종료 상품") and not lb.CANCEL_RE.search("텀블러 500ml"))
+check("25 위험물 표시: '해당없음·아님·비위험물'이 붙으면 표시로 보지 않음", lb.HAZARD_RE.search("제4류 제2석유류")
+      and not lb.HAZARD_RE.search("위험물안전관리법: 제4류 해당없음") and not lb.HAZARD_RE.search("비위험물 (제4류 아님)"))
+_tr = lb.storage_temp_rule
+check("25 보관 온도: 상한 15℃ 이하·찬 곳은 냉장 보관, 실온 범위·사용법·개봉 후는 아님",
+      _tr("2~10℃ 냉장 보관") and _tr("10℃ 이하에서 보관") and _tr("서늘하고 찬 곳에 보관") and _tr("영하 18도 이하 보관")
+      and not _tr("1~30℃ 실온 보관") and not _tr("25℃ 이하 보관") and not _tr("물 온도 10℃ 이하로 세탁") and not _tr("개봉 후 5℃ 이하 보관"))
+_tp = pi.build({"name": "수제 쿠키", "notices": {"보관방법": "10℃ 이하에서 보관하세요"}, "image_texts": ["수제 쿠키 선물세트 정성으로 구운 쿠키입니다 맛있게 드세요 촉촉하고 고소한 맛"],
+                "images_total": 1, "images_read": 1, "understand": {"product_type": "쿠키", "is_food": True}})
+check("25 보관 온도 숫자로 냉장냉동 대상·보관방법 판단", _tp["facts"].get("gate_CF") is True and _tp["facts"].get("storage_class") == "DROP",
+      (_tp["facts"].get("gate_CF"), _tp["facts"].get("storage_class")))
 
 # 26. 반려동물용은 식품이 아니다 (사람이 먹는 것만 식품). 애매하면 고치지 않고 사람 확인
 _ps = lambda *a: lb.pet_status(*a)[0]
@@ -638,6 +665,60 @@ with tempfile.TemporaryDirectory() as d:
     check("14 값, 파일명, ID 키가 안 나옴", not leaked, leaked)
     check("14 키와 타입은 나옴", "name: str" in out and "imgs[].url: str" in out and "by_id.<키 3개>.ok: bool | null" in out, out)
     check("14 지정한 키만 값 종류 표시", "kind = 'gas'" in out, out)
+
+# 34. 서류 항목별 기준 (doc_rules): 확약서 요소, MSDS 15번·9번, 동일제품확약서, 고압가스확인서, 공문, 문구
+from onboard_check import doc_rules as dr  # noqa: E402
+
+def _d(**k):
+    return dr.clean_detail(dict({"kind": "other"}, **k))
+
+_pl = _d(kind="chem_pledge", seal="stamp", ids=["111", "222"], maker="가나화학", pages_complete="yes")
+_lb = _d(kind="label", maker="가나화학")
+check("34 화학물질첨부확약서: 도장+상품번호+제조사+라벨이면 완전", dr.chem_pledge_state([_pl, _lb], ["222"])[0] == "완전")
+check("34 확약서: 자필 서명만 있으면 불완전", dr.chem_pledge_state([_d(kind="chem_pledge", seal="signature", ids=["222"], maker="가"), _lb], ["222"])[0] == "불완전")
+check("34 확약서: 상품 번호가 없으면 불완전, 다른 번호만 있으면 확인 불가",
+      "상품목록" in dr.chem_pledge_state([_d(kind="chem_pledge", seal="stamp", maker="가"), _lb], ["222"])[1]
+      and dr.chem_pledge_state([_d(kind="chem_pledge", seal="stamp", maker="가", ids=["999"]), _lb], ["222"])[0] is None)
+check("34 확약서: 일부 쪽만·제조사 없음·라벨 없음은 불완전",
+      dr.chem_pledge_state([_d(kind="chem_pledge", seal="stamp", ids=["222"], maker="가", pages_complete="no"), _lb], ["222"])[0] == "불완전"
+      and dr.chem_pledge_state([_d(kind="chem_pledge", seal="stamp", ids=["222"]), _lb], ["222"])[0] == "불완전"
+      and dr.chem_pledge_state([_pl], ["222"])[0] == "불완전")
+check("34 라벨에 그림문자가 있는데 MSDS 없음 → MSDS 요청", dr.chem_pledge_state([_pl, _d(kind="label", maker="가", label_ghs=True)], ["222"])[0] == "MSDS요청")
+check("34 MSDS 15번: 제품 전체 유별은 석유류, 성분별 표시는 석유류 아님",
+      dr.msds_state([_d(kind="msds", msds15_dg="class", msds15_dg_text="제4류 제2석유류")])[0] == "석유류"
+      and dr.msds_state([_d(kind="msds", msds15_dg="substance_only", msds15_dg_text="에탄올: 제4류 알코올류")])[0] == "자료없음"
+      and dr.msds_state([_d(kind="msds", msds15_dg="class", msds15_dg_text="제4류 제2석유류 해당없음")])[0] != "석유류")
+check("34 MSDS 9번: 15번이 자료없음일 때 인화점 250도 미만이면 등록불가, 이상이면 비위험물",
+      dr.msds_state([_d(kind="msds", msds15_dg="no_data", flash_c=61)])[0] == "인화점위험"
+      and dr.msds_state([_d(kind="msds", msds15_dg="blank", flash_text="인화점: 260 ℃")])[0] == "비위험물"
+      and dr.msds_state([_d(kind="msds", msds15_dg="no_data", flash_text="자료없음")])[0] == "자료없음"
+      and dr.msds_state([_d(kind="msds", msds15_dg="not_applicable", msds15_dg_text="해당없음")])[0] == "비위험물"
+      and dr.msds_state([_lb])[0] is None)
+_sp = _d(kind="same_pledge", seal="stamp", ids=["222"], product_names=["세정제"], seller="나다상사")
+check("34 동일제품확약서: 없음·요소 누락·완전", dr.same_pledge_state([_lb], ["222"])[0] == "missing"
+      and dr.same_pledge_state([_d(kind="same_pledge", seal="none", ids=["222"], product_names=["a"], seller="b")], ["222"])[0] == "bad"
+      and dr.same_pledge_state([_sp], ["222"])[0] == "ok")
+check("34 MSDS 15번 화학물질관리법에 유독물질 해당이면 TG", dr.tg_stated([_d(kind="msds", chem_law_toxic="yes", chem_law_text="유독물질 해당")])
+      and not dr.tg_stated([_d(kind="msds", chem_law_toxic="no", chem_law_text="해당없음")]))
+_gc = dict(kind="gas_cert", issuer="가나", ids=["222"], pressure_mpa=0.1, pressure_text="0.1MPa", gas_type="compressed", gas_reason="펌프식")
+check("34 고압가스확인서: 압력초과·요소 누락·정상", dr.gas_cert_state(_d(**dict(_gc, pressure_mpa=1.2)), ["222"])[0] == "압력초과"
+      and dr.gas_cert_state(_d(**dict(_gc, gas_reason="")), ["222"])[0] == "보완필요"
+      and dr.gas_cert_state(_d(**dict(_gc, ids=[])), ["222"])[0] == "보완필요"
+      and dr.gas_cert_state(_d(**_gc), ["222"])[0] == "비고압가스")
+_lt = dict(kind="letter", issuer="가나식품", issuer_role="manufacturer", room_temp_quote="실온 보관 가능", ids=["222"])
+check("34 실온보관 공문: 판매자 발행·번호 불일치는 불완전, 보고서 또는 '보고서 없음' 문구가 있어야 완전",
+      dr.food_doc_state([_d(**dict(_lt, issuer_role="seller"))], ["222"])[0] == "서류 불완전"
+      and dr.food_doc_state([_d(**dict(_lt, ids=["9"]))], ["222"])[0] == "서류 불완전"
+      and dr.food_doc_state([_d(**_lt)], ["222"])[0] == "서류 불완전"
+      and dr.food_doc_state([_d(**dict(_lt, no_report_phrase=True))], ["222"])[0] == "서류 완전"
+      and dr.food_doc_state([_d(**_lt), _d(kind="mfg_report")], ["222"])[0] == "서류 완전")
+check("34 허가번호 전체 형식", dr.find_license("품목허가번호 제허 12-345 호") and not dr.find_license("제허 12345") and not dr.find_license("KC 인증번호 12-345"))
+check("34 고압가스 문구 6종", dr.hpg_phrases("용기제조자: 가나 / 충전가스명: LPG / 자체검사필") == ["용기제조자", "충전가스명", "자체검사필"]
+      and dr.hpg_phrases("고압가스 아님, 펌프식 분무기") == [])
+_ex = dr.ext_label("제조자: 가나소방 ABC 분말소화기 형식승인번호: 소19-12 약제중량 0.5kg")
+check("34 소화기 라벨 4요소", all(_ex.values()) and not dr.ext_label("소화기 스티커")["형식승인번호"], _ex)
+check("34 인용 확인과 이어 쓴 보관 문구", dr.quote_in("통증 완화에 도움", "무릎 통증완화에 도움을 줍니다") and not dr.quote_in("관절염 치료", "편안한 착용감")
+      and lb.STORAGE_ALT_RE.search("냉장 또는 실온 보관") and not lb.STORAGE_ALT_RE.search("실온 보관. 개봉 후 냉장"))
 
 print()
 print(f"{'실패 ' + str(len(fails)) + '건: ' + ', '.join(fails) if fails else '전부 통과'}")

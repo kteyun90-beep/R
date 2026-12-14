@@ -81,10 +81,10 @@ def summarize(result, product=None):
                   for c in result.get("checks") or [] if c.get("exempt")]
         on = [c.get("name") for c in result.get("checks") or [] if c.get("verdict") not in ("NA", None)]
         parts = exempt or ["대상 유형 모두 통과: " + ", ".join(on) if on else "대상 유형 없음"]
-    for k in ("sdp_note", "md_note"):
+    for k in ("sdp_note", "md_note", "hpg_note", "tf_note", "sc_note", "ml_quote", "storage_alt", "doc_note"):
         note = ((product or {}).get("legacy") or {}).get(k)
         if note:
-            parts.append(note)
+            parts.extend(note if isinstance(note, list) else [note])
     reason = _cut(" / ".join(dict.fromkeys(parts)), MAX_ALL)
 
     leg = legacy_reasons(product or {})

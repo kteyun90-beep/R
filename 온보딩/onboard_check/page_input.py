@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import re
 
-from .legacy_bridge import SDP_MIN_HANGUL, DISINFECT_WORDS, FOREIGN_RE, NOT_DEVICE_RE, QUASI_DRUG_RE, FRAGRANCE_ITEMS, TARGET_GATES, dgtg_lookup, storage_not_rule, component_watch, md_item_hits, md_item_status, parse_md_answer, pet_status, watch_text
+from .legacy_bridge import NOTICE_MIN_HANGUL, storage_temp_rule, SDP_MIN_HANGUL, notice_hangul, DISINFECT_WORDS, FOREIGN_RE, NOT_DEVICE_RE, QUASI_DRUG_RE, FRAGRANCE_ITEMS, TARGET_GATES, dgtg_lookup, storage_not_rule, component_watch, md_item_hits, md_item_status, md_mislead_words, parse_md_answer, pet_status, watch_text
 from .legacy_bridge import (CANCEL_RE, GIFT_WORDS, HANGUL_RE, HAZARD_RE, ORIGIN_RE,
                             PLEDGE_BLOCK_WORDS, SANCTIONED, load_out_of_scope, oos_key, oos_status)
 
@@ -130,7 +130,8 @@ def build(page: dict) -> dict:
     # 의료기기 품목: 후보(상품명·고시)이거나 효능 문구가 있으면 입력의 understand.md_item(MEDICAL/OTHER/UNSURE)로 정한다
     md_hits = md_item_hits(name, watch_text(notices.items()))
     facts["gate_MDI"] = bool(md_hits)
-    put("md_item_status", *md_item_status(md_hits, bool(misleading), parse_md_answer(u.get("md_item")), bool(md_mark)))
+    md_words = md_mislead_words(f"{name} {watch_text(notices.items())} {img}") if md_hits else []
+    put("md_item_status", *md_item_status(md_hits, bool(misleading or md_words), parse_md_answer(u.get("md_item")), bool(md_mark)))
     put("label_medical", *neg("의료기기 표시 있음", md_mark, "의료기기 표시 없음", vision_why))
     put("md_exemption", *neg("의약외품/화장품/동물용 명시", exempt, "명시 없음", u_why))
     put("md_suspicious", *neg("오인문구 or 유사품목", u.get("medical_claim") or u.get("medical_device"), "해당없음", u_why))
@@ -147,7 +148,8 @@ def build(page: dict) -> dict:
     # 사용법·금지문·개봉 후 문장은 보관방법으로 보지 않는다 (문장 단위로 거름)
     _sents = [x for x in re.split(r"[\n.!?/·]|(?<=요)\s", " ".join(v for k, v in notices.items() if "보관" in k) + "\n" + "\n".join(img_texts)) if x.strip()]
     storage_text = " ".join(x for x in _sents if not storage_not_rule(x))
-    cold, room = bool(COLD_RE.search(storage_text)), bool(ROOM_RE.search(storage_text))
+    temp_hit = next((w for w in (storage_temp_rule(x) for x in _sents) if w), "")
+    cold, room = bool(COLD_RE.search(storage_text)) or bool(temp_hit), bool(ROOM_RE.search(storage_text))
     # 사람이 먹는 것만 식품. 먹는 반려동물용은 비식품이지만 보관방법은 확인돼야 통과한다
     pet, pet_why = pet_status(name, ptype, page.get("category", "")) if u.get("is_food") else ("human", "")
     is_food = bool(u.get("is_food")) and pet != "pet"
@@ -191,8 +193,8 @@ def build(page: dict) -> dict:
     # 공통: 한글 상세 정보가 없을 때, 확인할 것이 있는 상품(어느 유형이든 대상)에만 국문 SDP를 요청한다
     if total == 0:
         put("sdp_quality", "SDP부족")
-    elif len(HANGUL_RE.findall(img)) >= SDP_MIN_HANGUL:
-        put("sdp_quality", "정상")
+    elif len(HANGUL_RE.findall(img)) >= SDP_MIN_HANGUL or notice_hangul(notices.items()) >= NOTICE_MIN_HANGUL:
+        put("sdp_quality", "정상")  # 상세 한글이 적어도 고시에 한글 정보가 있으면 통과
     elif vision_why:
         put("sdp_quality", None, vision_why)
     elif HANGUL_RE.search(img):  # 상세 이미지를 다 읽었는데 한글 정보가 거의 없음 → 정보부족
