@@ -293,6 +293,17 @@ def convert(text: str, patch: dict | None = None, version: str = "") -> tuple:
             c["triggers"] = cz["triggers"]
         if "name" in cz:
             c["name"] = cz["name"]
+        if "exemptions" in cz:
+            c["exemptions"] = cz["exemptions"]
+    # patch: 대상이 아닌 유형 표 → 해당 트리의 면제로 펼친다
+    for row in (patch or {}).get("out_of_scope") or []:
+        for cid in row.get("checks", []):
+            c = next((x for x in checks if x["id"] == cid), None)
+            if c is None:
+                report["problems"].append(f"patch out_of_scope {row.get('id')}: 없는 트리 {cid}")
+                continue
+            c.setdefault("exemptions", []).append(
+                {"id": "EXM_" + row["id"], "when": {"true": "facts.oos_" + row["id"]}, "reason": row["reason"]})
     for c in checks:
         if c["triggers"] == [{"label": "항상 검사", "when": {"always": True}}] and patch is not None:
             report["always"].append(c["id"])

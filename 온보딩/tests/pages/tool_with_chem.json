@@ -1,0 +1,28 @@
+{
+ "id": "예시-도구+세척제",
+ "name": "예시 F400 중력식 경량 에어 스프레이건 센터컵 자동차도장용 도색용 후끼, 1개",
+ "category": "공구 > 페인트/도구 > 기타페인트/조색제",
+ "notices": {
+  "품명": "에어 스프레이건",
+  "제조국": "대만"
+ },
+ "image_texts": [
+  "HVLP 중력식 스프레이건",
+  "노즐 1.3mm 컵 용량 600ml 사용 공기압",
+  "구성품: 스프레이건 본체, 컵, 전용 세척제 100ml"
+ ],
+ "images_total": 3,
+ "images_read": 3,
+ "understand": {
+  "product_type": "도장용 에어 스프레이건",
+  "dg_tg_match": "도료",
+  "is_aerosol": false,
+  "storage_cold": false,
+  "medical_device": false,
+  "medical_claim": false,
+  "is_cosmetics": false,
+  "is_food": false,
+  "is_medical_exempt": false,
+  "contains_hazardous": true
+ }
+}

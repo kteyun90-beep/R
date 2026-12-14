@@ -105,6 +105,37 @@ def _page(a):
             json.dump({"product": product, "result": result}, f, ensure_ascii=False, indent=1)
 
 
+def _why(a):
+    """제품 한 건이 왜 그 판정인지: 기존 엔진의 분류, 못 구한 출처, 트리별 결과와 사유."""
+    def find(path):
+        with open(path, encoding="utf-8") as f:
+            for line in f:
+                if line.strip() and str(json.loads(line).get("id")) == a.id:
+                    return json.loads(line)
+        raise SystemExit(f"{path} 에 {a.id} 없음")
+    p, r = find(a.products), find(a.results)
+    leg = p.get("legacy", {})
+    print(f"제품 {a.id}  새 엔진 최종: {r['final']}")
+    print(f"기존 엔진 판정: {leg.get('verdict')}")
+    print("기존 엔진 분류:")
+    for c in leg.get("categories") or ["(없음)"]:
+        print(f"  {c}")
+    print(f"AI가 본 그림문자 종류: {leg.get('ghs_types', '(기록 없음)')}")
+    print("첨부 서류 유형: " + (", ".join(leg.get("doc_types") or []) or "(없음)"))
+    print("못 구한 출처: " + ("; ".join(f"{k}={v}" for k, v in p.get("failed_sources", {}).items()) or "없음"))
+    print("대상 신호: " + ", ".join(f"{k}={p['facts'].get(k, '확인불가')}" for k in sorted(set(p["facts"]) | set(p.get("unknown", {})))
+                                 if k.startswith("gate_")))
+    print("트리별 결과:")
+    for c in r["checks"]:
+        if c["verdict"] == "NA":
+            continue
+        print(f"  [{c['verdict']}] {c.get('name') or c['check']} (대상 여부: {c['applicable']})")
+        for n in c.get("notes", []):
+            print(f"      참고: {n}")
+        for f in c.get("findings", []):
+            print(f"      {f['verdict']}: {f.get('message', '')}")
+
+
 def _legacy(a):
     from collections import Counter
 
@@ -145,6 +176,9 @@ def _legacy(a):
                 print(f"  {i}/{len(rows)}")
     print(f"\n{n}건 → {a.out}")
     print("못 구한 출처 (제품 수): " + (", ".join(f"{k} {v}" for k, v in fail_c.most_common()) or "없음"))
+    cost = leg.cost_summary()
+    if cost:
+        print("AI 호출 비용 (기존 엔진 기록, 이번 실행분): " + json.dumps(cost, ensure_ascii=False)[:300])
     base = os.path.dirname(os.path.abspath(a.out))
     w = lb.write_workers(rows, os.path.join(base, "workers.csv"))
     if w:
@@ -186,6 +220,11 @@ def main(argv=None):
     g.add_argument("--rules", default="local/rules.json")
     g.add_argument("-o", "--out", help="입력과 결과 전체를 저장할 JSON")
     g.set_defaults(fn=_page)
+    g = sub.add_parser("why", help="제품 한 건이 왜 그 판정인지 보여준다")
+    g.add_argument("id")
+    g.add_argument("--products", default="local/products.jsonl")
+    g.add_argument("--results", default="local/results.jsonl")
+    g.set_defaults(fn=_why)
     g = sub.add_parser("web", help="공개 페이지 자료를 입력하고 결과를 보는 화면을 연다")
     g.add_argument("--rules", default="local/rules.json")
     g.add_argument("--port", type=int, default=8765)

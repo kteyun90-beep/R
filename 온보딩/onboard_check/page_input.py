@@ -20,7 +20,7 @@ from __future__ import annotations
 import re
 
 from .legacy_bridge import (CANCEL_RE, GIFT_WORDS, HANGUL_RE, HAZARD_RE, ORIGIN_RE,
-                            PLEDGE_BLOCK_WORDS, SANCTIONED)
+                            PLEDGE_BLOCK_WORDS, SANCTIONED, load_out_of_scope, oos_key, oos_status)
 
 NO_DOCS = "공개 페이지에는 셀러 구비서류가 없음"
 DOC_FACTS = ["hazard_test_result", "msds_section15", "msds_section9", "pledge_check", "permit_number",
@@ -94,15 +94,19 @@ def build(page: dict) -> dict:
     else:
         unknown["dg_tg_match"] = u_why
     positive("gate_DG", bool(dg), u_why)
+    positive("gate_TG", bool(dg) and (u.get("dg_verdict") or "REJECT") == "REJECT", u_why)
     if dg:
         put("dg_verdict", u.get("dg_verdict") or "REJECT")
     put("label_hazard_mark", *neg("위험물표시 있음", HAZARD_RE.search(f"{notice_text} {img}"), "위험물표시 없음", vision_why))
+    for row in load_out_of_scope():
+        put(oos_key(row), *oos_status(row, name, f"{notice_text} {img}", bool(HAZARD_RE.search(f"{notice_text} {img}")), vision_why))
     positive("EXC_DG_NO_PLEDGE", any(w in name for w in PLEDGE_BLOCK_WORDS))
 
     # 고압가스
     aerosol = u.get("is_aerosol") and u.get("contains_hazardous") is not False
     gas_kw = next((w for w in GAS_WORDS if w in everything), "")
     positive("gate_HPG", aerosol or gas_kw, u_why)
+    facts["hpg_plain_container"] = False  # 공개 페이지 입력은 사람이 에어로졸 여부를 직접 답하므로 재확인하지 않는다
     if aerosol or gas_kw:
         put("hpg_status", "소화기" if "소화기" in f"{ptype} {gas_kw} {name}" else "에어로졸/라이터/가스")
         unknown["gate_HPG_CERT"] = NO_DOCS

@@ -1,0 +1,27 @@
+{
+ "id": "예시-전기라이터",
+ "name": "예시 USB 충전식 플라즈마 라이터 방풍, 1개",
+ "category": "생활용품 > 라이터",
+ "notices": {
+  "품명": "전기 라이터",
+  "제조국": "중국"
+ },
+ "image_texts": [
+  "USB 충전 플라즈마 아크 방식",
+  "리튬 배터리 내장"
+ ],
+ "images_total": 2,
+ "images_read": 2,
+ "understand": {
+  "product_type": "전기식 플라즈마 라이터",
+  "dg_tg_match": "오일라이터",
+  "is_aerosol": true,
+  "storage_cold": false,
+  "medical_device": false,
+  "medical_claim": false,
+  "is_cosmetics": false,
+  "is_food": false,
+  "is_medical_exempt": false,
+  "contains_hazardous": true
+ }
+}

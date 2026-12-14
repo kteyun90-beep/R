@@ -331,6 +331,74 @@ with tempfile.TemporaryDirectory() as d:
     _w = cmp.load_workers(os.path.join(d, "w.csv"), _al)
 check("18 작업자 표기 통일", _w == {"1234567890": {"verdict": "REJECT", "checks": {"DG_ROOT"}}}, _w)
 
+# 19. 유해물질(TG)은 검수 대상 품목만. '검수 불필요' 품목은 MSDS가 없다고 HOLD하지 않는다
+with tempfile.TemporaryDirectory() as d:
+    _leg = lb.Legacy(os.path.join(HERE, "tests", "fake_engine"), d, allow_api=True)
+    _p7, _p1 = _leg.product({"viid": "7"}, SPEC), _leg.product({"viid": "1"}, SPEC)
+check("19 검수 불필요 품목: DG 신호는 있고 TG 대상은 아님", _p7["facts"].get("gate_DG") is True
+      and _p7["facts"].get("gate_TG") is False and _p7["facts"].get("dg_verdict") == "APPROVE", _p7["facts"])
+check("19 검수 대상 품목은 TG 대상", _p1["facts"].get("gate_TG") is True, _p1["facts"])
+
+# 20. 도장 도구: LLM이 도료로 잘못 잡아도 도구로 걸러 낸다. 내용물이 함께 오면 걸러 내지 않는다
+_oos = {r["id"]: r for r in lb.load_out_of_scope()}
+_ts = lambda *a: lb.oos_status(_oos["TOOL"], *a)
+_el = lambda *a: lb.oos_status(_oos["ELECTRIC_LIGHTER"], *a)
+check("20 도구 판별: 확인된 도구만 면제", _ts("경량 에어 스프레이건 자동차도장용", "노즐 1.3mm", False)[0] is True
+      and _ts("수성 페인트 1L", "", False)[0] is False)
+check("20 구성품에 화학제품이 있을 수 있으면 면제하지 않음", _ts("스프레이건 + 락카 페인트 세트", "", False)[0] is None
+      and _ts("에어 스프레이건", "구성품: 본체, 전용 세척제", False)[0] is None and _ts("에어 스프레이건", "", True)[0] is None
+      and _ts("에어 스프레이건", "", False, "이미지 5장 중 2장만 읽음")[0] is None)
+check("20 도구+세척제 구성: 면제 안 됨, 이유 남김", "세척제" in _page("tool_with_chem")["unknown"].get("oos_TOOL", ""))
+check("20 도구는 DG 대상 신호가 있어도 도구로 표시", _page("tool")["facts"].get("oos_TOOL") is True
+      and _page("tool")["facts"].get("gate_DG") is True and _page("spray")["facts"].get("oos_TOOL") is False)
+# 21. 대상이 아닌 유형 표: 전기식 라이터는 면제, 가스·오일 라이터는 면제하지 않음
+check("21 전기식 라이터만 면제", _el("USB 충전식 플라즈마 라이터", "리튬 배터리", False)[0] is True
+      and _el("가스 라이터 5개", "", False)[0] is False and _el("플라즈마 라이터 가스 겸용", "", False)[0] is None
+      and _el("전기 라이터", "부탄가스 충전", False)[0] is None)
+if True:
+    _rep = cc.convert(open(os.path.join(HERE, "tests", "example_tree.cypher"), encoding="utf-8").read(),
+                              {"out_of_scope": [{"id": "X", "checks": ["없는트리"], "reason": "r"}]})[1]
+check("21 표에 없는 트리를 적으면 변환기가 알려 줌", any("없는 트리" in p for p in _rep["problems"]), _rep["problems"])
+
+# 22. 고압가스: 글자 추측만으로 잡힌 일반 용기 스프레이는 이미지로 다시 확인해 면제
+_hp = lb.hpg_plain_container
+_no, _can = [{"aerosol_can": False}, {"aerosol_can": False}], [{"aerosol_can": False}, {"aerosol_can": True}]
+check("22 플라스틱 병 스프레이는 면제", _hp(["gemini_aerosol:섬유탈취제"], _no, "섬유탈취 스프레이 500ml", "트리거 분사")[0] is True)
+check("22 캔 형태·가스 문구·다른 근거가 있으면 면제하지 않음",
+      _hp(["gemini_aerosol:x"], _can, "스프레이", "")[0] is False
+      and _hp(["gemini_aerosol:x"], _no, "스프레이", "LPG 함유")[0] is False
+      and _hp(["keyword:에어로졸"], _no, "스프레이", "")[0] is False
+      and _hp(["gemini_aerosol:x", "vision_ghs+aerosol"], _no, "스프레이", "")[0] is False
+      and _hp([], _no, "스프레이", "")[0] is False)
+check("22 라이터는 캔 모양이 아니어도 면제하지 않음", _hp(["gemini_aerosol:x"], _no, "가스 라이터", "")[0] is False
+      and _hp(["gemini_aerosol:x"], [{"aerosol_can": False, "lighter_type": "gas"}], "점화기", "")[0] is False)
+check("22 이미지를 다 못 읽었으면 확정하지 않음", _hp(["gemini_aerosol:x"], _no, "스프레이", "", "5장 중 2장")[0] is None
+      and _hp(["gemini_aerosol:x"], [], "스프레이", "")[0] is None and _hp(["gemini_aerosol:x"], [{}], "스프레이", "")[0] is None)
+
+# 23. 그림문자 종류는 이미지 분석 AI에게 묻는다
+_q = lb.add_ghs_question('{\n  "ghs": true/false,\n  "summary": "x"\n}\nJSON만 답변하세요.')
+check("23 질문에 그림문자 종류 항목 추가, 두 번 넣지 않음", '"ghs_types"' in _q and "gas_cylinder" in _q
+      and _q.index('"ghs_types"') < _q.index('"summary"') and _q.endswith("JSON만 답변하세요.") and lb.add_ghs_question(_q) == _q)
+check("23 답 정리: 모르는 값은 버리고, 형식이 틀리면 확인 불가", lb.clean_ghs_types(["Flame", "x"]) == ["flame"]
+      and lb.clean_ghs_types([]) == [] and lb.clean_ghs_types("flame") is None)
+check("23 OpenCV 가스실린더 근거: AI가 느낌표라고 하면 면제, 가스실린더라고 하면 유지, 못 물었으면 확정 안 함",
+      _hp(["opencv_ghs04:x"], _no, "섬유탈취 스프레이", "", "", {"exclamation"})[0] is True
+      and _hp(["opencv_ghs04:x"], _no, "스프레이", "", "", {"gas_cylinder"})[0] is False
+      and _hp(["gemini_aerosol:x"], _no, "스프레이", "", "", {"gas_cylinder"})[0] is False
+      and _hp(["opencv_ghs04:x"], _no, "스프레이", "", "", None)[0] is None)
+with tempfile.TemporaryDirectory() as d:
+    _leg = lb.Legacy(os.path.join(HERE, "tests", "fake_engine"), d, allow_api=True)
+    _fv = _leg.vision
+    _old = {"cdn_path": "old.jpg", "hash": "h1"}
+    _r = [_leg.ghs_types_of(_old, {"ghs": True}), _leg.ghs_types_of(_old, {"ghs": True}),
+          _leg.ghs_types_of({"cdn_path": "n.jpg"}, {"ghs": True, "ghs_types": ["flame"]}),
+          _leg.ghs_types_of({"cdn_path": "p.jpg"}, {"ghs": False})]
+    _noapi = lb.Legacy(os.path.join(HERE, "tests", "fake_engine"), os.path.join(d, "x"), allow_api=False)
+    _r.append(_noapi.ghs_types_of({"cdn_path": "q.jpg"}, {"ghs": True}))
+check("23 엔진의 이미지 질문이 실행 중에 바뀜", "ghs_types" in _fv.VISION_PROMPT)
+check("23 예전 분석 이미지는 그림문자 있는 장만 한 번 묻고 저장", _r[0] == ["exclamation"] and _r[1] == ["exclamation"]
+      and len(_fv.ASKED) == 1 and _r[2] == ["flame"] and _r[3] == [] and _r[4] is None, (_r, len(_fv.ASKED)))
+
 # 14. 구조 추출: 값이 새어 나가지 않는다
 with tempfile.TemporaryDirectory() as d:
     for i in range(3):

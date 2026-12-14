@@ -69,7 +69,7 @@ CHECKS = {
     "CHK_SOLEMN_VISION": {"understand", "vision"},
     "CHK_SOLEMN_CATEGORY": {"understand"},
 }
-GATES = ("gate_ML", "gate_MD", "gate_CF", "gate_DG", "gate_HPG", "gate_food", "gate_TF", "gate_SC", "gate_HPG_CERT")
+GATES = ("gate_ML", "gate_MD", "gate_CF", "gate_DG", "gate_HPG", "gate_food", "gate_TF", "gate_SC", "gate_HPG_CERT", "gate_TG", "hpg_plain_container")
 
 # ---- 보완 계산에 쓰는 문구 (판정 트리의 노드 설명에서 가져옴) ----
 CANCEL_RE = re.compile(r"(사용|등록)\s*[xX×]|판매\s*중지|코드\s*변경")
@@ -77,6 +77,125 @@ HAZARD_RE = re.compile(r"제\s*[1-6]\s*류(?!\s*의약)|제?\s*[1-4]\s*석유류
 SANCTIONED = ["이란", "북한", "조선민주주의인민공화국", "쿠바", "Iran", "Cuba", "DPRK"]
 ORIGIN_RE = re.compile(r"(원산지|제조국)\s*[:：]?\s*([^\n,;]{1,20})")
 GIFT_WORDS = ["증정", "사은품", "구성품"]
+# "이름은 규제 품목 같지만 실제로는 대상이 아닌 유형" 표. 규칙 파일(rules/legacy_patch.json)의 out_of_scope 에 있다.
+# 코드를 고치지 않고 표에 줄을 추가해 늘린다. 예: 도장 도구, 가스를 쓰지 않는 전기식 라이터.
+OOS_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "rules", "legacy_patch.json")
+
+
+def load_out_of_scope(path=None):
+    try:
+        with open(path or OOS_PATH, encoding="utf-8") as f:
+            return json.load(f).get("out_of_scope", [])
+    except (OSError, ValueError):
+        return []
+
+
+def oos_key(row):
+    return "oos_" + row["id"]
+
+
+def oos_status(row, name, other_text, hazard_mark_found, text_incomplete_why=""):
+    """상품이 표의 한 유형(row)에 해당해 검수를 면제해도 되는지. (값, 이유)를 돌려준다.
+
+    True   상품명이 그 유형이고, 막는 단어·위험물 표기가 없고, 자료를 다 읽었음 → 면제
+    False  그 유형이 아님 → 면제 없이 정상 검사
+    None   그 유형으로 보이지만 확정할 수 없음 → 면제하지 않고 정상 검사, 이유를 남김
+    """
+    label = row.get("label", row["id"])
+    if not name:
+        return None, "상품명 없음"
+    if not any(w in name for w in row.get("name_any", [])):
+        return False, ""
+    if hazard_mark_found:
+        return None, f"{label}(으)로 보이지만 위험물 유별 표기가 있음"
+    hit = next((w for w in row.get("name_block", []) if w in name), "")
+    if hit:
+        return None, f"{label}(으)로 보이지만 상품명에 '{hit}'가 있어 확정할 수 없음"
+    hit = next((w for w in row.get("text_block", []) if w in f"{name} {other_text}"), "")
+    if hit:
+        return None, f"{label}(으)로 보이지만 고시·이미지에 '{hit}' 문구가 있음"
+    if text_incomplete_why:
+        return None, f"{label}(으)로 보이지만 자료를 다 확인하지 못함 ({text_incomplete_why})"
+    return True, ""
+
+
+# 고압가스가 들어 있다는 글자 근거. 이 중 하나라도 있으면 '일반 용기'로 보지 않는다
+GAS_TEXT_WORDS = ["에어로졸", "에어졸", "LPG", "부탄", "프로판", "분사제", "고압가스", "압축가스", "액화가스",
+                  "가스 충전", "가스충전", "충전가스", "DME", "디메틸에테르"]
+
+
+# ---- 그림문자 종류: 도형 규칙(OpenCV) 대신 이미지 분석 AI에게 직접 묻는다 ----
+# 기존 엔진의 OpenCV 감지기는 마름모는 찾지만 안의 그림은 거의 못 맞힌다 (느낌표를 가스실린더로 분류).
+# 그래서 기존 엔진의 이미지 분석 질문에 'ghs_types' 한 줄을 끼워 넣는다. 추가 호출은 없다.
+GHS_KINDS = ["flame", "flame_over_circle", "exploding_bomb", "corrosion", "gas_cylinder",
+             "skull", "exclamation", "health_hazard", "environment"]
+_GHS_FIELD = '  "ghs_types": ["보이는 GHS 그림문자 종류. 없으면 빈 배열"],\n'
+_GHS_HELP = ("- ghs_types: 빨간 마름모 테두리 안의 GHS 그림문자가 보이면, 보이는 것마다 아래 중 하나를 배열에 넣으세요. "
+             "없으면 빈 배열 []. 확실하지 않은 것은 넣지 마세요.\n"
+             "  * flame: 불꽃 (인화성)\n  * flame_over_circle: 원 위의 불꽃 (산화성)\n  * exploding_bomb: 폭발하는 폭탄\n"
+             "  * corrosion: 손과 금속에 액체가 떨어지는 그림 (부식성)\n"
+             "  * gas_cylinder: 비스듬히 누운 가스 용기 (고압가스). 느낌표와 혼동하지 마세요.\n"
+             "  * skull: 해골과 교차한 뼈 (급성독성)\n  * exclamation: 느낌표 (자극성)\n"
+             "  * health_hazard: 사람 상반신에 별 모양 (건강유해)\n  * environment: 죽은 나무와 물고기 (환경유해)\n")
+GHS_ONLY_PROMPT = ('이 이미지에 GHS 그림문자(빨간 마름모 테두리 안의 경고 그림)가 있는지 보고 JSON으로만 답변하세요.\n'
+                   '```json\n{\n' + _GHS_FIELD.rstrip(",\n") + '\n}\n```\n' + _GHS_HELP + "JSON만 답변하세요.")
+
+
+def add_ghs_question(prompt):
+    """기존 엔진의 이미지 분석 질문에 그림문자 종류 항목을 끼워 넣는다. 이미 있으면 그대로 둔다."""
+    if "ghs_types" in prompt:
+        return prompt
+    if '  "summary"' in prompt:
+        prompt = prompt.replace('  "summary"', _GHS_FIELD + '  "summary"', 1)
+    else:
+        prompt += '\n답변 JSON에 "ghs_types" 배열도 넣으세요.\n'
+    tail = "JSON만 답변하세요."
+    if tail in prompt:
+        k = prompt.rindex(tail)
+        return prompt[:k] + _GHS_HELP + prompt[k:]
+    return prompt + "\n" + _GHS_HELP
+
+
+def clean_ghs_types(value):
+    """AI 답에서 그림문자 종류 목록을 꺼낸다. 형식이 틀리면 None."""
+    if not isinstance(value, list):
+        return None
+    return [str(x).strip().lower() for x in value if str(x).strip().lower() in GHS_KINDS]
+
+
+def hpg_plain_container(reasons, images, name, all_text, vision_incomplete_why="", ghs_types=None):
+    """고압가스로 잡혔지만 실제로는 가스가 없는 일반 용기(펌프·트리거식 등)인지. (값, 이유)
+
+    기존 엔진이 고압가스로 분류하는 근거 가운데 두 가지는 약하다.
+      gemini_aerosol  글자만 본 LLM이 '에어로졸'이라고 답함 → 플라스틱 병 스프레이도 걸린다
+      opencv_ghs04    도형 규칙이 '가스실린더 그림문자'라고 함 → 느낌표 그림문자도 걸린다
+    근거가 이 둘뿐이면 이미지 분석 AI의 답(캔 형태인지, 그림문자 종류)으로 다시 확인한다.
+    ghs_types: AI가 답한 그림문자 종류 모음. 확인하지 못했으면 None.
+
+    True   약한 근거뿐이고, 읽은 이미지 전부가 에어로졸 캔이 아니며, 가스 문구·가스실린더 그림문자가 없음 → 면제
+    False  고압가스로 잡히지 않았거나, 확실한 근거가 있음 → 그대로 검사
+    None   일반 용기로 보이지만 확정할 수 없음 → 그대로 검사, 이유를 남김
+    """
+    weak = ("gemini_aerosol", "opencv_ghs04")
+    if not reasons or any(not r.startswith(weak) for r in reasons):
+        return False, ""
+    if "라이터" in name or any((x.get("lighter_type") or "none") != "none" for x in images):
+        return False, ""  # 라이터는 캔 모양이 아니어도 가스가 들어 있을 수 있다
+    if any(x.get("aerosol_can") is True for x in images):
+        return False, ""
+    if any(w in f"{name} {all_text}" for w in GAS_TEXT_WORDS):
+        return False, ""
+    if ghs_types is not None and "gas_cylinder" in ghs_types:
+        return False, ""
+    if ghs_types is None and any(r.startswith("opencv_ghs04") for r in reasons):
+        return None, "일반 용기로 보이지만 그림문자 종류를 AI로 확인하지 못함"
+    if vision_incomplete_why or not images:
+        return None, f"일반 용기로 보이지만 이미지를 다 확인하지 못함 ({vision_incomplete_why or '분석된 이미지 없음'})"
+    if any("aerosol_can" not in x for x in images):
+        return None, "일반 용기로 보이지만 이미지 분석 결과에 용기 형태 답이 없는 장이 있음"
+    return True, ""
+
+
 PLEDGE_BLOCK_WORDS = ["무니코틴", "착화탄", "착화제"]
 NEGATIVE_MARKS = {"", "없음", "해당없음", "해당 없음", "false", "none", "null", "no", "n/a"}
 REGULATED = ("유독물질", "제한물질", "금지물질", "중점관리물질")
@@ -159,6 +278,8 @@ class UnderstandCache:
         return os.path.join(self.folder, h + ".json")
 
     def wrap(self, orig):
+        orig = getattr(orig, "_orig", orig)  # 이미 감싼 함수면 원래 함수를 다시 감싼다
+
         def understand(product_name, combined_text):
             if self.forced is not None:
                 return self.forced
@@ -176,6 +297,7 @@ class UnderstandCache:
             else:
                 self.last_failed = "상품 이해(LLM) 실패"
             return out
+        understand._orig = orig
         return understand
 
 
@@ -259,6 +381,10 @@ class Legacy:
             self.rule_table = imp("engine.judge.rule_table")
         except Exception:
             self.rule_table = None
+        # 이미지 분석 질문에 그림문자 종류 항목을 추가 (기존 엔진 파일은 고치지 않고, 실행 중에만 바꾼다)
+        if isinstance(getattr(self.vision, "VISION_PROMPT", None), str):
+            self.vision.VISION_PROMPT = add_ghs_question(self.vision.VISION_PROMPT)
+        self.ghs_dir = os.path.join(cache_dir, "ghs_types")
         self.ucache = UnderstandCache(os.path.join(cache_dir, "understand"), allow_api)
         self.classify.understand_product = self.ucache.wrap(self.classify.understand_product)
         _watch(self.classify, "_get_neo4j", "그래프DB")  # 드라이버 생성 실패도 잡는다
@@ -288,6 +414,13 @@ class Legacy:
         except Exception:
             return None
 
+    def cost_summary(self):
+        """기존 엔진이 호출마다 기록한 LLM 토큰과 비용. 기록 기능이 없으면 None."""
+        try:
+            return importlib.import_module("engine.collect.cost_tracker").summary()
+        except Exception:
+            return None
+
     def _load_s3(self, viid):
         """기존 서버와 같은 순서: 인덱스 → 상세 조회 → (허용되면) 실시간 조회."""
         s3_data = dict(self.index.get(viid, {}))
@@ -303,6 +436,39 @@ class Legacy:
             except Exception:
                 pass
         return s3_data
+
+    def ghs_types_of(self, v, parsed):
+        """이미지 한 장의 그림문자 종류. 확인하지 못하면 None.
+
+        새로 분석한 이미지는 답 안에 들어 있다. 예전에 분석해 둔 이미지는 답에 이 항목이 없으므로,
+        그림문자가 있다고 나온 장만 짧은 질문으로 한 번 더 묻고 결과를 따로 저장한다 (기존 캐시는 건드리지 않는다).
+        """
+        if "ghs_types" in parsed:
+            return clean_ghs_types(parsed["ghs_types"])
+        if parsed.get("ghs") is not True and not (v.get("ghs_opencv") or {}).get("found"):
+            return []
+        cdn = v.get("cdn_path") or v.get("cdn") or ""
+        h = v.get("hash") or hashlib.md5(cdn.encode()).hexdigest()
+        path = os.path.join(self.ghs_dir, f"{h}.json")
+        try:
+            with open(path, encoding="utf-8") as f:
+                return clean_ghs_types(json.load(f).get("ghs_types"))
+        except (OSError, ValueError):
+            pass
+        ask, load = getattr(self.vision, "_analyze_image_with_prompt", None), getattr(self.vision, "_download_cdn_image", None)
+        if not (self.allow_api and cdn and ask and load):
+            return None
+        try:
+            data = load(cdn)
+            raw = ask(data, GHS_ONLY_PROMPT) if data else None
+        except Exception:
+            raw = None
+        types = clean_ghs_types((_parse_vision({"result": raw or ""}) or {}).get("ghs_types"))
+        if types is not None:
+            os.makedirs(self.ghs_dir, exist_ok=True)
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump({"cdn_path": cdn, "ghs_types": types}, f, ensure_ascii=False)
+        return types
 
     def prewarm(self, rows, workers=10, progress=None):
         """이미지 분석과 서류 파싱을 병렬로 미리 돌려 캐시에 채운다 (기존 서버의 배치와 같은 방식).
@@ -384,6 +550,13 @@ class Legacy:
             failed["vision"] = "상품 데이터가 없어 이미지 목록을 알 수 없음"
         elif missing or unread:
             failed["vision"] = f"이미지 {len(paths)}장 중 {len(missing)}장 분석 안 됨, {unread}장 결과 못 읽음"
+        ghs_types, ghs_unknown = set(), False
+        for v, x in zip(vision_data, parsed):
+            if x is not None:
+                t = self.ghs_types_of(v, x)
+                ghs_unknown |= t is None
+                ghs_types |= set(t or [])
+        ghs_types = None if ghs_unknown and "gas_cylinder" not in ghs_types else ghs_types
         parsed = [x for x in parsed if x is not None]
         vision_text = " ".join(_texts(x) for x in parsed)
 
@@ -463,11 +636,12 @@ class Legacy:
             legacy["verdict"] = list(self.verdict.judge(categories, doc_result, rule_matches, storage_comparison, rg_cat))
         except Exception as e:
             legacy["verdict"] = f"오류: {type(e).__name__}"
+        legacy["ghs_types"] = "확인 못 함" if ghs_types is None else sorted(ghs_types)
         out["legacy"] = legacy
 
         return {"name": name, "notices": notices, "tags": tags, "s3": s3_data, "ctx": ctx,
                 "categories": categories, "cats": cat_names, "vision": parsed, "vision_text": vision_text,
-                "docs": good, "n_sdp": len(_sdp_paths(s3_data))}
+                "docs": good, "n_sdp": len(_sdp_paths(s3_data)), "ghs_types": ghs_types}
 
     # ---- fact 계산 ----
     def _facts(self, env, out, spec):
@@ -512,10 +686,23 @@ class Legacy:
         positive("gate_ML", ctx["has_misleading"], {"understand"})
         positive("gate_MD", ctx["md_confirmed"] or "의료기기" in cats, {"understand"})
         positive("gate_CF", "냉장냉동" in cats, {"understand", "vision"})
-        positive("gate_DG", ctx["dg_tg_match"] is not None or "DG/TG" in cats, {"understand", "vision"})
+        # 분류가 '도구/빈 용기/화장품 등이라 대상 아님'으로 명시한 경우는 이미지가 덜 읽혔어도 대상 아님으로 확정한다
+        dg_ruled_out = any(c in cats for c in ("_dg_no_hazard", "_dg_tool", "_dg_exempt"))
+        dg_hit = ctx["dg_tg_match"] is not None or "DG/TG" in cats
+        positive("gate_DG", dg_hit, set() if dg_ruled_out else {"understand", "vision"})
         positive("gate_HPG", "고압가스" in cats, {"understand", "vision"})
+        put("hpg_plain_container", *hpg_plain_container(
+            [c[1] for c in env["categories"] if c[0] == "고압가스"], env["vision"], env["name"],
+            f"{blob} {env['tags']}", failed.get("vision", ""), env["ghs_types"]))
         positive("gate_food", ctx["is_food"], {"understand"})
         positive("gate_TF", "꽃불류" in cats, {"vision"})
+        # 유해물질(TG)은 '검수 대상'으로 분류된 품목만 본다. 기존 엔진이 '검수 불필요'(_dg_approve)나
+        # '등록불가'(DG/TG_DROP)로 끝낸 품목은 MSDS를 받지 않으므로 TG를 따로 걸지 않는다.
+        for row in load_out_of_scope():
+            put(oos_key(row), *oos_status(row, env["name"], f"{blob} {env['tags']}", bool(HAZARD_RE.search(blob)),
+                                          failed.get("vision", "")))
+        tg_settled = dg_ruled_out or "_dg_approve" in cats or "DG/TG_DROP" in cats
+        positive("gate_TG", "DG/TG" in cats, set() if tg_settled else {"understand", "vision"})
         positive("gate_HPG_CERT", any(p.get("doc_type") == "고압가스확인서" for p in env["docs"]), {"docs"})
         if sanction_hit or origin or label_origins or vision_ok:
             put("gate_SC", bool(sanction_hit))
@@ -716,7 +903,8 @@ def _doc_count(s3_mod, s3_data):
 
 def _all_fact_keys(spec):
     keys = set(spec.get("present", {})) | set(spec.get("switch", {}))
-    return keys | set(spec.get("checks", {})) | set(spec.get("exceptions", {})) | set(GATES)
+    return keys | set(spec.get("checks", {})) | set(spec.get("exceptions", {})) | set(GATES) \
+        | {oos_key(r) for r in load_out_of_scope()}
 
 
 VIID_COLS = ("viid", "vendor item id", "vendor_item_id", "vendoritemid")

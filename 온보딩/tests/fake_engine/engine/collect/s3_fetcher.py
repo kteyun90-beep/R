@@ -9,6 +9,7 @@ DATA = {
           "contents": [{"contentDetails": [{"detailType": "IMAGE", "content": "x/image/a.jpg"}]}]},
     "6": {"product_name": "가짜 방향제 표기있음", "notices": [{"noticeCategoryDetailName": "품명", "content": "방향제"}],
           "contents": [{"contentDetails": [{"detailType": "IMAGE", "content": "x/image/b.jpg"}]}]},
+    "7": {"product_name": "가짜 물티슈 검수불필요", "notices": [{"noticeCategoryDetailName": "품명", "content": "물티슈"}], "contents": []},
     "3": {"product_name": "이해실패 상품", "notices": [{"noticeCategoryDetailName": "품명", "content": "x"}], "contents": []},
 }
 def build_viid_index():
