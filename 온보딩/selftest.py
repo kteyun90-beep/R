@@ -482,7 +482,8 @@ check("25 품목 판단: 오인 문구가 없으면 통과", lb.md_item_status([
       and lb.md_item_status(["보호대"], False, None, False)[0] == "품목아님"
       and lb.md_item_status(["보호대"], True, "MEDICAL", False)[0] == "품목_표시없음"
       and lb.md_item_status(["보호대"], True, "MEDICAL", True)[0] == "품목_표시있음"
-      and lb.md_item_status([], True, "MEDICAL", False)[0] == "품목아님" and lb.parse_md_answer(" medical. ") == "MEDICAL")
+      and lb.md_item_status([], True, "MEDICAL", False)[0] == "품목_표시없음"  # 품목표에 없어도 AI가 의료기기로 보면 확인 요청 (작업자 대조)
+      and lb.md_item_status([], True, "UNSURE", False)[0] == "품목아님" and lb.parse_md_answer(" medical. ") == "MEDICAL")
 # 33. 의료기기 유사 품목 + 오인 문구 → AI 답과 상관없이 증빙 요청. 오인 문구가 없으면 AI 답대로
 check("33 유사 품목에 오인 문구가 있으면 증빙 요청", lb.md_item_status(["보호대"], True, "OTHER", False)[0] == "품목_오인문구"
       and lb.md_item_status(["보호대"], True, None, False)[0] == "품목_오인문구"
@@ -810,6 +811,26 @@ check("43 결과표에 '지난 판정'·'변화' 열이 새엔진 옆에 붙음"
       _gf == ["VIID", "상품명", "새엔진", "지난 판정", "변화", "판정 이유"]
       and [(r["VIID"], r["지난 판정"], r["변화"]) for r in _gr]
       == [("1", "HOLD", "새로 맞음"), ("2", "APPROVE", "새로 틀림"), ("3", "REJECT", ""), ("4", "", "새 상품")])
+
+# 44. 구성품 확인은 구성품 표시 가까이 또는 수량과 함께 나열된 단어만 (기능 설명 제외)
+_cw2 = {"set_words": ["세트", "+"], "gates": {"gate_DG": {"label": "위험물", "words": ["접착제", "연료", "세정제"], "checks": ["DG_ROOT"]}}}
+check("44 구성품: 기능 설명의 단어는 보류 안 함, 구성품 표시 가까이·수량 나열은 보류",
+      lb.component_watch("다용도 수건 거치대 세트", "벽에 붙이는 방식 별도의 강력 접착제 없이도 단단히 고정됩니다 욕실 주방 어디든", {"gate_DG": False}, _cw2) == {}
+      and lb.component_watch("캠핑 버너 세트", "구성: 버너 본체, 고체 연료 2개, 받침대", {"gate_DG": False}, _cw2) != {}
+      and lb.component_watch("붓 세트", "유화 붓 5자루 세정제 1병", {"gate_DG": False}, _cw2) != {})
+
+# 45. 의료기기 아님 소명 표현을 넓게 인정
+check("45 소명 표현: '의료기기로 허가받은 제품이 아닙니다', '공산품', '치료 목적이 아닌'",
+      all(lb.NOT_DEVICE_RE.search(x) for x in ["본 제품은 의료기기로 허가받은 제품이 아닙니다", "본 제품은 공산품으로", "질병 치료를 목적으로 하지 않습니다",
+                                              "의학적 효능을 보장하지 않습니다", "의료기기가 아닙니다"])
+      and not any(lb.NOT_DEVICE_RE.search(x) for x in ["의료기기 허가 제인 12-345호", "의료용 실리콘 소재"]))
+
+# 46. 피해야 할 온도를 적은 문장은 보관방법이 아님 (비식품 탈취제 등록불가 오판 사례)
+check("46 '저온(0℃ 이하)을 피하여'는 보관 지시 아님, '0~10℃ 냉장 보관'은 그대로",
+      lb.storage_not_rule("직사광선, 고온(30℃ 이상) 및 저온(0℃ 이하)을 피하여 보관하십시오") == "피해야 할 온도 문구"
+      and lb.storage_temp_rule("직사광선, 고온(30℃ 이상) 및 저온(0℃ 이하)을 피하여 보관하십시오") == ""
+      and lb.storage_not_rule("0~10℃ 냉장 보관, 직사광선을 피해 주세요") == ""
+      and lb.storage_temp_rule("0~10℃ 냉장 보관") != "")
 
 print()
 print(f"{'실패 ' + str(len(fails)) + '건: ' + ', '.join(fails) if fails else '전부 통과'}")
