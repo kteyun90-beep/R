@@ -317,6 +317,20 @@ _g = pi.groups(_r)
 check("17 확정과 서류 필요를 나눔", _g["level"] == "DROP" and _g["decided"][0]["check"] == "가"
       and _g["need_docs"] and _g["need_docs"][0]["check"] == "나" and "facts." not in _g["need_docs"][0]["message"], _g)
 
+# 18. 엑셀 표 읽기: 기존 서버의 배치 업로드와 같은 열 이름
+_t = lb._rows_from_table(["No", "Vendor Item ID", "1차 작업결과", "2차 작업결과", "2차 사유", "카테고리"],
+                         [[1, 1234567890.0, "Approve", "Not Approve", "서류 미비", "DG"], [2, None, "", "", "", ""],
+                          [3, "987", "Drop", None, None, "HPG"]])
+check("18 VIID와 작업결과 열 인식 (2차 우선)", _t == [
+    {"viid": "1234567890", "result": "Not Approve", "reason": "서류 미비", "rg_cat": "DG"},
+    {"viid": "987", "rg_cat": "HPG"}], _t)
+with tempfile.TemporaryDirectory() as d:
+    lb.write_workers(_t, os.path.join(d, "w.csv"))
+    _al = cmp.load_alias(None)
+    _al.update(json.loads(json.dumps(lb.WORKER_ALIAS)))
+    _w = cmp.load_workers(os.path.join(d, "w.csv"), _al)
+check("18 작업자 표기 통일", _w == {"1234567890": {"verdict": "REJECT", "checks": {"DG_ROOT"}}}, _w)
+
 # 14. 구조 추출: 값이 새어 나가지 않는다
 with tempfile.TemporaryDirectory() as d:
     for i in range(3):

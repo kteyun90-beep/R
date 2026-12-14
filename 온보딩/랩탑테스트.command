@@ -6,14 +6,24 @@ echo "=== 온보딩 검수 전체 테스트 ==="
 echo
 echo "1) engine 폴더가 들어 있는 폴더를 이 창에 끌어다 놓고 엔터:"
 read -r ROOT
-echo "2) 테스트셋 파일(.json, 작업자 정답 포함)을 끌어다 놓고 엔터:"
+echo "2) 검수할 목록 파일을 끌어다 놓고 엔터"
+echo "   (기존 검수 도구의 배치 검수에 올리던 엑셀 그대로. 작업결과 열이 있으면 대조까지 함)"
 read -r INPUT
-echo "3) 기존 엔진을 돌릴 때 쓰는 파이썬 (가상환경의 python 파일을 끌어다 놓거나, 그냥 엔터 = python3):"
-read -r PY
-echo "4) 몇 건만 먼저 볼까요? (숫자, 그냥 엔터 = 20, 전체는 0):"
+echo "3) 몇 건만 먼저 볼까요? (숫자, 그냥 엔터 = 20, 전체는 0):"
 read -r LIMIT
-ROOT="${ROOT%/}"; ROOT="${ROOT//\\ / }"; INPUT="${INPUT//\\ / }"; PY="${PY//\\ / }"
-PY="${PY:-python3}"; LIMIT="${LIMIT:-20}"
+ROOT="${ROOT%/}"; ROOT="${ROOT//\\ / }"; INPUT="${INPUT//\\ / }"
+ROOT="${ROOT%\'}"; ROOT="${ROOT#\'}"; INPUT="${INPUT%\'}"; INPUT="${INPUT#\'}"
+LIMIT="${LIMIT:-20}"
+# 기존 검수 도구가 쓰는 가상환경을 찾는다. 없으면 직접 묻는다.
+PY=""
+for cand in "$ROOT/../Knowledge Graph/.venv/bin/python" "$ROOT/.venv/bin/python" "$ROOT/venv/bin/python"; do
+  [ -x "$cand" ] && PY="$cand" && break
+done
+if [ -z "$PY" ]; then
+  echo "가상환경을 찾지 못함. 기존 검수 도구를 돌리는 python 파일을 끌어다 놓고 엔터 (그냥 엔터 = python3):"
+  read -r PY; PY="${PY//\\ / }"; PY="${PY:-python3}"
+fi
+echo "파이썬: $PY"
 LOG="local/테스트로그.txt"
 run() { echo; echo "----- $1"; shift; "$@" 2>&1 | tee -a "$LOG"; return "${PIPESTATUS[0]}"; }
 : > "$LOG"

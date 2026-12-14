@@ -117,6 +117,20 @@ def _legacy(a):
     print(f"입력 {len(rows)}건. 기존 엔진 불러오는 중...")
     leg = lb.Legacy(a.engine_root, a.cache, allow_api=not a.no_api)
     print(f"  외부 호출 감시: {', '.join(leg.watched) or '없음 (패키지 없음)'}")
+    if not a.no_api:
+        auth = leg.auth_status()
+        if auth is None:
+            print("  클라우드 인증: 확인할 수 없음 (기존 엔진의 확인 함수를 못 불러옴)")
+        elif not auth.get("valid"):
+            print("\n클라우드 인증이 만료됐거나 없습니다. 이대로 돌리면 상품 데이터를 못 가져와 전부 HOLD가 됩니다.")
+            print("기존 검수 도구 화면에서 재인증한 뒤 다시 실행하세요. (그래도 돌리려면 --force)")
+            if not a.force:
+                raise SystemExit(2)
+        else:
+            print(f"  클라우드 인증: 유효 ({auth.get('remaining_min', '?')}분 남음)")
+        print("이미지 분석과 서류 파싱 준비 중 (병렬)...")
+        leg.prewarm(rows, a.workers, lambda i, n: print(f"  준비 {i}/{n}"))
+        print("제품별 판정 자료 만드는 중...")
     fail_c, n = Counter(), 0
     os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)
     with open(a.out, "w", encoding="utf-8") as f:
@@ -179,12 +193,14 @@ def main(argv=None):
     g.set_defaults(fn=lambda a: __import__("onboard_check.web", fromlist=["serve"]).serve(a.rules, a.port, not a.no_browser))
     g = sub.add_parser("legacy", help="기존 엔진을 불러 새 엔진 입력(products.jsonl)을 만든다")
     g.add_argument("engine_root", help="engine/ 폴더가 들어 있는 상위 폴더")
-    g.add_argument("input", help="VIID 목록(.txt/.xlsx) 또는 테스트셋(.json)")
+    g.add_argument("input", help="엑셀(.xlsx, VIID 열과 작업결과 열), 테스트셋(.json), VIID 목록(.txt)")
     g.add_argument("--facts", default="local/rules.facts.json")
     g.add_argument("-o", "--out", default="local/products.jsonl")
     g.add_argument("--cache", default="local", help="상품 이해 결과를 저장할 폴더")
     g.add_argument("--no-api", action="store_true", help="외부 호출 없이 캐시만 사용 (없는 값은 HOLD)")
     g.add_argument("--limit", type=int, default=0, help="앞에서 N건만")
+    g.add_argument("--workers", type=int, default=10, help="이미지·서류 준비를 동시에 몇 건씩")
+    g.add_argument("--force", action="store_true", help="클라우드 인증이 없어도 진행")
     g.set_defaults(fn=_legacy)
     a = p.parse_args(argv)
     try:

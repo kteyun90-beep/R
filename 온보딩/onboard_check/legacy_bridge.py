@@ -152,6 +152,7 @@ class UnderstandCache:
         self.folder, self.allow_api = folder, allow_api
         os.makedirs(folder, exist_ok=True)
         self.last_failed = ""
+        self.forced = None  # 분류 중에는 미리 구한 결과를 그대로 돌려준다 (다시 부르지 않게)
 
     def _path(self, name, text):
         h = hashlib.md5(f"{name}\n{text}".encode("utf-8")).hexdigest()
@@ -159,6 +160,8 @@ class UnderstandCache:
 
     def wrap(self, orig):
         def understand(product_name, combined_text):
+            if self.forced is not None:
+                return self.forced
             p = self._path(product_name or "", combined_text or "")
             if os.path.exists(p):
                 with open(p, encoding="utf-8") as f:
@@ -278,6 +281,52 @@ class Legacy:
                 self.smart_cfg = json.load(f)
         self.md_items = self.classify.load_medical_items()
 
+    def auth_status(self):
+        """기존 엔진의 클라우드 인증 확인 함수를 그대로 부른다. 확인할 수 없으면 None."""
+        try:
+            return importlib.import_module("engine.output.report").check_aws_auth()
+        except Exception:
+            return None
+
+    def _load_s3(self, viid):
+        """기존 서버와 같은 순서: 인덱스 → 상세 조회 → (허용되면) 실시간 조회."""
+        s3_data = dict(self.index.get(viid, {}))
+        if not s3_data.get("notices"):
+            detail = self.s3.get_viid_detail(viid)
+            if detail:
+                s3_data.update(detail)
+        if not s3_data.get("notices") and self.allow_api:
+            try:
+                live = importlib.import_module("engine.collect.cas_api").fetch_product(viid)
+                if live:
+                    s3_data.update(live)
+            except Exception:
+                pass
+        return s3_data
+
+    def prewarm(self, rows, workers=10, progress=None):
+        """이미지 분석과 서류 파싱을 병렬로 미리 돌려 캐시에 채운다 (기존 서버의 배치와 같은 방식).
+        여기서 실패한 것은 뒤의 제품별 처리에서 '분석 안 됨'으로 잡힌다."""
+        if not self.allow_api:
+            return
+        from concurrent.futures import ThreadPoolExecutor, as_completed
+        viids = [str(r.get("viid") or "").strip() for r in rows]
+        viids = [v for v in dict.fromkeys(viids) if v]
+
+        def one(v):
+            try:
+                s3_data = self._load_s3(v)
+                if s3_data:
+                    self.vision.get_vision_for_viid(v, s3_data)
+                    self.docp.ensure_doc_parsed(v, s3_data, self.doc_parse)
+            except Exception:
+                pass
+
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            for i, _ in enumerate(as_completed([pool.submit(one, v) for v in viids]), 1):
+                if progress and (i % 20 == 0 or i == len(viids)):
+                    progress(i, len(viids))
+
     # ---- 제품 한 건 ----
     def product(self, row: dict, facts_spec: dict) -> dict:
         viid = str(row.get("viid") or row.get("Vendor Item Id") or "").strip()
@@ -298,11 +347,7 @@ class Legacy:
         failed = out["failed_sources"]
 
         # 1. 상품 데이터 (기존 run.py와 같은 순서)
-        s3_data = dict(self.index.get(viid, {}))
-        if not s3_data.get("notices"):
-            detail = self.s3.get_viid_detail(viid)
-            if detail:
-                s3_data.update(detail)
+        s3_data = self._load_s3(viid)
         if not s3_data:
             failed["product"] = "상품 데이터를 찾지 못함"
         elif "contents" not in s3_data and "notices" not in s3_data:
@@ -345,11 +390,20 @@ class Legacy:
         out["text"] = {"name": name, "notices": notices, "tags": tags, "vision": vision_text}
 
         # 3. 분류
-        self.classify._understand_cache.pop(viid, None)
-        self.classify._understand_cache.pop(str(s3_data.get("viid", "")), None)
+        for k in (viid, str(s3_data.get("viid", "")), name):
+            self.classify._understand_cache.pop(k, None)
         self.ucache.last_failed = ""
         mark = len(fails)
-        categories = self.classify.classify_product(name, s3_data, vision_data, self.smart_cfg, self.md_items)
+        combined = f"{name} {name} {notices} {tags}"
+        for x in parsed:
+            if x.get("product_summary"):
+                combined += " " + str(x["product_summary"])
+        understanding = self.classify.understand_product(name, combined) or {}
+        self.ucache.forced = understanding
+        try:
+            categories = self.classify.classify_product(name, s3_data, vision_data, self.smart_cfg, self.md_items)
+        finally:
+            self.ucache.forced = None
         if self.ucache.last_failed:
             failed["understand"] = self.ucache.last_failed
         graph = sorted({f for f in fails[mark:] if f.startswith("그래프DB")})
@@ -361,8 +415,9 @@ class Legacy:
         storage_comparison = None
         if "냉장냉동" in cat_names:
             mark = len(fails)
-            src = self.storage.extract_storage_sources(viid, s3_data, vision_data, self.doc_parse)
-            storage_comparison = self.storage.compare_storage_sources(src)
+            src = self.storage.extract_storage_sources(viid, s3_data, vision_data, self.doc_parse,
+                                                       understanding.get("product_type", ""))
+            storage_comparison = self.storage.compare_storage_sources(src, is_food=understanding.get("is_food", True))
             if len(fails) > mark:
                 failed["storage"] = "보관방법 분류 중 외부 호출 실패"
             elif not (storage_comparison or {}).get("final_class"):
@@ -664,6 +719,40 @@ def _all_fact_keys(spec):
     return keys | set(spec.get("checks", {})) | set(spec.get("exceptions", {})) | set(GATES)
 
 
+VIID_COLS = ("viid", "vendor item id", "vendor_item_id", "vendoritemid")
+RESULT_COLS = ("kanban판정", "kanban", "판정결과", "result", "작업결과", "2차 작업결과", "1차 작업결과")
+REASON_COLS = ("kanban사유", "사유", "reason", "2차 사유", "1차 사유")
+DETAIL_COLS = ("kanban detail", "detail", "승인 detail", "승인detail", "2차 승인detail", "1차 승인detail")
+CAT_COLS = ("카테고리", "category")
+
+
+def _rows_from_table(headers, body):
+    """머리글이 있는 표 → [{viid, result, reason, detail, rg_cat}]. VIID 열을 못 찾으면 첫 열."""
+    heads = [str(h or "").strip().lower() for h in headers]
+
+    def find(names):  # 같은 종류가 여러 개면 뒤쪽 열 (기존 서버와 같음: 1차보다 2차)
+        hit = [i for i, h in enumerate(heads) if h in names]
+        return hit[-1] if hit else None
+
+    vi = next((i for i, h in enumerate(heads) if h in VIID_COLS), 0)
+    cols = {"result": find(RESULT_COLS), "reason": find(REASON_COLS), "detail": find(DETAIL_COLS), "rg_cat": find(CAT_COLS)}
+    rows = []
+    for r in body:
+        val = r[vi] if vi < len(r) else None
+        if val in (None, ""):
+            continue
+        try:
+            viid = str(int(float(str(val).strip())))
+        except ValueError:
+            continue
+        row = {"viid": viid}
+        for key, ci in cols.items():
+            if ci is not None and ci < len(r) and r[ci] not in (None, ""):
+                row[key] = str(r[ci]).strip()
+        rows.append(row)
+    return rows
+
+
 def load_rows(path):
     ext = os.path.splitext(path)[1].lower()
     if ext == ".json":
@@ -673,12 +762,17 @@ def load_rows(path):
     if ext == ".jsonl":
         with open(path, encoding="utf-8-sig") as f:
             return [json.loads(x) for x in f if x.strip()]
-    if ext in (".xlsx", ".xls"):
+    if ext in (".xlsx", ".xlsm"):
         import openpyxl
-        wb = openpyxl.load_workbook(path, read_only=True)
-        rows = list(wb.active.iter_rows(min_row=2, values_only=True))
+        wb = openpyxl.load_workbook(path, read_only=True, data_only=True)
+        table = list(wb.active.iter_rows(values_only=True))
         wb.close()
-        return [{"viid": str(int(r[-1] if len(r) > 1 and r[-1] else r[0]))} for r in rows if r and r[0]]
+        return _rows_from_table(table[0], table[1:]) if table else []
+    if ext == ".csv":
+        import csv
+        with open(path, encoding="utf-8-sig", newline="") as f:
+            table = list(csv.reader(f))
+        return _rows_from_table(table[0], table[1:]) if table else []
     with open(path, encoding="utf-8-sig") as f:
         return [{"viid": x.strip()} for x in f if x.strip().isdigit()]
 
@@ -687,8 +781,10 @@ WORKER_ALIAS = {
     "columns": {"id": "id", "verdict": "verdict", "checks": "checks"},
     "separator": ",",
     "verdicts": {"APPROVE": "APPROVE", "PASS": "APPROVE", "REJECT": "REJECT", "NOT_APPROVE": "REJECT",
-                 "DROP": "DROP", "INFO": "HOLD", "HOLD": "HOLD"},
-    "checks": {"DG/TG": "DG_ROOT", "고압가스": "HPG_ROOT", "의료기기": "MD_ROOT", "냉장냉동": "CF_ROOT"},
+                 "NOT APPROVE": "REJECT", "DROP": "DROP", "INFO": "HOLD", "HOLD": "HOLD"},
+    "checks": {"DG/TG": "DG_ROOT", "DG": "DG_ROOT", "TG": "TG_ROOT", "고압가스": "HPG_ROOT", "HPG": "HPG_ROOT",
+               "의료기기": "MD_ROOT", "MD": "MD_ROOT", "냉장냉동": "CF_ROOT", "CF": "CF_ROOT",
+               "꽃불류": "TF_ROOT", "TF": "TF_ROOT", "제재국가": "SC_ROOT", "SC": "SC_ROOT"},
 }
 
 
