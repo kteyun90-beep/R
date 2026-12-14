@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import re
 
-from .legacy_bridge import FRAGRANCE_ITEMS, TARGET_GATES, dgtg_lookup, storage_not_rule, component_watch, md_item_hits, md_item_status, parse_md_answer, pet_status, watch_text
+from .legacy_bridge import DISINFECT_WORDS, FOREIGN_RE, NOT_DEVICE_RE, QUASI_DRUG_RE, FRAGRANCE_ITEMS, TARGET_GATES, dgtg_lookup, storage_not_rule, component_watch, md_item_hits, md_item_status, parse_md_answer, pet_status, watch_text
 from .legacy_bridge import (CANCEL_RE, GIFT_WORDS, HANGUL_RE, HAZARD_RE, ORIGIN_RE,
                             PLEDGE_BLOCK_WORDS, SANCTIONED, load_out_of_scope, oos_key, oos_status)
 
@@ -85,7 +85,9 @@ def build(page: dict) -> dict:
     # 위험물 (DG/TG)
     dg = u.get("dg_tg_match")
     cosmetic = u.get("is_cosmetics") or any(w in notice_text for w in ("화장품제조업자", "화장품책임판매업자", "화장품법"))
-    if dg and ((cosmetic and not any(w in dg for w in FRAGRANCE_ITEMS)) or u.get("contains_hazardous") is False):
+    # 의약외품 표시는 상세페이지(이미지 글자)에서만 인정. 고시·상품명만으로는 빼지 않음 (공개 페이지에는 제출 서류가 없음)
+    quasi = QUASI_DRUG_RE.search(img) and not any(w in f"{dg} {name}" for w in DISINFECT_WORDS)
+    if dg and ((cosmetic and not any(w in dg for w in FRAGRANCE_ITEMS)) or quasi or u.get("contains_hazardous") is False):
         dg = None
     if dg or not u_why:
         facts["dg_tg_match"] = dg or None  # None은 '확인했고 대상 아님'
@@ -132,7 +134,7 @@ def build(page: dict) -> dict:
     put("label_medical", *neg("의료기기 표시 있음", md_mark, "의료기기 표시 없음", vision_why))
     put("md_exemption", *neg("의약외품/화장품/동물용 명시", exempt, "명시 없음", u_why))
     put("md_suspicious", *neg("오인문구 or 유사품목", u.get("medical_claim") or u.get("medical_device"), "해당없음", u_why))
-    said_not = any(w in f"{img} {notice_text}" for w in NOT_DEVICE_WORDS)
+    said_not = bool(NOT_DEVICE_RE.search(img))
     positive("CHK_SOLEMN_SDP", said_not, vision_why)
     positive("CHK_SOLEMN_VISION", said_not, vision_why)
     positive("CHK_SOLEMN_CATEGORY", any(w in ptype for w in ("화장품", "의약외품", "위생용품")) or u.get("is_cosmetics"), u_why)
@@ -193,6 +195,8 @@ def build(page: dict) -> dict:
         put("sdp_quality", "정상")
     elif vision_why:
         put("sdp_quality", None, vision_why)
+    elif FOREIGN_RE.search(img):  # 외국어 설명만 있으면 정보부족으로 반려
+        put("sdp_quality", "SDP부족")
     elif any(facts.get(g) is True for g in TARGET_GATES) or pet_edible:
         put("sdp_quality", "SDP부족")
     elif any(g in unknown for g in TARGET_GATES):

@@ -484,12 +484,15 @@ check("25 품목 판단 세 갈래", lb.md_item_status([], False, None, False) =
       and lb.md_item_status(["보호대"], True, None, False)[0] is None and lb.parse_md_answer(" medical. ") == "MEDICAL")
 _mc = rp.mismatch_causes({"1": _res1, "2": dict(_res1, id="2")}, {"1": {"verdict": "APPROVE"}, "2": {"verdict": "APPROVE"}})
 check("25 불일치 원인별 집계", _mc and _mc[0][0] == 2 and "유해화학물질" in _mc[0][1] and "확인 필요" in _mc[0][1], _mc)
-_cl = pi.build({"name": "여성 니트 가디건", "notices": {"소재": "면"}, "image_texts": ["100% COTTON"], "images_total": 1, "images_read": 1,
+_cl = pi.build({"name": "여성 니트 가디건", "notices": {"소재": "면"}, "image_texts": ["100% COTTON SOFT KNIT"], "images_total": 1, "images_read": 1,
                 "understand": {"product_type": "가디건"}})
 _dt = pi.build({"name": "주방 세정제", "notices": {"품명": "세정제"}, "image_texts": ["CLEANER 500ML"], "images_total": 1, "images_read": 1,
                 "understand": {"product_type": "세정제", "dg_tg_match": "세정제"}})
-check("25 한글 상세가 없을 때: 대상 유형이 없으면 통과, 대상이면 국문 SDP 요청",
-      _cl["facts"].get("sdp_quality") == "정상" and _dt["facts"].get("sdp_quality") == "SDP부족", (_cl["facts"].get("sdp_quality"), _dt["facts"].get("sdp_quality")))
+_ph = pi.build({"name": "여성 니트 가디건", "notices": {"소재": "면"}, "image_texts": ["2", "S M L"], "images_total": 1, "images_read": 1,
+                "understand": {"product_type": "가디건"}})
+check("25 한글 상세가 없을 때: 외국어 설명만 있으면 상품과 상관없이 반려(정보부족), 사진만 있으면 대상 아닐 때 통과",
+      _cl["facts"].get("sdp_quality") == "SDP부족" and _dt["facts"].get("sdp_quality") == "SDP부족" and _ph["facts"].get("sdp_quality") == "정상",
+      (_cl["facts"].get("sdp_quality"), _dt["facts"].get("sdp_quality"), _ph["facts"].get("sdp_quality")))
 
 # 25-5. DG/TG 품목표
 _L = lb.dgtg_lookup
@@ -521,6 +524,19 @@ _acc = [r for r in lb.load_out_of_scope() if r["id"] == "FIRE_EXT_ACCESSORY"][0]
 check("25 소화기 부속품: 거치대는 고압가스 면제, 소화기 세트는 면제 안 함",
       lb.oos_status(_acc, "차량용 소화기 고정 브라켓", "브라켓 12x22cm", False, "")[0] is True
       and lb.oos_status(_acc, "소화기 거치대 + 소화기 세트", "분말 소화약제 0.5kg", False, "")[0] is not True)
+
+_qn = {"name": "모기기피제 스프레이", "notices": {"품목": "의약외품"}, "image_texts": ["모기기피제 6개월 이상"], "images_total": 1, "images_read": 1,
+       "understand": {"product_type": "모기기피제", "dg_tg_match": "벌레기피제"}}
+check("25 의약외품: 고시에만 있으면 위험물 제외 안 함", pi.build(_qn)["facts"].get("gate_DG") is True)
+_qd = {"name": "모기기피제 스프레이", "notices": {"품목": "상세참조"}, "image_texts": ["의약외품 모기기피제"], "images_total": 1, "images_read": 1,
+       "understand": {"product_type": "모기기피제", "dg_tg_match": "벌레기피제"}}
+_hs = dict(_qd, name="손소독제 500ml", understand={"product_type": "손소독제", "dg_tg_match": "손소독제"})
+check("25 의약외품 상세페이지 표시: 위험물 제외, 손소독제는 의약외품이어도 위험물 검수",
+      pi.build(_qd)["facts"].get("gate_DG") is False and pi.build(_hs)["facts"].get("gate_DG") is True)
+
+_nd = lb.NOT_DEVICE_RE
+check("25 의료기기 아님 소명 표현", all(_nd.search(t) for t in ("본 제품은 의료기기가 아니다", "의료기기가 아닙니다", "의료기기 아님", "의료용이 아닌 공산품"))
+      and not _nd.search("식약처 인증 의료기기"))
 
 # 26. 반려동물용은 식품이 아니다 (사람이 먹는 것만 식품). 애매하면 고치지 않고 사람 확인
 _ps = lambda *a: lb.pet_status(*a)[0]

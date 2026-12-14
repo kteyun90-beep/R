@@ -553,6 +553,13 @@ USAGE_RE = re.compile(r"넣(으면|어|고|은|는)|얼려|얼린|얼리면|놀�
 NEG_COLD_RE = re.compile(r"(냉장|냉동)\s*(실|고)?\s*(보관|보존)?\s*(은|을|하지|금지|불가|마시|마세요|피해|삼가|하면\s*안)")
 AFTER_OPEN_RE = re.compile(r"개봉\s*(후|뒤|하신\s*후)|조리\s*후|해동\s*후")
 # 화장품 고시라도 향 제품은 위험물 검수 대상으로 둔다 (업무 확인: 카 디퓨저 사례)
+# 한글 없이 외국어 설명만 있는지: 라틴 글자 8자 이상 또는 한자·가나 4자 이상
+FOREIGN_RE = re.compile(r"[A-Za-z]{2,}(?:[^A-Za-z]*[A-Za-z]){6,}|[\u3040-\u30ff\u4e00-\u9fff](?:[^\u3040-\u30ff\u4e00-\u9fff]*[\u3040-\u30ff\u4e00-\u9fff]){3,}")
+# '의료기기가 아니다/아닙니다/아님/아닌', '의료용이 아닌' 등 의료기기 아님 소명 표현
+NOT_DEVICE_RE = re.compile(r"(체외진단)?의료(기기|용품|용)\s*(이|가|은|는)?\s*(절대\s*)?(아니|아님|아닌|아닙|아니에요|아니예요)")
+# 의약외품은 위험물 검수 제외(품목표 '검수 없이 승인'). 단 손소독제·소독제·살균제는 의약외품이어도 DG 검수
+QUASI_DRUG_RE = re.compile(r"의약외품(?!\s*(이|가)?\s*(아닙|아님|아닌|아니))")
+DISINFECT_WORDS = ("손소독", "소독제", "소독겔", "살균제")
 FRAGRANCE_ITEMS = ("방향제", "디퓨저", "섬유향수", "탈취제", "향료원액", "향료 원액", "캔들", "양초", "향초", "아로마초")
 
 
@@ -1091,6 +1098,22 @@ class Legacy:
             failed.setdefault("docs", f"첨부 서류 {attached}건의 파싱 결과 없음")
         elif len(good) < max(len(docs), attached):
             failed.setdefault("docs", f"첨부 서류 {max(len(docs), attached)}건 중 {len(good)}건만 파싱됨")
+        # 상세페이지(상세 이미지 글자·상세 글)나 셀러 제출 서류에 '의약외품' 표시가 있어야 위험물에서 뺀다.
+        # 고시·상품명만으로는 빼지 않는다 (업무 기준). 손소독제·소독제·살균제는 의약외품이어도 DG 검수.
+        sdp_text = " ".join(_texts(p) for p in (_parse_vision(v) for v in vision_data or []) if p)
+        sdp_text += " " + " ".join(str((c.get("contentDetails") or [{}])[0].get("content") or "")
+                                   for c in s3_data.get("contents") or [] if isinstance(c, dict)
+                                   and (c.get("contentDetails") or [{}])[0].get("detailType") != "IMAGE")
+        doc_text = " ".join(" ".join(str(p.get(k) or "") for k in ("doc_type", "summary", "product_name")) + " "
+                            + " ".join(str(x) for x in p.get("key_findings") or []) for p in good)
+        quasi_src = "상세페이지" if QUASI_DRUG_RE.search(sdp_text) else "제출 서류" if QUASI_DRUG_RE.search(doc_text) else ""
+        if quasi_src:
+            for i, c in enumerate(list(categories)):
+                if c[0] == "DG/TG" and "dg_match:" in str(c[1]):
+                    item = str(c[1]).split("dg_match:", 1)[1].split(")")[0]
+                    if not any(w in item or w in name for w in DISINFECT_WORDS):
+                        categories[i] = ("_dg_exempt", f"의약외품DG제외({quasi_src}):{item}→비대상")
+                        notes["quasi_drug"] = f"{quasi_src}에 의약외품 표시 → 위험물 검수 제외 ({item})"
         doc_result = self.verdict.verify_documents(viid, self.doc_parse, categories)
 
         # 6. 기존 엔진 판정 문맥과 기존 판정 (비교용)
@@ -1125,7 +1148,7 @@ class Legacy:
 
         return {"name": name, "notices": notices, "tags": tags, "s3": s3_data, "ctx": ctx,
                 "categories": categories, "cats": cat_names, "vision": parsed, "vision_text": vision_text,
-                "docs": good, "n_sdp": len(_sdp_paths(s3_data)), "ghs_types": ghs_types,
+                "docs": good, "n_sdp": len(_sdp_paths(s3_data)), "sdp_text": sdp_text, "ghs_types": ghs_types,
                 "pet_edible": pet_edible, "pet_unsure": understanding.get("_pet_unsure", ""), "storage": storage_comparison}
 
     # ---- fact 계산 ----
@@ -1241,16 +1264,19 @@ class Legacy:
                 return None, failed["vision"]
             if not env["vision"]:
                 return None, "이미지 분석 결과가 없음"
-            # 이미지를 다 읽었는데 한글이 없음. 확인할 것이 있는 상품(어느 검수 유형이든 대상)일 때만 국문 SDP를 요청한다.
-            # 옷·가방처럼 어느 유형에도 해당하지 않으면 사진만 있거나 외국어만 있어도 통과시키고 표시만 남긴다.
+            # 이미지를 다 읽었는데 한글이 없음.
+            # 외국어 설명만 있으면 상품과 상관없이 정보부족으로 반려한다 (업무 기준).
+            if FOREIGN_RE.search(env["vision_text"] + " " + " ".join(texts)):
+                out.setdefault("legacy", {})["sdp_note"] = "정보부족: 상세에 외국어 설명만 있고 한글이 없음"
+                return "SDP부족", ""
+            # 글자 없이 사진만 있으면 확인할 것이 있는 상품(어느 검수 유형이든 대상)일 때만 국문 SDP를 요청한다.
             gates = [g for g in TARGET_GATES]
             if any(facts.get(g) is True for g in gates) or env.get("pet_edible"):
                 return "SDP부족", ""
             unsure = [g for g in gates if g in unknown]
             if unsure or "understand" in failed:
                 return None, "한글 상세 정보가 없는데 검수 대상 여부가 확정되지 않음"
-            out.setdefault("legacy", {})["sdp_note"] = ("상세에 외국어만 있음" if re.search(r"[A-Za-z\u3040-\u30ff\u4e00-\u9fff]{2,}", env["vision_text"])
-                                         else "상세에 글자 없이 사진만 있음") + " (검수 대상 유형이 아니라 통과)"
+            out.setdefault("legacy", {})["sdp_note"] = "상세에 글자 없이 사진만 있음 (검수 대상 유형이 아니라 통과)"
             return "정상", ""
 
         def label_hazard_mark():
@@ -1398,11 +1424,18 @@ class Legacy:
             else:
                 put(field, vals.pop())
 
+        said_not = bool(NOT_DEVICE_RE.search(f"{env['vision_text']} {env.get('sdp_text', '')}"))
+        if said_not:
+            out.setdefault("legacy", {})["md_solemn"] = "상세페이지에 '의료기기 아님' 표현 있음"
         for cid in spec.get("checks", {}):
             if cid not in CHECKS:
                 put(cid, None, "기존 엔진에 이 체크항목 판단 코드가 없음")
             else:
-                positive(cid, self.de._evaluate_check_any([{"id": cid}], ctx), CHECKS[cid])
+                found = self.de._evaluate_check_any([{"id": cid}], ctx)
+                # 기존 엔진은 '의료기기가 아닌/아닙니다'만 찾는다. '아니다·아님' 같은 다른 표현도 소명으로 인정한다
+                if cid in ("CHK_SOLEMN_SDP", "CHK_SOLEMN_VISION") and said_not:
+                    found = True
+                positive(cid, found, CHECKS[cid])
 
         name_tags = f"{env['name']} {env['tags']}"
         for eid, info in spec.get("exceptions", {}).items():
