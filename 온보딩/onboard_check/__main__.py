@@ -216,7 +216,7 @@ def _legacy(a):
     if a.limit:
         rows = rows[:a.limit]
     print(f"입력 {len(rows)}건. 기존 엔진 불러오는 중...")
-    leg = lb.Legacy(a.engine_root, a.cache, allow_api=not a.no_api)
+    leg = lb.Legacy(a.engine_root, a.cache, allow_api=not a.no_api, vision_plus=not a.vision_classic)
     print(f"  외부 호출 감시: {', '.join(leg.watched) or '없음 (패키지 없음)'}")
     if not a.no_api:
         auth = leg.auth_status()
@@ -254,6 +254,10 @@ def _legacy(a):
         print(f"  이미지: 신규 {t['이미지 신규']}장, 캐시 {t['이미지 캐시']}장, 재시도 {t['이미지 재시도']}회, 끝내 실패 {t['이미지 실패']}장"
               f" (동시 {a.image_workers}장)")
         print(f"  차례로 했다면: 이미지 {t['이미지 작업 합계']:.0f}초, 서류 {t['서류 작업 합계']:.0f}초")
+    if getattr(leg, "vplus", None):
+        st = leg.vplus.stats
+        print(f"이미지 분석 보강: 긴 이미지 잘라 읽음 {st['잘라읽음']}장, 같은 파일 재사용 {st['재사용']}장, 다시 시도 {st['다시시도']}회, "
+              f"비슷한 이미지와 답이 다름 {st['엇갈림']}건" + (" → imgcheck 화면에서 먼저 확인" if st["엇갈림"] else ""))
     cost = leg.cost_summary()
     if cost:
         print("AI 호출 비용 (기존 엔진 기록, 이번 실행분): " + json.dumps(cost, ensure_ascii=False)[:300])
@@ -335,7 +339,19 @@ def main(argv=None):
     g.add_argument("--workers", type=int, default=10, help="자료 조회·서류 준비를 동시에 몇 건씩")
     g.add_argument("--image-workers", type=int, default=16, help="이미지를 동시에 몇 장씩 읽을지. 한도 초과로 재시도가 많으면 줄인다")
     g.add_argument("--force", action="store_true", help="클라우드 인증이 없어도 진행")
+    g.add_argument("--vision-classic", action="store_true",
+                   help="이미지 분석 보강(온도 0·JSON 답, 다시 시도, 긴 이미지 잘라 읽기, 비슷한 이미지 비교)을 끄고 기존 엔진 그대로")
     g.set_defaults(fn=_legacy)
+
+    g = sub.add_parser("imgcheck", help="실제 이미지 옆에 AI 판독 답을 나란히 보여주고 틀린 것을 표시하는 화면을 만든다 (AI 호출 없음)")
+    g.add_argument("engine_root", help="engine/ 폴더가 들어 있는 상위 폴더 (이미지 분석 캐시 위치와 이미지 주소를 설정에서 읽음)")
+    g.add_argument("--results", default="local/results.jsonl", help="이 결과에 있는 상품만. 파일이 없으면 캐시 전체")
+    g.add_argument("--products", default="local/products.jsonl", help="상품명 표시용")
+    g.add_argument("--cache", default="local", help="이 도구의 캐시 폴더 (추가 질문 답)")
+    g.add_argument("--only", default="판정에_쓰인것", choices=["판정에_쓰인것", "전체"])
+    g.add_argument("--limit", type=int, default=300, help="이미지 최대 장수")
+    g.add_argument("-o", "--out", default="local/이미지확인.html")
+    g.set_defaults(fn=lambda a: __import__("onboard_check.imgcheck", fromlist=["main"]).main(a))
     a = p.parse_args(argv)
     try:
         a.fn(a)

@@ -20,7 +20,7 @@ from __future__ import annotations
 import re
 
 from .doc_rules import LICENSE_PHRASE_RE, find_license
-from .legacy_bridge import CF_RULEOUT_RE, FIRE_WORD_RE, foreign_phrases, foreign_described, NOTICE_MIN_HANGUL, storage_temp_rule, SDP_MIN_HANGUL, notice_hangul, DISINFECT_WORDS, FOREIGN_RE, NOT_DEVICE_RE, QUASI_DRUG_RE, FRAGRANCE_ITEMS, TARGET_GATES, dgtg_lookup, storage_not_rule, component_watch, md_item_hits, md_item_status, md_mislead_words, parse_md_answer, pet_status, watch_text
+from .legacy_bridge import CF_RULEOUT_RE, FIRE_WORD_RE, foreign_phrases, foreign_described, NOTICE_MIN_HANGUL, storage_temp_rule, SDP_MIN_HANGUL, notice_hangul, DISINFECT_WORDS, FOREIGN_RE, NOT_DEVICE_RE, QUASI_DRUG_RE, FRAGRANCE_ITEMS, TARGET_GATES, dgtg_lookup, storage_not_rule, component_watch, always_device, md_item_hits, md_item_status, md_item_words, md_mislead_words, parse_md_answer, pet_status, watch_text
 from .legacy_bridge import (CANCEL_RE, GIFT_WORDS, HANGUL_RE, HAZARD_RE, ORIGIN_RE,
                             PLEDGE_BLOCK_WORDS, SANCTIONED, load_out_of_scope, oos_key, oos_status)
 
@@ -128,7 +128,7 @@ def build(page: dict) -> dict:
     md_mark = "의료기기" in notice_text or MEDICAL_MARK_RE.search(img)
     exempt = u.get("is_cosmetics") or u.get("is_medical_exempt") or any(w in ptype for w in ("의약외품", "화장품", "동물용"))
     misleading = u.get("medical_claim") and not (u.get("is_cosmetics") or u.get("is_food") or u.get("is_medical_exempt"))
-    positive("gate_MD", u.get("medical_device") or "의료기기" in notice_text, u_why)
+    positive("gate_MD", u.get("medical_device") or "의료기기" in notice_text or bool(always_device(name)), u_why)
     positive("gate_ML", misleading, u_why)
     # 의료기기 품목: 후보(상품명·고시)이거나 효능 문구가 있으면 입력의 understand.md_item(MEDICAL/OTHER/UNSURE)로 정한다
     md_hits = md_item_hits(name, f"{watch_text(notices.items())} {u.get('product_type') or ''}")
@@ -137,7 +137,7 @@ def build(page: dict) -> dict:
     # 의료기기 표시 없이 허가·신고번호 문구가 있는지 (ML 트리 신호. 값이 없으면 대상 여부가 '확인 불가'가 됨)
     _lic = find_license(f"{notice_text} {img}") or LICENSE_PHRASE_RE.search(f"{notice_text} {img}")
     facts["gate_MD_LICENSE"] = bool(_lic) and not md_mark
-    md_words = md_mislead_words(f"{name} {watch_text(notices.items())} {img}") if md_hits else []
+    md_words = md_mislead_words(f"{name} {watch_text(notices.items())} {img}", extra=md_item_words(md_hits)) if md_hits else []
     put("md_item_status", *md_item_status(md_hits, bool(misleading or md_words), parse_md_answer(u.get("md_item")), bool(md_mark)))
     put("label_medical", *neg("의료기기 표시 있음", md_mark, "의료기기 표시 없음", vision_why))
     put("md_exemption", *neg("의약외품/화장품/동물용 명시", exempt, "명시 없음", u_why))

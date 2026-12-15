@@ -958,6 +958,74 @@ check("63 문제 서류 위치 표시",
       and lb._image_labels({"images": [{"cdnPath": "a/rep1.jpg"}], "contents": [{"contentDetails": [{"detailType": "IMAGE", "content": "b/d1.jpg"}]},
                                                                              {"contentDetails": [{"detailType": "IMAGE", "content": "b/d2.jpg"}]}]}).get(lb._tail("b/d2.jpg")) == "상세 이미지 2번째")
 
+# 64. 이미지 판독 확인 화면: 판정에 쓰인 답만 골라 보여주고, 서버 주소는 설정에서 받은 값만 씀
+import tempfile as _tf
+from onboard_check import imgcheck as _ic
+_vd = _tf.mkdtemp()
+for _i, (_r, _v) in enumerate([({"texts": ["실온 보관"], "ghs": False, "storage": "실온"}, "1"), ({"texts": ["컵"], "ghs": False, "storage": ""}, "1"), ("깨진 답", "2")]):
+    json.dump({"cdn_path": f"a/{_i}.jpg", "viid": _v, "hash": f"h{_i}", "result": _r if isinstance(_r, str) else "```json\n" + json.dumps(_r, ensure_ascii=False) + "\n```"},
+              open(os.path.join(_vd, f"h{_i}.json"), "w", encoding="utf-8"), ensure_ascii=False)
+_g = _ic.collect(_vd, os.path.join(_vd, "x"), None, None, True, 50)
+_html = _ic.render(_g, "BASE/")
+check("64 이미지 판독 확인 화면",
+      sorted((x["viid"], len(x["images"])) for x in _g) == [("1", 1), ("2", 1)] and _g[0]["images"][0]["key"] == ["storage"]
+      and '"base": "BASE/"' in _html and "</script>" not in _html.split("const D = ")[1].split(";\nconst KEY")[0])
+
+# 65. 이미지 분석 보강: 조각 합치기, 다시 시도, JSON 답, 같은 파일 재사용, 비슷한 이미지 답 비교
+import types as _types
+from onboard_check import vision_plus as _vp
+_m = _vp.merge_answers([{"texts": ["윗부분"], "ghs": False, "storage": "", "lighter_type": "none"},
+                        {"texts": ["실온 보관"], "ghs": True, "storage": "실온 보관", "lighter_type": "none"}])
+_boxes = _vp.tile_boxes(6000, 800)
+_calls = []
+def _fake_ask(prompt, b, mime, as_json):
+    _calls.append(as_json)
+    if len(_calls) == 1:
+        return "답 아님"          # 첫 번째는 형식이 깨진 답 → 다시 시도
+    return json.dumps({"texts": ["실온 보관"], "storage": "실온"})
+_fv = _types.SimpleNamespace(VISION_PROMPT="JSON으로 답하세요", _saved=[])
+_fv._save_vision_cache = lambda cdn, viid, result, *a, **k: (_fv._saved.append(result), "H1")[1]
+_fv._analyze_image = lambda b, m="image/jpeg": None
+_vd2 = _tf.mkdtemp()
+_plus = _vp.VisionPlus(_fv, _vd2, ask=_fake_ask, sleep=lambda s: None).install()
+_r1 = _fv._analyze_image(b"same-bytes")
+_fv._save_vision_cache("a/1.jpg", "7", _r1["raw"])
+_r2 = _fv._analyze_image(b"same-bytes")        # 같은 파일 → 다시 묻지 않음
+_d = _vp.answer_diff({"storage": "실온", "ghs": False}, {"storage": "냉장", "ghs": False})
+_plus.note("s2", 0b1011, "H2", "8", {"storage": "실온"})
+_plus.note("s3", 0b1010, "H3", "9", {"storage": "냉장"})   # 지문 1비트 차이 + 보관방법 다름 → 기록
+_mis = _vp.load_mismatch(_vd2)
+check("65 이미지 분석 보강",
+      _m["texts"] == ["윗부분", "실온 보관"] and _m["ghs"] is True and _m["storage"] == "실온 보관" and _m["_tiles"] == 2
+      and len(_boxes) >= 4 and _boxes[0][0] == 0 and _boxes[-1][1] == 6000 and all(b[0] < a[1] for a, b in zip(_boxes, _boxes[1:]))
+      and _vp.tile_boxes(1200, 800) == []
+      and _calls == [True, True] and _plus.stats["다시시도"] == 1 and _r2["raw"] == _r1["raw"] and _plus.stats["재사용"] == 1
+      and _d == {"storage": ["실온", "냉장"]} and "H3" in _mis and _mis["H3"][0]["fields"] == {"storage": ["실온", "냉장"]}
+      and _fv._vision_plus is True, (_m, _boxes, _calls, _plus.stats, _mis))
+
+# 66. 결과표 2차 불일치: 본품 단어·붙이는 접착제는 구성품 아님, 항상 의료기기, 교정·보정, 냉장 권장·여름철 냉장, 도구 면제 막기
+_hw = "건전지 포함 양면 접착제로 원하는 곳에 간편하게 부착할 수 있습니다. 뒷면 양면 접착제"
+check("66 결과표 2차 수정",
+      lb.component_watch("미니 디지털 온습도계 아기방 1+1", _hw, {"gate_TG": False, "gate_DG": False}) == {}
+      and lb.main_product_word("방향제", "플라워 꽃 석고방향제") and not lb.main_product_word("방향제", "디퓨저 + 방향제 증정")
+      and not lb.attach_only("접착제", "순간접착제 1개 증정")
+      and lb.always_device("손가락 콘돔 2p") == "콘돔" and lb.always_device("콘돔 모양 지우개") == ""
+      and lb.md_mislead_words("어깨 교정 벨트 몸매 보정") == ["교정", "보정"] and lb.md_mislead_words("온도 보정 기능 온습도계") == []
+      and lb.md_item_hits("어깨 교정 벨트")
+      and lb.STORAGE_SEASON_RE.search("여름철에는 냉장 보관하세요") and lb.STORAGE_RECOMMEND_RE.search("냉장 보관을 권장합니다")
+      and lb.GRAIN_BANNER_RE.search("보관 방법을 확인하세요! 상품을 받은 즉시 개봉하여, 밀폐 가능한 용기에 옮겨 보관하세요.")
+      and lb.COLD_PACK_RE.search("발목 냉찜질팩") and "구두약" in [r for r in json.load(open(lb.OOS_PATH, encoding="utf-8"))["out_of_scope"] if r.get("id") == "TOOL"][0]["name_block"]
+      and lb.short_error(ValueError("bad https://x.y/z projects/abc/locations")) .startswith("ValueError"))
+
+# 67. 오인 문구를 잡은 자리 표시, 피지흡입기·신발 쿠션·허리 스트레칭기는 유사 품목
+_q = lb.md_mislead_quotes([("상품명", "어깨 교정 벨트"), ("상세 이미지", "자세 교정 효과! 혈액순환 개선")])
+check("67 오인 문구 자리·유사 품목 추가",
+      _q[0].startswith('상품명 "어깨 교정 벨트"') and any("혈액순환" in x for x in _q) and not any("'교정 효과'" in x for x in _q)
+      and lb.md_item_hits("전동 피지흡입기") and lb.md_item_hits("신발 쿠션 패드") and lb.md_item_hits("허리 트위스트 스트레칭기")
+      and not lb.md_item_hits("의자 쿠션 패드") and lb.md_mislead_words("족저근막염 예방") == ["족저근막염"]
+      and lb.md_mislead_words("여드름 아토피 피부", extra=lb.md_item_words(lb.md_item_hits("블랙헤드 흡입기"))) == ["여드름", "아토피"]
+      and lb.md_mislead_words("여드름 피부용 클렌저") == [])
+
 print()
 print(f"{'실패 ' + str(len(fails)) + '건: ' + ', '.join(fails) if fails else '전부 통과'}")
 sys.exit(1 if fails else 0)
