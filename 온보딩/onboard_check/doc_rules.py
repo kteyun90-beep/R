@@ -5,6 +5,8 @@
 """
 import re
 
+from . import word_lists as wl
+
 DOC_PROMPT = '''첨부한 서류(또는 라벨 사진)를 읽고 아래 JSON 하나만 답하세요. 설명 글은 쓰지 마세요.
 보이지 않거나 적혀 있지 않은 것은 추측하지 말고 빈 값("" / [] / null / "unknown")으로 두세요.
 {
@@ -378,8 +380,8 @@ TF_PROMPT = '''아래 상품이 화약을 쓰는 제품인지 판단해 JSON 하
 TF_KINDS = ("gunpowder", "signal_flare", "no_gunpowder", "unrelated", "unclear")
 
 # ---- 제재국가: 주재료 원산지를 확인해야 하는 품목 ----
-MAIN_ORIGIN_ITEMS = ("폴리코사놀", "석류", "아르기닌", "과일칩", "홀빈", "분쇄 커피", "분쇄커피", "캡슐커피", "원두", "피스타치오")
-ORIGIN_NOINFO = ("상세", "표기", "참조", "별도", "표시", "상품", "뒷면", "후면", "제품")
+MAIN_ORIGIN_ITEMS = wl.words("main_origin_items")  # 단어 목록은 rules/word_lists.json
+ORIGIN_NOINFO = wl.words("origin_noinfo")
 
 
 def quote_in(quote, text):

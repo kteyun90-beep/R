@@ -44,6 +44,7 @@ import sys
 import time
 
 from . import word_judge as wj
+from . import word_lists as wl
 from .doc_rules import (DOC_PROMPT, FLASH_LIMIT_C, KIND_KO, LICENSE_PHRASE_RE, MAIN_ORIGIN_ITEMS, ORIGIN_NOINFO, TF_KINDS, TF_PROMPT,
                         TF_STRONG_RE, chem_pledge_state, clean_detail, ext_label, find_license, food_doc_state, gas_cert_state,
                         hpg_phrases, label_issue, msds_state, of_kind, quote_in, same_name, same_pledge_state, tg_stated)
@@ -104,21 +105,26 @@ class _HazardMark:
 
 
 HAZARD_RE = _HazardMark()
-SANCTIONED = ["이란", "북한", "조선민주주의인민공화국", "쿠바", "Iran", "Cuba", "DPRK"]
+SANCTIONED = list(wl.words("sanctioned"))  # 단어 목록은 rules/word_lists.json
 ORIGIN_RE = re.compile(r"(원산지|제조국)\s*[:：]?\s*([^\n,;]{1,20})")
 # 원재료 줄의 'OO산' 원산지: '석류착즙액 40%(튀르키예산, 석류 100%)', '석류농축액(이란산)'.
 # '구연산·젖산·엽산'처럼 '산'으로 끝나는 성분 이름은 원산지가 아님
 _ORIGIN_SAN_RE = re.compile(r"(?:^|[\s(\[,/:：])([가-힣]{2,8})\s*산(?![가-힣])")
-ACID_WORDS = ("구연", "젖", "엽", "초", "유", "인", "탄", "규", "수", "판토텐", "아스코르브", "글루탐", "히알루론", "살리실",
-              "아미노", "지방", "올레", "리놀레", "리놀렌", "팔미트", "스테아르", "주석", "사과", "호박", "숙신", "푸마르",
-              "소르빈", "벤조", "프로피온", "아세트", "알긴", "카프르", "라우르", "엘라그", "니코틴", "폴리", "수입", "외국", "원")
+ACID_WORDS = wl.words("acid_words")
+
+
+# 원재료 줄에 '산' 없이 나라 이름과 비율만 쓴 원산지: '커피원두 100% (콜롬비아 50%, 에티오피아 25%, 브라질 25%)'
+ORIGIN_COUNTRIES = wl.words("origin_countries")
+_COUNTRY_PCT_RE = re.compile(r"(?<![가-힣])(" + "|".join(sorted(ORIGIN_COUNTRIES, key=len, reverse=True))
+                             + r")\s*(?:산\s*)?(?:\(\s*)?\d+(?:\.\d+)?\s*%")
 
 
 def ingredient_origins(text, item=""):
-    """원재료 글자에서 'OO산' 원산지를 찾는다. item이 있으면 그 원료가 나온 뒤 40자 안에서만."""
+    """원재료 글자에서 원산지를 찾는다: 'OO산', 또는 '나라 이름 + 비율(콜롬비아 50%)'.
+    item이 있으면 그 원료가 나온 뒤 60자 안에서만."""
     t = str(text or "")
     if item:
-        spans = [t[m.start():m.start() + 40] for m in re.finditer(re.escape(item), t)]
+        spans = [t[m.start():m.start() + 60] for m in re.finditer(re.escape(item), t)]
     else:
         spans = [t]
     out = []
@@ -127,10 +133,13 @@ def ingredient_origins(text, item=""):
             w = m.group(1)
             if w not in ACID_WORDS and w not in out:
                 out.append(w)
+        for m in _COUNTRY_PCT_RE.finditer(sp):
+            if m.group(1) not in out:
+                out.append(m.group(1))
     return out
 
 
-GIFT_WORDS = ["증정", "사은품", "구성품"]
+GIFT_WORDS = list(wl.words("gift_words"))
 # "이름은 규제 품목 같지만 실제로는 대상이 아닌 유형" 표. 규칙 파일(rules/legacy_patch.json)의 out_of_scope 에 있다.
 # 코드를 고치지 않고 표에 줄을 추가해 늘린다. 예: 도장 도구, 가스를 쓰지 않는 전기식 라이터.
 OOS_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "rules", "legacy_patch.json")
@@ -799,6 +808,7 @@ USAGE_RE = re.compile(r"넣(으면|어|고|은|는)|얼려|얼린|얼리면|놀�
 NEG_COLD_RE = re.compile(r"(냉장|냉동)\s*(실|고)?\s*(보관|보존)?\s*(은|을|하지|금지|불가|마시|마세요|피해|삼가|하면\s*안)")
 # 피해야 할 온도를 적은 문장: '고온(30℃ 이상)·저온(0℃ 이하)을 피하여', '영하의 장소는 피해' → 보관 지시가 아님
 AVOID_TEMP_RE = re.compile(r"(-?\d+(\.\d+)?\s*(℃|°\s*C|°|도)\s*(이하|이상|미만|초과)?|고온|저온|영하|빙점)[^.\n보관]{0,12}?(을|를|는|은|에서|의)?\s*(피해|피하|피할|피한|않는\s*곳|금지|마시|마세요|삼가)")
+AVOID_REAL_TEMP_RE = re.compile(r"-?\d+(\.\d+)?\s*(℃|°\s*C|°|도)|저온|영하|빙점")
 AFTER_OPEN_RE = re.compile(r"개봉\s*(후|뒤|하신\s*후)|조리\s*후|해동\s*후")
 # 화장품 고시라도 향 제품은 위험물 검수 대상으로 둔다 (업무 확인: 카 디퓨저 사례)
 # 상세페이지 한글이 이 글자 수보다 적으면 정보부족 (상세 이미지를 실제로 읽었을 때만 적용)
@@ -882,8 +892,13 @@ NOT_DEVICE_RE = re.compile(
     r"|의학적\s*(효능|효과)[^.\n]{0,15}(않|없)")
 # 의약외품은 위험물 검수 제외(품목표 '검수 없이 승인'). 단 손소독제·소독제·살균제는 의약외품이어도 DG 검수
 QUASI_DRUG_RE = re.compile(r"의약외품(?!\s*(이|가)?\s*(아닙|아님|아닌|아니))")
-DISINFECT_WORDS = ("손소독", "소독제", "소독겔", "살균제")
-FRAGRANCE_ITEMS = ("방향제", "디퓨저", "섬유향수", "탈취제", "향료원액", "향료 원액", "캔들", "양초", "향초", "아로마초")
+DISINFECT_WORDS = wl.words("disinfect_words")
+FRAGRANCE_ITEMS = wl.words("fragrance_items")
+# 라벨(상세·제출 서류)의 생활화학제품 표시. 품목은 라벨에서 먼저 확인하고 고시는 보조로 본다 (부록 '화장품·의약외품·생활화학제품 확인').
+# 고시가 화장품이어도 라벨이 생활화학제품이면 화장품 위험물 예외를 적용하지 않는다 (예: 디퓨저 4류 알코올류 → 판매불가)
+LIVING_CHEM_RE = wl.mark_re("living_chem_marks")
+# 상품명으로 위험물 검수에 넣는 품목 (예: 자동차 보수용 붓펜. 서예·캘리그라피 붓펜은 대상 아님)
+NAME_DG_RULES = wl.name_rules("name_dg_items")
 
 
 # '냉장 보관을 권장' → 조건부(보관방법 공문 요청). '여름철·장기 보관 시 냉장' → 냉장 보관으로 봄(등록불가) (업무 확인)
@@ -891,6 +906,45 @@ STORAGE_RECOMMEND_RE = re.compile(r"냉장\s*보관\s*(을|를)?\s*(권장|추�
 STORAGE_SEASON_RE = re.compile(r"(여름철|하절기|더운\s*(날씨|날|계절)|무더위|장기\s*보관)[^.\n]{0,20}?(냉장|냉동)")
 # 쌀·잡곡 공식 보관방법 배너의 고정 문구 (배너 안의 '냉장 보관을 권장', '여름철 … 냉장 또는 냉동'은 위 규칙에서 뺀다)
 GRAIN_BANNER_RE = re.compile(r"보관\s*방법을\s*확인하세요[\s\S]{0,200}?밀폐\s*가능한\s*용기|밀폐\s*가능한\s*용기에\s*옮겨\s*보관")
+# 곡물이 원료인 가공식품 이름: 이 말이 상품명에 있으면 '찹쌀·현미·보리' 같은 곡물 단어가 있어도 쌀·잡곡이 아니다
+GRAIN_PROCESSED_RE = wl.grain_processed_re()
+
+
+def name_dg_item(name):
+    """상품명으로 정하는 위험물 품목 → (품목, 찾은 글자) 또는 None (rules/word_lists.json 'name_dg_items')."""
+    for item, rx, _ in NAME_DG_RULES:
+        m = rx.search(str(name or ""))
+        if m:
+            return item, m.group(0)
+    return None
+
+
+def grain_processed(name):
+    """상품명에 곡물 가공식품 이름이 있으면 그 말 (없으면 '')."""
+    m = GRAIN_PROCESSED_RE.search(str(name or ""))
+    return m.group(0).strip() if m else ""
+
+
+# ---- 실온과 냉장이 섞인 보관 문장: AI가 정해진 보기 중 하나를 고르고, 판정은 규칙 파일(storage_ai)의 표가 정한다 ----
+# 표현('냉장 권장', '냉장하면 더 좋음', '여름철 냉장' …)을 하나씩 정규식에 더하는 방식은 새 표현이 나올 때마다 다시 틀렸다.
+STORAGE_LABELS = wl.storage_labels()
+ROOM_WORD_RE, COLD_ANY_RE = wl.storage_mixed_res()
+# 냉장 말이 모두 '냉장 보관하지 마세요' 같은 금지문이면 섞인 문장으로 보지 않는다 (AI를 부르지 않고 기존 규칙대로)
+_COLD_FORBID_RE = re.compile(r"(냉장|냉동)\s*(실|고)?\s*(에|에서)?\s*(보관|보존|넣)?\s*(하지|금지|불가|마시|마세요|피해|삼가|하면\s*안|않)")
+STORAGE_AI_PROMPT = """상품의 보관방법 문장입니다. 이 상품을 어떻게 보관하라는 것인지 아래 보기 중 하나를 골라 JSON 하나만 답하세요.
+상품 종류: {ptype}
+보관 문장: {text}
+보기:
+{labels}
+{{"label": "보기 이름 하나", "quote": "판단 근거가 된 보관 문장 원문 구절 (고치지 말고 그대로 옮겨 쓰기)"}}"""
+
+
+def storage_mixed(text):
+    """실온 말과 (금지문이 아닌) 냉장·냉동 말이 한 문장 묶음에 같이 있는가."""
+    t = str(text or "")
+    return bool(ROOM_WORD_RE.search(t) and COLD_ANY_RE.search(_COLD_FORBID_RE.sub(" ", t)))
+
+
 # 냉찜질팩·아이스팩은 냉동실에 얼리는 것이 사용법이지 보관방법이 아니다 (비식품)
 COLD_PACK_RE = re.compile(r"냉찜질|아이스\s*팩|아이스팩|쿨\s*팩|얼음\s*팩|냉각\s*팩|보냉\s*팩|아이스\s*젤|냉온\s*찜질")
 STORAGE_ALT_RE = re.compile(r"(냉장|냉동)[^.\n]{0,8}?(또는|혹은|이나|거나)[^.\n]{0,4}?(실온|상온)[^.\n]{0,6}|(실온|상온)[^.\n]{0,8}?(또는|혹은|이나|거나)[^.\n]{0,4}?(냉장|냉동)[^.\n]{0,6}")
@@ -932,7 +986,10 @@ def storage_not_rule(text):
     t = str(text or "")
     if COLD_WORD_RE.search(t) and SHIPPING_RE.search(t) and not STORAGE_WORD_RE.search(t):
         return "배송 안내 문구"
-    if AVOID_TEMP_RE.search(t) and not re.search(r"(냉장|냉동)\s*(보관|보존|유통)(?!\s*(하지|금지|마시|마세요))", t):
+    # '고온다습한 곳과 직사광선을 피하여 건조한 곳에 보관'은 실온 보관 지시다. 숫자 온도·저온·영하를 피하라는 문장만 뺀다
+    # (수정 57은 '고온(30℃ 이상)·저온(0℃ 이하)을 피하여'의 숫자를 냉장 온도로 읽던 문제. 결과표: 건강기능식품 보관방법 미확인)
+    if AVOID_TEMP_RE.search(t) and AVOID_REAL_TEMP_RE.search(t) \
+            and not re.search(r"(냉장|냉동)\s*(보관|보존|유통)(?!\s*(하지|금지|마시|마세요))", t):
         return "피해야 할 온도 문구"
     if not COLD_WORD_RE.search(t):
         return ""
@@ -1184,13 +1241,53 @@ def _image_labels(s3_data):
     return out
 
 
+IMG_SRC_RE = re.compile(r"<img[^>]+src=[\"']?([^\"' >]+)", re.I)
+
+
 def _sdp_paths(s3_data):
+    """상세 이미지 경로 전부: 블록마다 모든 IMAGE 항목 + 글(HTML) 블록 안의 <img>.
+    기존 엔진은 블록마다 첫 번째 항목만 봐서, 한 블록에 이미지가 여러 장이거나 HTML 안에 있으면
+    그 이미지(표시사항 이미지 등)를 분석하지도, 빠졌다고 알리지도 않았다 (결과표: 건강기능식품 표시사항 누락)."""
     out = []
     for c in s3_data.get("contents") or []:
-        det = (c or {}).get("contentDetails") or [{}]
-        if det and det[0].get("detailType") == "IMAGE" and det[0].get("content"):
-            out.append(det[0]["content"])
+        for d in (c or {}).get("contentDetails") or []:
+            if not isinstance(d, dict):
+                continue
+            body = d.get("content")
+            if str(d.get("detailType") or "").upper() == "IMAGE" and body:
+                out.append(str(body))
+            elif isinstance(body, str) and "<img" in body.lower():
+                out += ["https:" + u if u.startswith("//") else u for u in IMG_SRC_RE.findall(body)]
+    return list(dict.fromkeys(p for p in out if p.strip()))
+
+
+def _sdp_texts(s3_data):
+    """상세 내용 중 글(TEXT·HTML) 항목 전부 (블록의 두 번째 이후 항목 포함)."""
+    out = []
+    for c in (s3_data or {}).get("contents") or []:
+        for d in (c or {}).get("contentDetails") or [] if isinstance(c, dict) else []:
+            if isinstance(d, dict) and str(d.get("detailType") or "").upper() != "IMAGE" and d.get("content"):
+                out.append(str(d["content"]))
     return out
+
+
+def _vision_input(s3_data):
+    """기존 엔진의 이미지 분석에 넘길 상품 자료: 첫 번째 항목만 보는 기존 엔진도 모든 상세 이미지를 보도록
+    빠진 이미지를 이미지 블록으로 덧붙인 사본 (원본은 그대로)."""
+    if not isinstance(s3_data, dict):
+        return s3_data
+    first = set()
+    for c in s3_data.get("contents") or []:
+        det = (c or {}).get("contentDetails") or [{}]
+        if det and isinstance(det[0], dict) and det[0].get("detailType") == "IMAGE" and det[0].get("content"):
+            first.add(det[0]["content"])
+    extra = [p for p in _sdp_paths(s3_data) if p not in first]
+    if not extra:
+        return s3_data
+    copy = dict(s3_data)
+    copy["contents"] = list(s3_data.get("contents") or []) + [
+        {"contentDetails": [{"detailType": "IMAGE", "content": p}]} for p in extra]
+    return copy
 
 
 def _tail(p):
@@ -1247,6 +1344,7 @@ class Legacy:
         self.tf_dir = os.path.join(cache_dir, "tf")
         self.word_dir = os.path.join(cache_dir, "words")
         self.lang_dir = os.path.join(cache_dir, "lang")
+        self.storage_ai_dir = os.path.join(cache_dir, "storage_ai")
         self.doc_ask = self._doc_ask_llm  # 테스트에서 바꿔 끼울 수 있다
         self._s3_memo = {}
         self.timing = {}
@@ -1506,6 +1604,41 @@ class Legacy:
             json.dump(ans, f, ensure_ascii=False)
         return ans
 
+    def storage_ai(self, text, ptype=""):
+        """실온과 냉장이 섞인 보관 문장을 AI가 보기 중 하나로 분류한다 → {"label","quote","verdict","why"} 또는 None(호출 못 함).
+        보기 밖의 답, 원문에 없는 근거 구절은 'unclear'(사람 확인)로 바꾼다. 결과는 문장·보기 표가 같으면 다시 묻지 않는다."""
+        text = str(text or "")[:600]
+        labels = "\n".join(f"- {k}: {why}" for k, (why, _) in STORAGE_LABELS.items())
+        key = hashlib.md5(f"{ptype}\n{text}\n{labels}".encode("utf-8")).hexdigest()
+        p = os.path.join(self.storage_ai_dir, key + ".json")
+        ans = None
+        try:
+            with open(p, encoding="utf-8") as f:
+                ans = json.load(f)
+        except (OSError, ValueError):
+            pass
+        if ans is None:
+            if not self.allow_api:
+                return None
+            try:
+                raw = _parse_vision({"result": self.md_ask(STORAGE_AI_PROMPT.format(ptype=ptype or "-", text=text, labels=labels)) or ""})
+            except Exception as e:
+                MON.record(f"LLM(보관방법 분류): {type(e).__name__}")
+                return None
+            if not isinstance(raw, dict) or not raw.get("label"):
+                MON.record("LLM(보관방법 분류): 답 형식 틀림")
+                return None
+            ans = {"label": str(raw.get("label")).strip(), "quote": str(raw.get("quote") or "")[:120]}
+            os.makedirs(self.storage_ai_dir, exist_ok=True)
+            with open(p, "w", encoding="utf-8") as f:
+                json.dump(ans, f, ensure_ascii=False)
+        label, quote, why = ans["label"], ans["quote"], ""
+        if label not in STORAGE_LABELS:
+            label, why = "unclear", f"보기에 없는 답 '{ans['label'][:20]}'"
+        elif label != "unclear" and not (quote.strip() and quote_in(quote, text)):
+            label, why = "unclear", "근거 구절이 원문에 없음"
+        return {"label": label, "quote": quote, "verdict": STORAGE_LABELS[label][1], "why": why or STORAGE_LABELS[label][0]}
+
     def lang_answer(self, name, text):
         """상세의 상품 설명·표시사항이 외국어로만 되어 있는지 AI에게 묻는다. {"kind","quote"} 또는 None.
 
@@ -1675,7 +1808,7 @@ class Legacy:
             try:
                 if loaded.get(v):
                     if not one_image:  # 장 단위 함수가 없는 엔진이면 예전처럼 상품 단위로 읽는다
-                        self.vision.get_vision_for_viid(v, loaded[v])
+                        self.vision.get_vision_for_viid(v, _vision_input(loaded[v]))
                     self.parse_docs(v, loaded[v], tries=retries + 1, wait=wait)
                     self._docs_tried.add(str(v))
             except Exception:
@@ -1753,7 +1886,7 @@ class Legacy:
         # 2. 이미지
         paths = _image_paths(s3_data)
         if self.allow_api:
-            vision_data = self.vision.get_vision_for_viid(viid, s3_data)
+            vision_data = self.vision.get_vision_for_viid(viid, _vision_input(s3_data))
         else:
             vision_data = self.vision.load_vision_for_viid(viid)
         vision_data = [v for v in (vision_data or []) if isinstance(v, dict)]
@@ -1815,6 +1948,11 @@ class Legacy:
                 if any(w in item for w in FRAGRANCE_ITEMS):
                     categories[i] = ("DG/TG", f"dg_match:{item}")
                     notes["cosmetic_fragrance"] = f"화장품 고시이지만 향 제품({item})이라 위험물 검수"
+        # 상품 파악 AI가 위험물 품목을 고르지 못했어도 자동차 보수용 붓펜은 위험물 검수 (부록: 차량용 붓펜 4류 1석유류)
+        hit = name_dg_item(name)
+        if hit and not any(c[0] in ("DG/TG", "DG/TG_DROP", "_dg_approve") or str(c[0]).startswith("_dg_") for c in categories):
+            categories.append(("DG/TG", f"dg_match:{hit[0]}"))
+            notes["dg_name"] = f"상품명의 '{hit[1][:20]}' → 위험물 검수 품목 '{hit[0]}'"
         # 사용법·금지문·개봉 후 문구로만 붙은 냉장냉동 분류는 뺀다 (예: '냉동실에 넣으면 더 재미있게')
         cold_dropped = []
         for c in list(categories):
@@ -1826,8 +1964,7 @@ class Legacy:
         if cold_dropped:
             notes["storage_ignored"] = "보관방법으로 보지 않음: " + "; ".join(cold_dropped)
         # AI가 '효능 문구'라고 든 인용이 실제 상품 글자에 없으면 오인광고 근거로 쓰지 않는다
-        plain = " ".join(str((c.get("contentDetails") or [{}])[0].get("content") or "") for c in s3_data.get("contents") or []
-                         if isinstance(c, dict) and (c.get("contentDetails") or [{}])[0].get("detailType") != "IMAGE")
+        plain = " ".join(_sdp_texts(s3_data))
         source_text = f"{name} {notices} {tags} {vision_text} {plain}"
         for c in list(categories):
             why = str(c[1])
@@ -1836,6 +1973,15 @@ class Legacy:
                 if quote.strip() and not quote_in(quote, source_text):
                     categories.remove(c)
                     notes["ml_quote"] = f"AI가 든 효능 문구가 상품 글자에 없어 제외: {quote[:30]}"
+        # '찹쌀 약과', '쌀과자', '현미 누룽지'처럼 곡물이 원료인 가공식품은 쌀·잡곡이 아니다.
+        # 기존 엔진은 상품명에 곡물 단어만 있으면 쌀·잡곡(냉장냉동 대상·도정일자 검사)으로 분류한다
+        processed = grain_processed(f"{name} {s3_data.get('product_name') or ''}")
+        if processed:
+            drop = [c for c in categories if str(c[1]).startswith(("grain:", "grain_date"))]
+            for c in drop:
+                categories.remove(c)
+            if drop:
+                notes["grain_note"] = f"'{processed}' 가공식품 → 곡물 단어가 있어도 쌀·잡곡으로 보지 않음"
         # 고시 보관 항목·이미지 보관 문구에 온도(15℃ 이하)나 '찬 곳'이 있으면 냉장냉동 검수 대상으로 넣는다
         temp_texts = [str(n.get("content") or "") for n in s3_data.get("notices") or []
                       if isinstance(n, dict) and "보관" in str(n.get("noticeCategoryDetailName") or "")]
@@ -1857,8 +2003,13 @@ class Legacy:
             mark = len(fails)
             src = self.storage.extract_storage_sources(viid, s3_data, vision_data, self.doc_parse,
                                                        understanding.get("product_type", ""))
+            # 실온과 냉장이 섞인 문장은 '피해야 할 온도'·'냉장 금지' 규칙으로 버리지 않고 AI 분류에 넘긴다
+            # (예: '고온다습한 곳을 피해 실온 보관 … 냉장(5℃ 이하) 보관하면 더 좋음'이 온도 회피 문장으로 버려져 보관방법 확인 불가)
+            mixed_dropped = []
             for k, v in list((src or {}).items()):
                 why = storage_not_rule((v or {}).get("text")) if isinstance(v, dict) else ""
+                if why in ("피해야 할 온도 문구", "냉장·냉동 금지 문구") and storage_mixed(v.get("text")) and understanding.get("is_food", True):
+                    mixed_dropped.append(str(v.get("text")))
                 main = storage_before_open(v.get("text")) if why == "개봉 후·조리 후 문구" else ""
                 if main:
                     # '실온보관 / 개봉후 냉장보관' → 개봉 전 보관방법(실온)으로 본다 (가이드: 개봉 후 냉장은 등록가능)
@@ -1907,6 +2058,26 @@ class Legacy:
                     storage_comparison = dict(storage_comparison, final_class="CONDITIONAL", final_text=recommend,
                                               final_source=f"{storage_comparison.get('final_source', '')} → 냉장 권장은 조건부")
                     notes["storage_recommend"] = f"'{recommend}' → 냉장 '권장'은 조건부(보관방법 공문 확인)"
+            def apply_storage_ai(cands, comp, source_hint=""):
+                """섞인 보관 문장을 AI 분류로 판정한다. 판정이 HOLD면 failed['storage']에 이유를 남긴다."""
+                ans = self.storage_ai(" / ".join(cands), understanding.get("product_type", ""))
+                if not ans:
+                    return comp
+                v, q = ans["verdict"], ans["quote"] or cands[0][:60]
+                notes["storage_ai"] = f"보관 문장 AI 분류: {ans['label']} ({ans['why'][:40]}) '{q[:40]}' → {v}"
+                if v in ("APPROVE", "CONDITIONAL", "DROP"):
+                    return dict(comp or {}, final_class=v, final_text=q,
+                                final_source=f"{source_hint or (comp or {}).get('final_source', '')} → 보관 문장 AI 분류({ans['label']})")
+                if v == "HOLD":
+                    failed["storage"] = f"보관 문장이 애매함 (AI 분류: {ans['label']}, {ans['why'][:30]})"
+                return comp
+
+            # 실온과 냉장이 섞인 보관 문장은 AI가 정해진 보기 중 하나를 고른다. 이어 쓴 문구·여름철·권장 규칙에 이미 걸린 문장은 그 규칙대로
+            mixed = list(dict.fromkeys([t for t in texts if storage_mixed(t)] + mixed_dropped))
+            if mixed and not (season or recommend or alt) and understanding.get("is_food", True) \
+                    and isinstance(storage_comparison, dict) and storage_comparison.get("final_class") \
+                    and "고시단독" not in str(storage_comparison.get("final_source") or ""):
+                storage_comparison = apply_storage_ai(mixed, storage_comparison, "" if texts else "이미지 보관 문장")
             # 가이드: 보관방법은 대표·추가 이미지, 상세페이지(SDP), 라벨에서 본다. 기존 엔진은 상세페이지의 글(이미지가 아닌 설명)을
             # 보지 않아, 거기에 '실온 보관'이 있어도 '확인 불가 → 서류 요청'이 됐다. 이미지·서류에서 못 찾았을 때만 상세 글에서 찾는다
             sc = (storage_comparison or {}).get("final_class")
@@ -1914,7 +2085,10 @@ class Legacy:
                 sent = storage_sentence(plain)
                 if storage_not_rule(sent) == "개봉 후·조리 후 문구":
                     sent = storage_before_open(sent)
-                if sent and not storage_not_rule(sent):
+                if sent and not storage_not_rule(sent) and storage_mixed(sent) and understanding.get("is_food", True) \
+                        and not (STORAGE_ALT_RE.search(sent) or STORAGE_SEASON_RE.search(sent) or STORAGE_RECOMMEND_RE.search(sent)):
+                    storage_comparison = apply_storage_ai([sent], storage_comparison, "SDP 상세 설명 글")
+                elif sent and not storage_not_rule(sent):
                     cls, txt = self.storage.classify_storage_text(sent, understanding.get("product_type", ""))
                     if cls in ("APPROVE", "DROP", "CONDITIONAL"):
                         storage_comparison = dict(storage_comparison, final_class=cls, final_text=txt,
@@ -1957,11 +2131,18 @@ class Legacy:
         # 상세페이지(상세 이미지 글자·상세 글)나 셀러 제출 서류에 '의약외품' 표시가 있어야 위험물에서 뺀다.
         # 고시·상품명만으로는 빼지 않는다 (업무 기준). 손소독제·소독제·살균제는 의약외품이어도 DG 검수.
         sdp_text = " ".join(_texts(p) for p in (_parse_vision(v) for v in vision_data or []) if p)
-        sdp_text += " " + " ".join(str((c.get("contentDetails") or [{}])[0].get("content") or "")
-                                   for c in s3_data.get("contents") or [] if isinstance(c, dict)
-                                   and (c.get("contentDetails") or [{}])[0].get("detailType") != "IMAGE")
+        sdp_text += " " + " ".join(_sdp_texts(s3_data))
         doc_text = " ".join(" ".join(str(p.get(k) or "") for k in ("doc_type", "summary", "product_name")) + " "
                             + " ".join(str(x) for x in p.get("key_findings") or []) for p in good)
+        # 라벨 먼저: 고시·AI가 화장품이라 위험물에서 뺐어도 라벨(상세·제출 서류)이 생활화학제품이면 위험물 검수로 되돌린다
+        living = LIVING_CHEM_RE.search(sdp_text) or LIVING_CHEM_RE.search(doc_text)
+        if living:
+            for i, c in enumerate(list(categories)):
+                if c[0] == "_dg_exempt" and str(c[1]).startswith("화장품DG제외:"):
+                    item = str(c[1]).split("|", 1)[-1].split("→")[0].strip()
+                    categories[i] = ("DG/TG", f"dg_match:{item}")
+                    src = "상세페이지" if LIVING_CHEM_RE.search(sdp_text) else "제출 서류"
+                    notes["cosmetic_label"] = f"고시·상품 파악은 화장품이지만 {src} 라벨에 '{living.group(1)}' 표시 → 라벨 기준으로 위험물 검수 ({item})"
         quasi_src = "상세페이지" if QUASI_DRUG_RE.search(sdp_text) else "제출 서류" if QUASI_DRUG_RE.search(doc_text) else ""
         if quasi_src:
             for i, c in enumerate(list(categories)):
@@ -2092,7 +2273,9 @@ class Legacy:
         # 주재료 원산지를 확인해야 하는 식품 (석류, 커피, 피스타치오 등)
         main_item = next((w for w in MAIN_ORIGIN_ITEMS if w in env["name"]), "") if ctx.get("is_food") else ""
         # 원재료 줄에 적힌 'OO산'도 원산지 표기로 본다 (예: '석류착즙액 40%(튀르키예산)'). 주재료가 있으면 그 원료 옆의 표기만
-        ing_origins = ingredient_origins(blob, main_item)
+        # 상세의 글(HTML 표 등)에 적힌 원재료 줄도 본다 (예: 상세 하단 '원재료 및 함량' 표가 이미지가 아니라 글인 경우)
+        _sdp_plain = re.sub(r"<[^>]+>", " ", " ".join(_sdp_texts(env["s3"])))
+        ing_origins = ingredient_origins(f"{blob} {_sdp_plain}", main_item)
         if ing_origins and any(w in o for o in ing_origins for w in SANCTIONED) and not doc_origins:
             sanction_hit = True
         known_origins = [o for o in [origin] + label_origins + doc_origins + ing_origins
@@ -2275,8 +2458,7 @@ class Legacy:
                 return None, failed["product"]
             s3 = env["s3"]
             contents = [c for c in s3.get("contents") or [] if isinstance(c, dict)]
-            texts = [str((c.get("contentDetails") or [{}])[0].get("content") or "") for c in contents
-                     if (c.get("contentDetails") or [{}])[0].get("detailType") != "IMAGE"]
+            texts = _sdp_texts(s3)
             all_text = env["vision_text"] + " " + " ".join(texts)
             hangul = len(HANGUL_RE.findall(all_text))
             phrases = foreign_phrases([str(t) for v in env["vision"] for t in (v.get("texts") if isinstance(v.get("texts"), list) else [v.get("texts") or ""])] + texts)
@@ -2584,7 +2766,7 @@ class Legacy:
         def grain_variable_info():
             if ctx["has_variable_info"]:
                 return "날짜노출", ""
-            is_grain = any(w in f"{env['name']} {env['tags']}" for w in self.grain_words)
+            is_grain = any(w in f"{env['name']} {env['tags']}" for w in self.grain_words) and not grain_processed(env["name"])
             if is_grain and not vision_ok:
                 return None, failed["vision"]
             return "해당없음", ""

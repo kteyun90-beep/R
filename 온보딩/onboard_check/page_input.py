@@ -20,7 +20,7 @@ from __future__ import annotations
 import re
 
 from .doc_rules import LICENSE_PHRASE_RE, find_license
-from .legacy_bridge import CF_RULEOUT_RE, FIRE_WORD_RE, foreign_phrases, foreign_described, NOTICE_MIN_HANGUL, storage_temp_rule, SDP_MIN_HANGUL, notice_hangul, DISINFECT_WORDS, FOREIGN_RE, NOT_DEVICE_RE, QUASI_DRUG_RE, FRAGRANCE_ITEMS, TARGET_GATES, dgtg_lookup, storage_not_rule, component_watch, always_device, md_item_hits, md_item_status, md_item_words, md_mislead_words, parse_md_answer, pet_status, watch_text
+from .legacy_bridge import CF_RULEOUT_RE, FIRE_WORD_RE, foreign_phrases, foreign_described, NOTICE_MIN_HANGUL, storage_temp_rule, SDP_MIN_HANGUL, notice_hangul, DISINFECT_WORDS, FOREIGN_RE, NOT_DEVICE_RE, QUASI_DRUG_RE, FRAGRANCE_ITEMS, TARGET_GATES, dgtg_lookup, storage_not_rule, component_watch, always_device, grain_processed, md_item_hits, md_item_status, md_item_words, md_mislead_words, parse_md_answer, pet_status, watch_text
 from .legacy_bridge import (CANCEL_RE, GIFT_WORDS, HANGUL_RE, HAZARD_RE, ORIGIN_RE,
                             PLEDGE_BLOCK_WORDS, SANCTIONED, load_out_of_scope, oos_key, oos_status)
 
@@ -181,7 +181,7 @@ def build(page: dict) -> dict:
     put("storage_class", cls, vision_why + " (냉장/냉동 표기를 놓쳤을 수 있음)")
     put("nonfood_storage_class", {"DROP": "등록불가", "CONDITIONAL": "조건부", "APPROVE": "등록가능",
                                   "UNKNOWN": "조건부" if pet_edible else "등록가능"}.get(cls), vision_why)
-    grain = any(w in name for w in GRAIN_WORDS)
+    grain = any(w in name for w in GRAIN_WORDS) and not grain_processed(name)
     put("grain_variable_info", *neg("날짜노출", GRAIN_DATE_RE.search(img), "해당없음", vision_why if grain else ""))
 
     # 꽃불류

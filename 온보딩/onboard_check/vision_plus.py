@@ -10,6 +10,12 @@
      <캐시>/image_fp/mismatch.jsonl 에 남긴다 → 이미지 판독 확인 화면에서 먼저 볼 것
      (이미지가 실제로 바뀌었거나, AI가 둘 중 하나를 잘못 읽은 것)
 
+5. 실패 원인 기록: 기존 엔진은 이미지를 못 받거나 분석이 실패하면 말없이 건너뛴다 (상세 10장 중 3장만 분석되는 원인).
+   실패한 이미지와 원인(다운로드 시간 초과, HTTP 오류, 모델 오류 등)을 <캐시>/image_fp/fail.jsonl 에 남긴다
+6. 형식 맞추기: 파일 앞부분으로 실제 형식을 보고 모델에 알려 준다. GIF·BMP처럼 모델이 못 여는 형식은 PNG로 바꿔 보낸다
+   (기존 엔진은 PNG가 아니면 모두 JPEG로 보냄)
+7. 다운로드가 실패하면 기다리는 시간을 늘려(45초) 다시 받는다 (긴 상세 이미지는 파일이 커서 15초 안에 못 받기도 함)
+
 AI 호출: 긴 이미지만 조각 수만큼 늘어난다. 나머지는 기존과 같다.
 OpenCV(cv2)가 없으면 3·4의 지문은 건너뛰고 1·2만 적용한다.
 되돌리기: legacy 명령에 --vision-classic
@@ -19,6 +25,7 @@ import json
 import os
 import threading
 import time
+import urllib.request
 
 try:
     import cv2
@@ -37,6 +44,60 @@ MAX_TILES = 8
 NEAR_BITS = 5         # 이미지 지문(64비트) 차이가 이 이하면 '거의 같은 이미지'
 JOIN_KEYS = {"storage", "processing", "summary", "not_medical_quote", "gas_text"}
 EMPTY = {"", "none", "unclear", "null", "없음"}
+
+
+# ---------------------------------------------------------------- 형식
+MODEL_TYPES = {"image/png", "image/jpeg", "image/webp"}
+SLOW_TIMEOUT = 45
+
+
+def sniff_mime(b):
+    """파일 앞부분으로 실제 이미지 형식. 모르면 ''."""
+    b = b or b""
+    if b.startswith(b"\x89PNG"):
+        return "image/png"
+    if b.startswith(b"\xff\xd8"):
+        return "image/jpeg"
+    if b[:4] == b"RIFF" and b[8:12] == b"WEBP":
+        return "image/webp"
+    if b[:6] in (b"GIF87a", b"GIF89a"):
+        return "image/gif"
+    if b.startswith(b"BM"):
+        return "image/bmp"
+    return ""
+
+
+def to_model_image(b, mime="image/jpeg"):
+    """(내용, 형식): 모델이 여는 형식이면 그대로(형식만 바로잡음), 아니면 PNG로 바꿔서. 못 바꾸면 원래 것."""
+    real = sniff_mime(b)
+    if real in MODEL_TYPES:
+        return b, real
+    if not real:
+        return b, mime
+    try:  # GIF는 첫 장면만
+        from PIL import Image
+        import io
+        im = Image.open(io.BytesIO(b))
+        im.seek(0)
+        out = io.BytesIO()
+        im.convert("RGB").save(out, "PNG")
+        return out.getvalue(), "image/png"
+    except Exception:
+        pass
+    if cv2 is not None:
+        try:
+            img = cv2.imdecode(np.frombuffer(b, np.uint8), cv2.IMREAD_COLOR)
+            ok, buf = cv2.imencode(".png", img) if img is not None else (False, None)
+            if ok:
+                return buf.tobytes(), "image/png"
+        except Exception:
+            pass
+    return b, real
+
+
+def short_error(e):
+    msg = " ".join(str(e or "").split())[:80]
+    return type(e).__name__ + (f" ({msg})" if msg else "")
 
 
 # ---------------------------------------------------------------- 조각 나누기·합치기
@@ -160,7 +221,8 @@ class VisionPlus:
         self.lock = threading.Lock()
         self.index = []      # [{sha, dhash, hash, viid, ans}]
         self.pending = {}    # 답 글자 → (sha, dhash)
-        self.stats = {"재사용": 0, "잘라읽음": 0, "다시시도": 0, "엇갈림": 0}
+        self.stats = {"재사용": 0, "잘라읽음": 0, "다시시도": 0, "엇갈림": 0, "형식변환": 0, "실패": 0}
+        self.last_error = ""
         self._load_index()
 
     # -- 저장
@@ -212,14 +274,34 @@ class VisionPlus:
                 text = self.ask(prompt, img_bytes, mime, as_json)
                 if text and text.strip() and (not as_json or parse_answer({"result": text}) is not None):
                     return text
-            except Exception:
-                pass
+                self.last_error = "빈 답" if not (text and text.strip()) else "답 형식 오류"
+            except Exception as e:
+                self.last_error = short_error(e)
             if i < len(self.waits):
                 self.stats["다시시도"] += 1
                 self.sleep(self.waits[i])
         return None
 
     # -- 기존 함수 대신 쓰는 것들
+    def fail(self, stage, cdn_path, why):
+        self.stats["실패"] += 1
+        tail = (str(cdn_path or "").rsplit("/", 1)[-1] if stage == "다운로드" else str(cdn_path or ""))[:80]
+        self._append("fail.jsonl", {"stage": stage, "file": tail, "hash": hashlib.md5(str(cdn_path).encode()).hexdigest(),
+                                    "why": why, "at": time.strftime("%Y-%m-%d %H:%M:%S")})
+
+    def _slow_fetch(self, cdn_path):
+        """기존 엔진과 같은 주소로, 기다리는 시간만 늘려 받는다 → (내용, 실패 원인)."""
+        base = getattr(self.vision, "CDN_BASE", "") or ""
+        url = cdn_path if str(cdn_path).startswith("http") else base + str(cdn_path)
+        if not url.startswith("http"):
+            return None, "이미지 주소를 만들 수 없음"
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+            with urllib.request.urlopen(req, timeout=SLOW_TIMEOUT) as resp:
+                return resp.read(), ""
+        except Exception as e:
+            return None, short_error(e)
+
     def download(self, orig):
         def wrapper(cdn_path, *a, **k):
             for i in range(len(self.waits) + 1):
@@ -229,10 +311,18 @@ class VisionPlus:
                 if i < len(self.waits):
                     self.stats["다시시도"] += 1
                     self.sleep(self.waits[i])
+            out, why = self._slow_fetch(cdn_path)
+            if out:
+                return out
+            self.fail("다운로드", cdn_path, why or "실패")
             return None
         return wrapper
 
     def analyze(self, image_bytes, mime_type="image/jpeg"):
+        fixed, real = to_model_image(image_bytes, mime_type)
+        if fixed is not image_bytes:
+            self.stats["형식변환"] += 1
+        image_bytes, mime_type = fixed, real
         sha, dh = fingerprint(image_bytes)
         raw = self._saved_answer(sha)
         if raw:
@@ -250,6 +340,7 @@ class VisionPlus:
             else:
                 raw = self._ask_retry(prompt, image_bytes, mime_type, True)
             if not raw:
+                self.fail("분석", f"내용 {sha[:12]} {mime_type} {len(image_bytes) // 1024}KB", self.last_error or "실패")
                 return None
             os.makedirs(self.dir, exist_ok=True)
             with open(os.path.join(self.dir, sha + ".json"), "w", encoding="utf-8") as f:

@@ -10,6 +10,9 @@
     (report는 local/golden.json 기준과 자동 비교해 엑셀에 '변화' 열과 '지난 결과와 비교' 시트를 넣는다. --save-base로 기준 갱신)
     python -m onboard_check golden local/results.jsonl            (기준과 비교. 기준이 없으면 지금 결과를 기준으로 저장)
     python -m onboard_check golden local/results.jsonl --save     (비교한 뒤 지금 결과를 새 기준으로 저장)
+    python -m onboard_check score --init                          (작업자 판정으로 정답 파일 local/정답.csv 틀 만들기)
+    python -m onboard_check score local/results.jsonl --label "수정 88"   (확인된 정답으로 채점, 지난번 대비 오르내림)
+    python -m onboard_check words                                 (단어 목록 rules/word_lists.json 검사)
 """
 from __future__ import annotations
 
@@ -127,6 +130,49 @@ def _golden(a):
     if a.save:
         rg.save(a.base, now)
         print(f"지금 결과를 새 기준으로 저장 → {a.base}")
+
+
+def _score(a):
+    from . import report as rp
+    from . import score as sc
+    if a.init:
+        n, added = sc.init(a.truth, rp.load_workers(a.workers), rp.load_jsonl(a.products))
+        print(f"정답 파일 {n}줄 (새로 {added}줄) → {a.truth}")
+        print("엑셀로 열어 정답을 확인·고치고 '확인' 칸에 이름이나 날짜를 적으세요. '확인'이 빈 줄은 채점하지 않습니다.")
+        return
+    if not a.results:
+        sys.exit("엔진 결과 파일을 주세요 (예: local/results.jsonl). 정답 파일 틀을 만들려면 --init")
+    results = rp.load_jsonl(a.results)
+    if not results:
+        sys.exit("엔진 결과가 비어 있습니다")
+    truth = sc.load_truth(a.truth)
+    if not truth:
+        sys.exit(f"정답 파일이 없거나 비어 있습니다: {a.truth} (먼저 --init)")
+    rep = sc.score(results, truth)
+    last = os.path.splitext(a.history)[0] + "_직전.json"
+    print(sc.summary_text(rep, sc.last_history(a.history), sc.load_items(last)))
+    if rep["n"] and a.out:
+        k = sc.write_wrong(a.out, rep)
+        print(f"틀린·보류 상품 {k}건 → {a.out}")
+    if rep["n"] and not a.no_record:
+        sc.append_history(a.history, rep, a.label)
+        sc.save_items(last, rep)
+        print(f"점수 기록 → {a.history}")
+
+
+def _words(a):
+    from . import word_lists as wl
+    problems = wl.check()
+    if problems:
+        for x in problems:
+            print("문제:", x)
+        sys.exit(1)
+    d = wl.data()
+    print(f"단어 목록 정상 → {wl.PATH}")
+    for k, v in d.items():
+        if isinstance(v, dict):
+            n = len(v.get("words") or v.get("rows") or v.get("labels") or [])
+            print(f"  {k}: {n}개 — {str(v.get('_설명', ''))[:60]}")
 
 
 def _write(path, text):
@@ -258,6 +304,8 @@ def _legacy(a):
         st = leg.vplus.stats
         print(f"이미지 분석 보강: 긴 이미지 잘라 읽음 {st['잘라읽음']}장, 같은 파일 재사용 {st['재사용']}장, 다시 시도 {st['다시시도']}회, "
               f"비슷한 이미지와 답이 다름 {st['엇갈림']}건" + (" → imgcheck 화면에서 먼저 확인" if st["엇갈림"] else ""))
+        print(f"  형식 바꿔 보냄(GIF 등) {st['형식변환']}장, 끝내 못 읽은 이미지 {st['실패']}장"
+              + (" → 원인은 <캐시>/image_fp/fail.jsonl" if st["실패"] else ""))
     cost = leg.cost_summary()
     if cost:
         print("AI 호출 비용 (기존 엔진 기록, 이번 실행분): " + json.dumps(cost, ensure_ascii=False)[:300])
@@ -302,6 +350,19 @@ def main(argv=None):
     c.add_argument("--save", action="store_true", help="비교한 뒤 지금 결과를 새 기준으로 저장")
     c.add_argument("-o", "--out", default="local/golden_diff.csv")
     c.set_defaults(fn=_golden)
+    c = sub.add_parser("score", help="확인된 정답(local/정답.csv)으로 엔진을 채점하고, 지난번보다 오르내렸는지 보여준다")
+    c.add_argument("results", nargs="?", help="엔진 결과 (예: local/results.jsonl)")
+    c.add_argument("--truth", default="local/정답.csv", help="확인된 정답 파일")
+    c.add_argument("--init", action="store_true", help="작업자 판정으로 정답 파일 틀을 만든다 (이미 있으면 새 상품만 덧붙임)")
+    c.add_argument("--workers", default="local/workers.csv")
+    c.add_argument("--products", default="local/products.jsonl")
+    c.add_argument("--label", default="", help="기록에 남길 표시 (예: '수정 88')")
+    c.add_argument("--history", default="local/점수기록.csv")
+    c.add_argument("--no-record", action="store_true", help="점수 기록에 남기지 않음 (시험 삼아 볼 때)")
+    c.add_argument("-o", "--out", default="local/점수_틀린상품.csv")
+    c.set_defaults(fn=_score)
+    c = sub.add_parser("words", help="단어 목록 파일(rules/word_lists.json)을 검사하고 목록별 개수를 보여준다")
+    c.set_defaults(fn=_words)
     k = sub.add_parser("convert", help="사이퍼 트리를 규칙 JSON으로 변환하고 구멍을 찾는다")
     k.add_argument("cypher")
     k.add_argument("-o", "--out", default="local/rules.json")

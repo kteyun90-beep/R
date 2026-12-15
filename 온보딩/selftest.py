@@ -1026,6 +1026,136 @@ check("67 오인 문구 자리·유사 품목 추가",
       and lb.md_mislead_words("여드름 아토피 피부", extra=lb.md_item_words(lb.md_item_hits("블랙헤드 흡입기"))) == ["여드름", "아토피"]
       and lb.md_mislead_words("여드름 피부용 클렌저") == [])
 
+# 68. 곡물이 원료인 가공식품(찹쌀 약과 등)은 쌀·잡곡이 아님
+check("68 곡물 가공식품은 쌀·잡곡 아님",
+      lb.grain_processed("수제 찹쌀 약과 선물세트") == "약과" and lb.grain_processed("쌀국수 10인분")
+      and not lb.grain_processed("국산 찹쌀 4kg") and not lb.grain_processed("떡쌀 10kg") and not lb.grain_processed("찹쌀가루 1kg")
+      and not lb.grain_processed("유기농 현미 10kg 앞면 포장"))
+
+# 69. 이미지 실패 원인 기록, 형식 바로잡기 (기존 엔진은 실패한 이미지를 말없이 건너뜀)
+import base64 as _b64, tempfile as _tf69
+_d69 = _tf69.mkdtemp()
+_fv69 = _types.SimpleNamespace(VISION_PROMPT="JSON", CDN_BASE="", _download_cdn_image=lambda p: None,
+                               _analyze_image=None, _analyze_image_with_prompt=None, _save_vision_cache=lambda *a, **k: "h")
+def _bad_ask(prompt, b, mime, as_json):
+    raise RuntimeError("429 Resource exhausted")
+_p69 = _vp.VisionPlus(_fv69, _d69, ask=_bad_ask, tiles=False, sleep=lambda s: None).install()
+_dl = _fv69._download_cdn_image("detail/abc.jpg")
+_an = _fv69._analyze_image(_b64.b64decode("iVBORw0KGgo=") + b"x" * 20, "image/jpeg")
+_fails = [json.loads(x) for x in open(os.path.join(_d69, "image_fp", "fail.jsonl"), encoding="utf-8")]
+_gif = _b64.b64decode("R0lGODlhAQABAIAAAP///wAAACwAAAAAAQABAAACAkQBADs=")
+check("69 이미지 실패 원인·형식",
+      _dl is None and _an is None and [f["stage"] for f in _fails] == ["다운로드", "분석"]
+      and _fails[0]["file"] == "abc.jpg" and "429" in _fails[1]["why"] and "image/png" in _fails[1]["file"]
+      and _p69.stats["실패"] == 2 and _vp.sniff_mime(_gif) == "image/gif"
+      and _vp.to_model_image(b"\xff\xd8abc", "image/png")[1] == "image/jpeg")
+
+# 70. '고온다습한 곳과 직사광선을 피하여 건조한 곳에 보관'은 보관 지시 (피해야 할 온도 문구로 빼지 않음)
+check("70 고온다습 회피 문장은 보관 지시",
+      lb.storage_not_rule("고온다습한 곳과 직사광선을 피하여 습기가 적고 건조한 곳에 보관하십시오.") == ""
+      and lb.storage_not_rule("고온을 피해 서늘한 곳에 보관") == ""
+      and lb.storage_not_rule("직사광선, 고온(30℃ 이상) 및 저온(0℃ 이하)을 피하여 보관하십시오") == "피해야 할 온도 문구"
+      and lb.storage_not_rule("영하의 장소는 피해 주세요") == "피해야 할 온도 문구")
+
+# 71. 상세 블록의 두 번째 이후 이미지·HTML 안 이미지도 분석 대상 (기존 엔진은 블록마다 첫 번째만)
+_s71 = {"images": [{"cdnPath": "a/main.jpg"}],
+        "contents": [{"contentDetails": [{"detailType": "IMAGE", "content": "d/1.jpg"}, {"detailType": "IMAGE", "content": "d/label.jpg"}]},
+                     {"contentDetails": [{"detailType": "TEXT", "content": "소개"}, {"detailType": "HTML", "content": '<p>표시사항</p><img src="//x.y/d/2.jpg">'}]}]}
+_vi71 = lb._vision_input(_s71)
+check("71 상세 블록의 모든 이미지",
+      lb._sdp_paths(_s71) == ["d/1.jpg", "d/label.jpg", "https://x.y/d/2.jpg"]
+      and lb._image_paths(_s71) == ["a/main.jpg", "d/1.jpg", "d/label.jpg", "https://x.y/d/2.jpg"]
+      and [c["contentDetails"][0]["content"] for c in _vi71["contents"][2:]] == ["d/label.jpg", "https://x.y/d/2.jpg"]
+      and len(_s71["contents"]) == 2 and lb._vision_input({"contents": []}) == {"contents": []}
+      and "표시사항" in " ".join(lb._sdp_texts(_s71)))
+
+# 72. 원재료 줄의 '나라 이름 + 비율' 원산지 (커피 블렌드), 제재국가도 같은 방식으로
+check("72 나라 이름+비율 원산지",
+      lb.ingredient_origins("커피원두 100% (콜롬비아 50%, 에티오피아 25%, 브라질 25%)", "원두") == ["콜롬비아", "에티오피아", "브라질"]
+      and lb.ingredient_origins("원두 100%(쿠바 100%)", "원두") == ["쿠바"]
+      and lb.ingredient_origins("원두의 깊은 풍미 인도네시아 만델링", "원두") == []
+      and lb.ingredient_origins("구연산 2%, 엽산 1%") == [])
+
+# 73. 라벨 먼저(생활화학제품 표시면 화장품 위험물 예외 취소), 자동차 보수용 붓펜만 위험물 검수
+R = lb.LIVING_CHEM_RE
+class P:  # 상품명 품목 규칙(name_dg_items)으로 확인
+    @staticmethod
+    def search(n):
+        return lb.name_dg_item(n)
+check("73 라벨 생활화학제품·자동차 붓펜",
+      bool(R.search("안전확인대상생활화학제품 신고번호 제HB21-12-3456호")) and not R.search("본 제품은 생활화학제품이 아닙니다")
+      and bool(P.search("자동차 컬러 붓펜 흠집 제거")) and bool(P.search("붓펜 차량용 터치업 페인트"))
+      and not P.search("캘리그라피 붓펜 12색 세트") and not P.search("서예 붓펜 중필") and not P.search("카키 붓펜 세트")
+      and lb.dgtg_lookup("붓펜", "자동차 붓펜", "")["kind"] == "DG")
+
+# 74. 단어 목록 파일: 형식 검사, 단어 추가가 바로 반영됨, 목록이 없으면 조용히 넘어가지 않고 오류
+import copy as _copy
+from onboard_check import word_lists as _wl
+_d = _copy.deepcopy(_wl.data())
+_d["name_dg_items"]["rows"].append({"품목": "시험품목", "words": ["시험 단어"], "with": ["자동차"]})
+_d2 = _copy.deepcopy(_d); del _d2["sanctioned"]
+try:
+    _wl.words("sanctioned", _d2); _missing_raises = False
+except _wl.WordListError:
+    _missing_raises = True
+check("74 단어 목록 파일",
+      _wl.check() == [] and any(i == "시험품목" and rx.search("자동차 시험단어") for i, rx, _ in _wl.name_rules("name_dg_items", _d))
+      and _missing_raises and bool(_wl.mark_re("living_chem_marks").search("안전확인 대상")))
+
+# 75. 확인된 정답으로 채점: 확인 칸이 빈 줄·기준 없음은 빼고, 놓침·과잉·보류를 나눠 세고, 지난번 대비 새로 틀린 상품을 보여준다
+import tempfile as _tf
+from onboard_check import score as _sc
+_dir = _tf.mkdtemp()
+_truth = os.path.join(_dir, "정답.csv")
+_sc.init(_truth, {"1": {"verdict": "REJECT"}, "2": {"verdict": "APPROVE"}, "3": {"verdict": "DROP"}, "4": {"verdict": "APPROVE"},
+                  "5": {"verdict": "REJECT"}, "6": {"verdict": "APPROVE"}})
+_rows = _sc.load_truth(_truth)
+for _r in _rows:
+    _r["확인"] = "" if _r["id"] == "6" else "검토자"
+    if _r["id"] == "5":
+        _r["구분"] = "기준 없음"
+    if _r["id"] == "4":
+        _r["정답"], _r["구분"], _r["유형정답"] = "반려", "작업자 오류", "DG=REJECT"
+_res = {"1": {"final": "APPROVE", "checks": []}, "2": {"final": "REJECT", "checks": []}, "3": {"final": "HOLD", "checks": []},
+        "4": {"final": "REJECT", "checks": [{"check": "DG_ROOT", "verdict": "REJECT"}]}, "5": {"final": "APPROVE", "checks": []}}
+_rep = _sc.score(_res, _rows)
+_hist = os.path.join(_dir, "점수기록.csv")
+_sc.append_history(_hist, _rep, "전")
+_prev_items = dict(_rep["items"])
+_res2 = dict(_res, **{"1": {"final": "REJECT", "checks": []}, "4": {"final": "APPROVE", "checks": [{"check": "DG_ROOT", "verdict": "NA"}]}})
+_rep2 = _sc.score(_res2, _rows)
+_txt = _sc.summary_text(_rep2, _sc.last_history(_hist), _prev_items)
+check("75 확인된 정답 채점",
+      _rep["n"] == 4 and _rep["per"]["놓침"] == 1 and _rep["per"]["과잉"] == 1 and _rep["per"]["보류"] == 1 and _rep["per"]["맞음"] == 1
+      and _rep["skipped"]["확인 안 됨"] == 1 and _rep["skipped"]["기준 없음"] == 1 and _rep["by_type"]["DG"]["맞음"] == 1
+      and _rep2["by_type"]["DG"]["놓침"] == 1 and "새로 틀림: 1건" in _txt and "새로 맞음: 1건" in _txt and "대비 +0.0%p" in _txt,
+      _txt)
+
+# 76. 실온과 냉장이 섞인 보관 문장만 AI 분류. 판정은 규칙 파일 표, 보기 밖 답·원문에 없는 근거는 사람 확인, 결과 저장
+_PRO = "직사광선 및 고온다습한 곳을 피해 서늘하고 통풍이 잘 되는 실온에 보관하십시오. 본 제품은 생유산균 제품이므로 냉장(5℃ 이하)보관 하고 섭취하시면 더욱 좋습니다."
+with tempfile.TemporaryDirectory() as d:
+    _leg = lb.Legacy(os.path.join(HERE, "tests", "fake_engine"), d, allow_api=True)
+    _asked = []
+    _answers = iter(['{"label": "room_cold_recommended", "quote": "냉장(5℃ 이하)보관 하고 섭취하시면 더욱 좋습니다"}',
+                     '{"label": "cold_required", "quote": "냉장 필수라고 지어낸 말"}',
+                     '{"label": "아무거나", "quote": ""}'])
+    _leg.md_ask = lambda prompt: (_asked.append(prompt), next(_answers))[1]
+    _a1 = _leg.storage_ai(_PRO, "건강기능식품")
+    _a1b = _leg.storage_ai(_PRO, "건강기능식품")  # 저장된 결과
+    _a2 = _leg.storage_ai("실온 보관. 냉장 보관 가능", "과자")
+    _a3 = _leg.storage_ai("상온 보관, 냉동 시 해동 후 섭취", "빵")
+    _noapi = lb.Legacy(os.path.join(HERE, "tests", "fake_engine"), os.path.join(d, "x"), allow_api=False)
+    _a4 = _noapi.storage_ai("실온 보관. 냉장 보관 가능", "과자")
+check("76 섞인 보관 문장 AI 분류",
+      lb.storage_mixed(_PRO) and lb.storage_not_rule(_PRO) == "피해야 할 온도 문구"  # 규칙만으로는 버려지던 문장 → AI로 넘김
+      and not lb.storage_mixed("실온 보관. 냉장 보관하지 마세요") and not lb.storage_mixed("냉장 보관")
+      and not lb.storage_mixed("직사광선을 피해 실온 보관")
+      and _a1["verdict"] == "CONDITIONAL" and _a1b == _a1 and len(_asked) == 3
+      and _a2["label"] == "unclear" and _a2["verdict"] == "HOLD" and "원문에 없음" in _a2["why"]
+      and _a3["label"] == "unclear" and "보기에 없는 답" in _a3["why"] and _a4 is None
+      and "room_cold_recommended" in _asked[0] and "건강기능식품" in _asked[0],
+      (_a1, _a2, _a3, len(_asked)))
+
 print()
 print(f"{'실패 ' + str(len(fails)) + '건: ' + ', '.join(fails) if fails else '전부 통과'}")
 sys.exit(1 if fails else 0)

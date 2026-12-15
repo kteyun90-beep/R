@@ -118,7 +118,7 @@ def summarize(result, product=None):
                   for c in result.get("checks") or [] if c.get("exempt")]
         on = [c.get("name") for c in result.get("checks") or [] if c.get("verdict") not in ("NA", None)]
         parts = exempt or ["대상 유형 모두 통과: " + ", ".join(on) if on else "대상 유형 없음"]
-    for k in ("sdp_note", "md_note", "hpg_note", "tf_note", "sc_note", "ml_quote", "storage_alt", "storage_season", "storage_recommend", "md_scope", "ml_where", "doc_note", "gate_note", "word_note", "md_hint", "ghs_where"):
+    for k in ("sdp_note", "md_note", "hpg_note", "tf_note", "sc_note", "ml_quote", "storage_alt", "storage_season", "storage_recommend", "storage_ai", "md_scope", "ml_where", "grain_note", "cosmetic_label", "dg_name", "doc_note", "gate_note", "word_note", "md_hint", "ghs_where"):
         note = ((product or {}).get("legacy") or {}).get(k)
         if note:
             parts.extend(note if isinstance(note, list) else [note])
