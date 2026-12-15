@@ -96,6 +96,30 @@ def legacy_reasons(product):
     return out
 
 
+# 판정 메모: 왜 그렇게 판단했는지 엔진이 남긴 설명 (예: '상세 한글 230자로 한글 설명이 충분함 → 통과').
+# 결과 파일(results.jsonl)의 'notes', 결과표의 '판정 메모' 열, why 명령에 나온다
+NOTE_KEYS = ("sdp_note", "md_note", "hpg_note", "tf_note", "sc_note", "ml_quote", "storage_alt", "storage_season", "storage_recommend",
+             "storage_ai", "storage_temp", "storage_ignored", "storage_sdp_text", "md_scope", "ml_where", "grain_note", "cosmetic_label",
+             "cosmetic_fragrance", "quasi_drug", "dg_name", "dgtg", "sc_origin_ing", "doc_note", "gate_note", "word_note", "md_hint",
+             "ghs_where")
+
+
+def product_notes(product) -> list:
+    leg = (product or {}).get("legacy") or {}
+    out = []
+    for k in NOTE_KEYS:
+        note = leg.get(k)
+        if note:
+            out.extend(str(x) for x in (note if isinstance(note, list) else [note]))
+    return list(dict.fromkeys(out))
+
+
+def missing_sources(product) -> str:
+    """못 구한 자료 (이미지 분석 안 됨, 서류 판독 실패 등). 보류 이유를 찾을 때 본다."""
+    fs = (product or {}).get("failed_sources") or {}
+    return " / ".join(f"{v}" for v in fs.values() if v)
+
+
 def summarize(result, product=None):
     """(판정 이유, 대상 근거). 이유는 최종 판정과 같은 등급의 항목을 먼저, 사람 확인 항목을 다음에 적는다."""
     final = result.get("final", "")
@@ -118,10 +142,6 @@ def summarize(result, product=None):
                   for c in result.get("checks") or [] if c.get("exempt")]
         on = [c.get("name") for c in result.get("checks") or [] if c.get("verdict") not in ("NA", None)]
         parts = exempt or ["대상 유형 모두 통과: " + ", ".join(on) if on else "대상 유형 없음"]
-    for k in ("sdp_note", "md_note", "hpg_note", "tf_note", "sc_note", "ml_quote", "storage_alt", "storage_season", "storage_recommend", "storage_ai", "md_scope", "ml_where", "grain_note", "cosmetic_label", "dg_name", "doc_note", "gate_note", "word_note", "md_hint", "ghs_where"):
-        note = ((product or {}).get("legacy") or {}).get(k)
-        if note:
-            parts.extend(note if isinstance(note, list) else [note])
     reason = _cut(" / ".join(dict.fromkeys(parts)), MAX_ALL)
 
     leg = legacy_reasons(product or {})
@@ -169,8 +189,10 @@ def build_rows(results, products=None, workers=None):
         reason, basis = summarize(r, p)
         w = workers.get(pid) or {}
         wv = str(w.get("verdict") or "").upper()
+        notes = r.get("notes") if isinstance(r.get("notes"), list) else product_notes(p)
         row = {"VIID": pid, "상품명": (p.get("text") or {}).get("name", ""), "새엔진": r.get("final", ""),
-               "판정 이유": reason, "대상 근거": basis}
+               "판정 이유": reason, "판정 메모": _cut(" / ".join(notes), MAX_ALL),
+               "못 읽은 자료": _cut(r.get("missing") or missing_sources(p), 300), "대상 근거": basis}
         row.update({cid: by.get(cid, "") for cid in check_ids})
         lv = (p.get("legacy") or {}).get("verdict")
         lverdict, lreason = (str(lv[0]).upper(), _cut(lv[1] if len(lv) > 1 else "", 120)) if isinstance(lv, list) and lv else ("", str(lv or ""))
@@ -179,7 +201,7 @@ def build_rows(results, products=None, workers=None):
                     "기존 엔진": lverdict, "기존 엔진 사유": lreason,
                     "기존 일치": ("O" if wv == lverdict else "X") if wv and lverdict else ""})
         rows.append(row)
-    fields = (["VIID", "상품명", "새엔진", "판정 이유", "대상 근거"] + check_ids
+    fields = (["VIID", "상품명", "새엔진", "판정 이유", "판정 메모", "못 읽은 자료", "대상 근거"] + check_ids
               + ["작업자", "작업자 사유", "일치", "기존 엔진", "기존 엔진 사유", "기존 일치"])
     return fields, rows
 

@@ -1,0 +1,653 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>제품 온보딩 검수 · 자료 공유 보드</title>
+<style>
+  :root{
+    --bg:#f6f7f9;--panel:#fff;--line:#e3e6ea;--text:#1d232b;--muted:#6a7380;
+    --accent:#2f6fde;--accent-weak:#e8f0fd;--warn:#c4401f;--warn-weak:#fdecea;--ok:#1f8a4c;--ok-weak:#e6f5ec;
+    --g1:#7a4fd0;--g2:#1f8a8a;--g3:#b0741a;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;font-family:-apple-system,"Segoe UI","Malgun Gothic","Apple SD Gothic Neo",sans-serif;background:var(--bg);color:var(--text);font-size:14px;line-height:1.5}
+  header{display:flex;gap:16px;justify-content:space-between;align-items:flex-start;padding:18px 24px 10px;flex-wrap:wrap}
+  h1{font-size:19px;margin:0 0 4px}
+  .sub{margin:0;color:var(--muted);max-width:720px}
+  .actions{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+  button,select,input[type=text]{font:inherit}
+  button{border:1px solid var(--line);background:var(--panel);border-radius:7px;padding:6px 12px;cursor:pointer;color:var(--text)}
+  button:hover{border-color:#c5cbd3}
+  button.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+  button.danger{color:var(--warn)}
+  select{border:1px solid var(--line);border-radius:7px;padding:6px 8px;background:var(--panel)}
+  details.howto{margin:0 24px 10px;background:var(--panel);border:1px solid var(--line);border-radius:9px;padding:8px 14px}
+  details.howto summary{cursor:pointer;font-weight:600}
+  details.howto ol{margin:8px 0;padding-left:20px}
+  .progress{margin:0 24px 14px;display:flex;align-items:center;gap:10px}
+  .progress .track{flex:1;height:8px;background:var(--line);border-radius:8px;overflow:hidden}
+  .progress .fill{height:100%;background:var(--ok);width:0;transition:width .3s}
+  .progress span{color:var(--muted);font-size:13px;white-space:nowrap}
+  main{display:grid;grid-template-columns:repeat(4,minmax(240px,1fr));gap:14px;padding:0 24px 30px;overflow-x:auto}
+  .col{background:#eceef2;border-radius:10px;padding:10px;min-height:300px;display:flex;flex-direction:column}
+  .col.over{outline:2px dashed var(--accent);outline-offset:-2px}
+  .col h2{font-size:14px;margin:2px 4px 2px;display:flex;justify-content:space-between}
+  .col h2 .n{color:var(--muted);font-weight:400}
+  .col .hint{font-size:12px;color:var(--muted);margin:0 4px 8px}
+  .cards{display:flex;flex-direction:column;gap:8px;flex:1}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:9px 10px;cursor:pointer;border-left:4px solid var(--gc,#999)}
+  .card:hover{box-shadow:0 1px 4px rgba(0,0,0,.08)}
+  .card.dragging{opacity:.4}
+  .card .t{font-weight:600;margin-bottom:4px}
+  .card .meta{display:flex;gap:6px;flex-wrap:wrap;font-size:12px;color:var(--muted)}
+  .tag{border-radius:10px;padding:0 7px;background:#f0f1f4}
+  .tag.warn{background:var(--warn-weak);color:var(--warn)}
+  .tag.ok{background:var(--ok-weak);color:var(--ok)}
+  .tag.fill{background:var(--accent-weak);color:var(--accent)}
+  dialog{border:none;border-radius:12px;padding:0;width:min(880px,94vw);max-height:92vh;box-shadow:0 10px 40px rgba(0,0,0,.25)}
+  dialog::backdrop{background:rgba(20,25,35,.4)}
+  .dlg{padding:18px 20px;display:flex;flex-direction:column;gap:12px;max-height:92vh;overflow:auto}
+  .dlg h3{margin:0;font-size:16px}
+  .row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+  .row label{font-size:13px;color:var(--muted)}
+  .titleIn{flex:1;min-width:240px;border:1px solid var(--line);border-radius:7px;padding:7px 9px;font-size:15px;font-weight:600}
+  .need{background:var(--accent-weak);border-radius:8px;padding:10px 12px;white-space:pre-wrap;font-size:13px}
+  textarea{width:100%;min-height:300px;border:1px solid var(--line);border-radius:8px;padding:10px;font-family:Consolas,"D2Coding",monospace;font-size:13px;line-height:1.55;resize:vertical}
+  textarea.small{min-height:70px;font-family:inherit}
+  .warnbox{background:var(--warn-weak);color:var(--warn);border-radius:8px;padding:9px 12px;font-size:13px}
+  .warnbox ul{margin:4px 0 0;padding-left:18px}
+  .okbox{background:var(--ok-weak);color:var(--ok);border-radius:8px;padding:8px 12px;font-size:13px}
+  .att{display:flex;flex-direction:column;gap:4px}
+  .att .item{display:flex;justify-content:space-between;align-items:center;border:1px solid var(--line);border-radius:6px;padding:4px 8px;font-size:13px}
+  .att .item .note{color:var(--muted);font-size:12px}
+  .foot{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;border-top:1px solid var(--line);padding-top:12px}
+  .muted{color:var(--muted);font-size:12px}
+  @media (max-width:900px){main{grid-template-columns:repeat(4,260px)}}
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>제품 온보딩 검수 · 자료 공유 보드</h1>
+    <p class="sub">카드마다 제가 필요한 자료가 적혀 있습니다. 카드를 열어 채우고, 다 쓴 카드는 '공유 완료'로 옮긴 뒤 <b>내보내기</b>로 파일을 만들어 전달해 주세요. 내용은 이 브라우저에만 저장되고 어디로도 전송되지 않습니다.</p>
+  </div>
+  <div class="actions">
+    <select id="groupFilter" title="묶음 필터"></select>
+    <button id="addBtn">+ 카드</button>
+    <button id="settingsBtn">가릴 단어 설정</button>
+    <button id="importBtn">가져오기</button>
+    <input type="file" id="importFile" accept=".json" hidden>
+    <button id="exportBtn" class="primary">내보내기</button>
+  </div>
+</header>
+
+<details class="howto">
+  <summary>사용법과 전달 방법</summary>
+  <ol>
+    <li>이 파일을 회사 랩탑에 복사해 브라우저로 엽니다. 설치나 인터넷이 필요 없습니다.</li>
+    <li>카드를 눌러 <b>템플릿 넣기</b> → 빈칸을 채웁니다. 매뉴얼 원문이 있으면 그대로 붙여 넣어도 됩니다. 엑셀은 CSV로 저장해서 첨부하세요.</li>
+    <li>모르는 항목은 비워 두거나 "모름"이라고 적으면 됩니다. 제가 가정을 세우고 표시해 두겠습니다.</li>
+    <li>사람 이름, 연락처, 내부 주소, 계정 ID, 회사명 같은 건 빨간 경고로 표시됩니다. <b>가리기</b>를 누르면 [EMAIL] 같은 자리표시로 바뀝니다. 회사명이나 내부 시스템명은 <b>가릴 단어 설정</b>에 넣어 두세요.</li>
+    <li>실제 작업자 판정 결과 전체는 랩탑에 두고, 여기엔 <b>형식과 몇 줄 샘플</b>만 넣어 주세요. 전체 비교는 랩탑에서 돌리는 스크립트로 하겠습니다.</li>
+    <li><b>내보내기</b>로 받은 JSON 파일을 이 PC의 <code>온보딩/inbox/</code> 폴더에 넣어 주세요(git에 올라가지 않는 폴더). 일부만 먼저 보내도 됩니다.</li>
+  </ol>
+</details>
+
+<div class="progress"><div class="track"><div class="fill" id="bar"></div></div><span id="progText"></span></div>
+<main id="board"></main>
+
+<dialog id="editor"><div class="dlg" id="editorBody"></div></dialog>
+
+<dialog id="settings"><div class="dlg">
+  <h3>가릴 단어 설정</h3>
+  <p class="muted" style="margin:0">회사명, 내부 시스템명, 팀명, 사람 이름처럼 밖으로 나가면 안 되는 단어를 한 줄에 하나씩 적어 주세요. 카드 내용에서 찾아 경고하고, 가리기를 누르면 [가림]으로 바뀝니다. 이 목록은 내보내기에 포함되지 않습니다.</p>
+  <textarea id="bannedIn" class="small" style="min-height:160px"></textarea>
+  <div class="foot"><span></span><div class="row"><button id="settingsCancel">취소</button><button class="primary" id="settingsSave">저장</button></div></div>
+</div></dialog>
+
+<dialog id="exportDlg"><div class="dlg" id="exportBody"></div></dialog>
+
+<script>
+const KEY = 'onboarding-board-v1';
+const SKEY = 'onboarding-board-settings-v1';
+const COLS = [
+  {id:'todo', name:'요청됨', hint:'제가 필요한 자료'},
+  {id:'doing', name:'작성 중', hint:'채우는 중'},
+  {id:'done', name:'공유 완료', hint:'다 채웠으면 여기로'},
+  {id:'applied', name:'반영됨', hint:'모듈에 반영 끝 (제가 옮김)'}
+];
+const GROUPS = [
+  {name:'판정 규칙', color:'var(--g1)'},
+  {name:'입력·정답 데이터', color:'var(--g2)'},
+  {name:'인프라·환경', color:'var(--g3)'}
+];
+const groupColor = g => (GROUPS.find(x => x.name === g) || {color:'#999'}).color;
+
+/* ---------- 초기 카드 ---------- */
+const TYPE_TEMPLATE = `## 유형 이름:
+## 근거 법령/조항:
+## 한 줄 정의:
+
+## 검사 대상 (어떤 상황, 어떤 제품군일 때 이 유형을 보나):
+-
+## 제외 대상:
+-
+
+## 모니터링 절차 (매뉴얼 단계 그대로):
+1.
+2.
+
+## 위반 판정 기준 (이런 표현, 이런 조건이면 위반):
+-
+## 정상으로 봐야 하는 경우 / 자주 헷갈리는 경우:
+-
+## 판정 보류 (사람이 꼭 봐야 하는 경우):
+-
+
+## 위반 시 작업자가 남기는 사유 문구 예시:
+-
+
+## 확인에 쓰는 사이트 (이름과 용도만, 외부/내부 구분):
+- [외부]
+- [내부]
+
+## 예시 제품 (가려서):
+- 위반 예:
+- 정상 예:
+`;
+const TYPE_NEED = `이 유형 하나에 대한 모니터링 매뉴얼이 필요합니다.
+· 언제(어떤 상황, 어떤 제품군) 이 유형을 검사하는지
+· 무엇을 보고 위반으로 판정하는지, 헷갈리는 경우는 어떻게 보는지
+· 작업자가 반려할 때 남기는 사유 문구
+· 확인에 쓰는 외부/내부 사이트
+매뉴얼 원문을 통째로 붙여 넣어도 됩니다. 템플릿은 정리용입니다.`;
+
+function seedCards(){
+  const c = [];
+  for (let i = 1; i <= 6; i++) c.push({title:`위반 유형 ${i}`, group:'판정 규칙', need:TYPE_NEED, template:TYPE_TEMPLATE});
+  c.push({title:'상황·제품군 → 검사 유형 매핑', group:'판정 규칙',
+    need:'어떤 제품, 어떤 상황이면 6가지 중 무엇을 검사하는지 한 표로 보고 싶습니다. 위 유형 카드에 흩어진 내용을 모은 것이라 생각하면 됩니다. 제품군 분류 기준(카테고리 코드 등)이 있으면 같이 주세요.',
+    template:`## 제품군/상황 분류 기준 (무엇으로 나누나: 카테고리, 원재료, 판매 형태 등):
+
+## 매핑 표
+| 제품군 또는 상황 | 검사할 유형 (번호) | 비고 |
+|---|---|---|
+|  |  |  |
+
+## 모든 제품에 공통으로 검사하는 유형:
+`});
+  c.push({title:'중복 저촉 처리와 결과 보여주는 방식', group:'판정 규칙',
+    need:'여러 유형에 동시에 걸릴 때 어떻게 처리하는지, 그리고 "이 내용 때문에 안 된다"를 어떤 모양으로 보여줘야 하는지 필요합니다. 지금 작업자가 쓰는 반려 화면이나 양식이 있으면 형태만 알려 주세요.',
+    template:`## 여러 유형에 걸리면:
+- 모두 나열? 우선순위가 있나? (있으면 순서)
+- 하나라도 걸리면 반려? 일부는 수정 요청?
+
+## 결과에 반드시 들어갈 것 (체크/수정):
+- [ ] 판정 (반려 / 수정 요청 / 통과 / 보류)
+- [ ] 걸린 유형 전부
+- [ ] 유형마다 문제 된 문구나 이미지 위치
+- [ ] 근거 법령·매뉴얼 조항
+- [ ] 수정 방법 안내
+- [ ] 기타:
+
+## 결과를 받는 사람 (작업자 / 판매자 / 둘 다):
+## 원하는 출력 형태 (화면 / 엑셀 / 메시지 / API 응답 등):
+## 지금 쓰는 반려 사유 예시 (가려서):
+`});
+  c.push({title:'온보딩 제품 입력 데이터 형식', group:'입력·정답 데이터',
+    need:'검사 대상 제품 정보가 어떤 필드로 들어오는지 필요합니다. 필드 목록과 가린 샘플 3~5개면 충분합니다. 이미지(상세페이지, 표시사항 사진 등)를 봐야 하는지도 알려 주세요.',
+    template:`## 데이터가 어디서 오나 (내부 시스템 이름은 가명으로):
+## 형식 (엑셀 / CSV / JSON / 화면에서 복사 등):
+
+## 필드 목록
+| 필드명 | 설명 | 예시 | 검사에 쓰임? |
+|---|---|---|---|
+|  |  |  |  |
+
+## 이미지
+- 이미지도 검사 대상인가:
+- 어떤 이미지 (대표, 상세, 표시사항 등):
+- 받는 방식 (URL / 파일):
+
+## 샘플 3~5개 (가려서, CSV로 첨부해도 됨):
+`});
+  c.push({title:'작업자 판정 결과(정답셋) 형식', group:'입력·정답 데이터',
+    need:'자동 판정과 비교할 실제 작업자 결과의 형식이 필요합니다. 전체 데이터는 랩탑에 두고, 컬럼 설명과 몇 줄 샘플만 주세요. 비교 스크립트는 랩탑에서 돌도록 만들겠습니다.',
+    template:`## 파일 형식과 대략 건수:
+## 컬럼
+| 컬럼명 | 설명 | 값 예시 |
+|---|---|---|
+| 제품 ID |  |  |
+| 판정 |  | 반려/통과/... |
+| 걸린 유형 |  | 여러 개면 어떻게 적나 |
+| 사유 |  |  |
+|  |  |  |
+
+## 샘플 5~10행 (가려서):
+
+## 작업자끼리 판정이 갈리는 경우가 있나:
+`});
+  c.push({title:'비교 기준과 목표', group:'입력·정답 데이터',
+    need:'자동 결과와 작업자 결과를 무엇으로 "맞았다"고 볼지 정해야 합니다.',
+    template:`## 맞았다고 보는 기준 (해당하는 것 체크):
+- [ ] 통과/반려 판정만 같으면
+- [ ] 걸린 유형 목록까지 같아야
+- [ ] 문제 된 문구까지 같아야
+
+## 더 피해야 하는 실수:
+- 위반을 놓치는 것 (놓침) / 정상을 반려하는 것 (과잉) 중:
+## 목표 수준 (예: 놓침 0건, 과잉 10% 이하):
+## 결과 리포트를 누가 보나:
+`});
+  c.push({title:'외부 Lambda: 접속할 외부 사이트', group:'인프라·환경',
+    need:'방화벽 밖 Lambda가 접속할 외부 사이트 목록이 필요합니다. 공개 사이트라면 주소도 괜찮습니다.',
+    template:`| 사이트 | 용도 (어느 유형 확인용) | API 있음? | 로그인 필요? | 호출량 (하루 대략) |
+|---|---|---|---|---|
+|  |  |  |  |  |
+
+## 외부 Lambda에서 내부로 결과를 넘기는 방법 (S3, 큐, API 등, 정해졌다면):
+`});
+  c.push({title:'내부 dev/prod: 사용할 내부 시스템', group:'인프라·환경',
+    need:'방화벽 안 dev/prod 환경에서 써야 하는 내부 시스템 목록이 필요합니다. 이름은 가명(예: 상품DB-A)으로 바꾸고 역할과 접근 방식만 적어 주세요. 주소는 넣지 마세요.',
+    template:`| 가명 | 역할 | 접근 방식 (API / DB / S3 / 화면) | 읽기/쓰기 | dev와 prod 차이 |
+|---|---|---|---|---|
+|  |  |  |  |  |
+
+## 데이터 흐름 (제품 접수 → 검사 → 결과 저장, 화살표로):
+`});
+  c.push({title:'Lambda 실행 조건', group:'인프라·환경',
+    need:'Lambda를 만들 때 지켜야 하는 조건이 필요합니다. 모르는 칸은 비워 두세요.',
+    template:`## 언어/런타임 (Python 버전 등):
+## 배포 방식 (콘솔 / SAM / CDK / Terraform / 사내 도구):
+## 패키지 크기, 레이어 제한:
+## 최대 실행 시간:
+## VPC, 프록시 설정:
+## 비밀값 보관 (Secrets Manager / Parameter Store 등):
+## LLM 사용 가능 여부 (Bedrock 등, 어떤 모델):
+## 실행 시작 방식 (S3 업로드 / API / 스케줄 / 큐):
+## 로그, 모니터링 요구사항:
+`});
+  c.push({title:'회사 랩탑 테스트 환경', group:'인프라·환경',
+    need:'비교 테스트를 랩탑에서만 할 수 있으니, 거기서 무엇이 되는지 알아야 합니다.',
+    template:`## OS:
+## Python 설치 여부와 버전:
+## pip 설치 가능? (사내 미러, 프록시):
+## 관리자 권한:
+## 인터넷 접속 범위:
+## Claude Code 등 AI 도구 사용 가능 여부:
+## 파일을 이 PC로 옮기는 방법:
+`});
+  c.push({title:'기존 표시사항 모듈과의 관계', group:'인프라·환경',
+    need:'이미 만든 표시사항 검사 모듈(법령 기준 표시사항 검사, 이미지 버전 비교)과 겹치는 부분이 있는지 알려 주세요.',
+    template:`## 6가지 중 표시사항 검사와 겹치는 유형:
+## 재사용하고 싶은 기능 (OCR, 법령 DB, 체크리스트 등):
+## 따로 두고 싶은 이유가 있다면:
+`});
+  c.push({key:'miss-cases', title:'기존 엔진 누락 사례', group:'입력·정답 데이터',
+    need:'기존 엔진(v9.7)이 놓친 사례가 가장 중요한 자료입니다. 작업자는 잡았는데 엔진이 통과시켰거나, 유형 하나만 잡고 나머지를 놓친 건을 5~10건 주세요. 제품 정보는 가리고, 어떤 유형이 빠졌는지와 엔진이 남긴 결과만 있으면 됩니다.',
+    template:`| 사례 | 작업자 판정 / 걸린 유형 | 엔진 판정 / 걸린 유형 | 빠진 유형 | 엔진 사유 문구 | 그때 폴백이 돌았나 |
+|---|---|---|---|---|---|
+| 1 |  |  |  |  |  |
+
+## 놓친 사례에서 공통으로 보이는 것:
+`});
+  c.push({key:'code-check', title:'기존 엔진 코드 확인 5가지', group:'인프라·환경',
+    need:'스펙만 보고 누락 원인을 추정했습니다(DESIGN.md 1장). 아래가 맞는지 코드에서 확인해 주세요. 예/아니오와 해당 부분 몇 줄이면 충분합니다.',
+    template:`1. verdict.py 최종 판정이 첫 번째로 걸린 곳에서 return 하나요? (if … return / elif 사슬)
+- 답:
+
+2. 분류 결과 카테고리가 제품당 하나인가요, 여러 개인가요?
+- 답:
+
+3. 면제(화장품·의약외품, contains_hazardous=false)로 빠진 제품은 결과에 사유가 남나요?
+- 답:
+
+4. dg_tg_match가 null이면 키워드·Vision 신호를 보지 않고 바로 비대상인가요?
+- 답:
+
+5. 수집 실패(쿠키·토큰 만료, Gemini 실패, KFI 타임아웃)로 폴백이 돈 건이 결과 파일에 표시되나요?
+- 답:
+`});
+  const now = Date.now();
+  return c.map((x, i) => ({id:'c' + (i + 1) + '-' + now.toString(36), status:'todo', content:'', attachments:[], confirmed:false, updatedAt:now, ...x}));
+}
+
+/* ---------- 저장 ---------- */
+const STORAGE_OK = (() => { try { localStorage.setItem('__t', '1'); localStorage.removeItem('__t'); return true; } catch(e){ return false; } })();
+let cards = load();
+let settings = loadSettings();
+function load(){
+  try {
+    const v = JSON.parse(localStorage.getItem(KEY));
+    if (Array.isArray(v)){
+      // 나중에 추가된 요청 카드를 이미 쓰던 보드에도 붙인다.
+      const have = new Set(v.map(c => c.key).filter(Boolean));
+      const added = seedCards().filter(c => c.key && !have.has(c.key));
+      return added.length ? v.concat(added) : v;
+    }
+  } catch(e){}
+  return seedCards();
+}
+function loadSettings(){
+  try { return JSON.parse(localStorage.getItem(SKEY)) || {banned:[]}; } catch(e){ return {banned:[]}; }
+}
+function save(){
+  if (!STORAGE_OK) return;
+  try { localStorage.setItem(KEY, JSON.stringify(cards)); }
+  catch(e){ alert('브라우저 저장 공간이 부족합니다. 큰 이미지 첨부를 빼거나, 내보내기로 파일을 받아 두세요.'); }
+}
+
+/* ---------- 민감 정보 검사 ---------- */
+const PATTERNS = [
+  {k:'EMAIL', label:'이메일', re:/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g},
+  {k:'PHONE', label:'전화번호', re:/\b0\d{1,2}-?\d{3,4}-?\d{4}\b/g},
+  {k:'RRN', label:'주민번호 형식', re:/\b\d{6}-[1-4]\d{6}\b/g},
+  {k:'IP', label:'사설 IP', re:/\b(?:10\.\d{1,3}|172\.(?:1[6-9]|2\d|3[01])|192\.168)\.\d{1,3}\.\d{1,3}\b/g},
+  {k:'AWSKEY', label:'AWS 액세스 키', re:/\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/g},
+  {k:'ARN', label:'AWS ARN', re:/arn:aws[\w-]*:[^\s|]+/g},
+  {k:'ACCOUNT', label:'AWS 계정 ID 형식(12자리)', re:/(?<!\d)\d{12}(?!\d)/g},
+  {k:'URL', label:'URL (내부 주소면 가리기)', re:/https?:\/\/[^\s)"'<>|]+/g}
+];
+const escRe = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+function bannedRe(){
+  const w = (settings.banned || []).map(s => s.trim()).filter(Boolean);
+  return w.length ? new RegExp(w.map(escRe).join('|'), 'gi') : null;
+}
+function scanText(text){
+  const out = [];
+  if (!text) return out;
+  for (const p of PATTERNS) for (const m of text.matchAll(p.re)) out.push({label:p.label, hit:m[0]});
+  const b = bannedRe();
+  if (b) for (const m of text.matchAll(b)) out.push({label:'가릴 단어', hit:m[0]});
+  return out;
+}
+function cardTexts(c){
+  return [c.title, c.content, ...(c.attachments || []).filter(a => a.text).map(a => a.text)].join('\n');
+}
+const scanCard = c => scanText(cardTexts(c));
+function maskText(text, skipUrl){
+  if (!text) return text;
+  for (const p of PATTERNS){
+    if (skipUrl && p.k === 'URL') continue;
+    text = text.replace(p.re, '[' + p.k + ']');
+  }
+  const b = bannedRe();
+  if (b) text = text.replace(b, '[가림]');
+  return text;
+}
+
+/* ---------- 렌더 ---------- */
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
+let filter = '';
+
+function renderFilter(){
+  $('#groupFilter').innerHTML = '<option value="">전체 묶음</option>' + GROUPS.map(g => `<option ${filter === g.name ? 'selected' : ''}>${esc(g.name)}</option>`).join('');
+}
+function render(){
+  const board = $('#board');
+  board.innerHTML = '';
+  for (const col of COLS){
+    const list = cards.filter(c => c.status === col.id && (!filter || c.group === filter));
+    const el = document.createElement('section');
+    el.className = 'col';
+    el.dataset.col = col.id;
+    el.innerHTML = `<h2>${esc(col.name)} <span class="n">${list.length}</span></h2><p class="hint">${esc(col.hint)}</p><div class="cards"></div>`;
+    const wrap = el.querySelector('.cards');
+    for (const c of list){
+      const warns = scanCard(c).length;
+      const d = document.createElement('div');
+      d.className = 'card';
+      d.draggable = true;
+      d.dataset.id = c.id;
+      d.style.setProperty('--gc', groupColor(c.group));
+      d.innerHTML = `<div class="t">${esc(c.title)}</div><div class="meta">
+        <span class="tag">${esc(c.group)}</span>
+        ${c.content.trim() ? '<span class="tag fill">작성됨</span>' : ''}
+        ${c.attachments.length ? `<span class="tag">첨부 ${c.attachments.length}</span>` : ''}
+        ${warns ? `<span class="tag warn">확인 ${warns}</span>` : ''}
+        ${c.confirmed ? '<span class="tag ok">가림 확인</span>' : ''}</div>`;
+      d.addEventListener('click', () => openEditor(c.id));
+      d.addEventListener('dragstart', e => { e.dataTransfer.setData('text/plain', c.id); d.classList.add('dragging'); });
+      d.addEventListener('dragend', () => d.classList.remove('dragging'));
+      wrap.appendChild(d);
+    }
+    el.addEventListener('dragover', e => { e.preventDefault(); el.classList.add('over'); });
+    el.addEventListener('dragleave', () => el.classList.remove('over'));
+    el.addEventListener('drop', e => {
+      e.preventDefault(); el.classList.remove('over');
+      const c = cards.find(x => x.id === e.dataTransfer.getData('text/plain'));
+      if (c && c.status !== col.id){ c.status = col.id; c.updatedAt = Date.now(); save(); render(); }
+    });
+    board.appendChild(el);
+  }
+  const total = cards.length;
+  const done = cards.filter(c => c.status === 'done' || c.status === 'applied').length;
+  $('#bar').style.width = total ? (done / total * 100) + '%' : '0';
+  $('#progText').textContent = `공유 완료 ${done} / ${total}`;
+}
+
+/* ---------- 카드 편집 ---------- */
+function openEditor(id){
+  const c = cards.find(x => x.id === id);
+  if (!c) return;
+  const body = $('#editorBody');
+  body.innerHTML = `
+    <div class="row"><input class="titleIn" id="eTitle" type="text" value="${esc(c.title)}"></div>
+    <div class="row">
+      <label>묶음</label><select id="eGroup">${GROUPS.map(g => `<option ${g.name === c.group ? 'selected' : ''}>${esc(g.name)}</option>`).join('')}</select>
+      <label>단계</label><select id="eStatus">${COLS.map(s => `<option value="${s.id}" ${s.id === c.status ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}</select>
+    </div>
+    <div>
+      <div class="row" style="justify-content:space-between;margin-bottom:4px"><b>요청 내용</b><button id="eNeedEdit" class="muted">요청 내용 고치기</button></div>
+      <div class="need" id="eNeed">${esc(c.need || '')}</div>
+    </div>
+    <div>
+      <div class="row" style="justify-content:space-between;margin-bottom:4px">
+        <b>내용</b>
+        <div class="row">
+          ${c.template ? '<button id="eTpl">템플릿 넣기</button>' : ''}
+          <button id="eMask">가리기</button>
+        </div>
+      </div>
+      <textarea id="eContent" placeholder="여기에 붙여 넣거나 템플릿을 채워 주세요.">${esc(c.content)}</textarea>
+    </div>
+    <div id="eWarn"></div>
+    <div>
+      <div class="row" style="justify-content:space-between;margin-bottom:4px">
+        <b>첨부</b>
+        <label><button id="eAttachBtn">파일 추가</button><input type="file" id="eAttach" multiple hidden></label>
+      </div>
+      <div class="muted" style="margin-bottom:6px">텍스트(CSV, TXT, MD, JSON)는 내용까지, 이미지는 1.5MB 이하만 담깁니다. 엑셀과 PDF는 CSV나 텍스트로 바꿔서 넣어 주세요.</div>
+      <div class="att" id="eAtt"></div>
+    </div>
+    <label class="row"><input type="checkbox" id="eConfirmed" ${c.confirmed ? 'checked' : ''}> 사람 이름, 연락처, 내부 주소, 회사명을 지웠거나 가렸습니다</label>
+    <div class="foot">
+      <button class="danger" id="eDelete">카드 삭제</button>
+      <div class="row"><span class="muted" id="eSaved"></span><button class="primary" id="eClose">닫기</button></div>
+    </div>`;
+
+  const touch = () => { c.updatedAt = Date.now(); save(); $('#eSaved').textContent = '자동 저장됨'; showWarn(); };
+  const showWarn = () => {
+    const w = scanCard(c);
+    const uniq = [...new Map(w.map(x => [x.label + x.hit, x])).values()];
+    $('#eWarn').innerHTML = uniq.length
+      ? `<div class="warnbox">밖으로 나가면 안 될 수 있는 내용 ${uniq.length}건. 공개 사이트 주소처럼 괜찮은 것은 그대로 두어도 됩니다.<ul>${uniq.slice(0, 15).map(x => `<li>${esc(x.label)}: ${esc(x.hit)}</li>`).join('')}${uniq.length > 15 ? '<li>…</li>' : ''}</ul></div>`
+      : (c.content.trim() ? '<div class="okbox">자동 검사에서 걸린 항목이 없습니다. 사람 이름 같은 건 자동으로 못 찾으니 한 번 훑어봐 주세요.</div>' : '');
+  };
+  const renderAtt = () => {
+    $('#eAtt').innerHTML = c.attachments.length ? c.attachments.map((a, i) => `
+      <div class="item"><span>${esc(a.name)} <span class="note">${a.text != null ? '텍스트 ' + a.text.length.toLocaleString() + '자' : a.dataUrl ? '이미지' : '이름만 (내용 없음)'}</span></span>
+      <button data-i="${i}" class="danger">빼기</button></div>`).join('') : '<span class="muted">없음</span>';
+    $('#eAtt').querySelectorAll('button').forEach(b => b.onclick = () => { c.attachments.splice(+b.dataset.i, 1); touch(); renderAtt(); });
+  };
+
+  $('#eTitle').oninput = e => { c.title = e.target.value; touch(); };
+  $('#eGroup').onchange = e => { c.group = e.target.value; touch(); };
+  $('#eStatus').onchange = e => { c.status = e.target.value; touch(); };
+  $('#eContent').oninput = e => { c.content = e.target.value; touch(); };
+  $('#eConfirmed').onchange = e => { c.confirmed = e.target.checked; touch(); };
+  $('#eNeedEdit').onclick = () => {
+    const box = $('#eNeed');
+    if (box.tagName === 'DIV'){
+      const t = document.createElement('textarea'); t.className = 'small'; t.id = 'eNeed'; t.value = c.need || '';
+      t.oninput = () => { c.need = t.value; touch(); };
+      box.replaceWith(t); t.focus();
+    }
+  };
+  if (c.template) $('#eTpl').onclick = () => {
+    const ta = $('#eContent');
+    if (ta.value.trim() && !confirm('지금 내용 뒤에 템플릿을 덧붙일까요?')) return;
+    ta.value = ta.value.trim() ? ta.value + '\n\n' + c.template : c.template;
+    c.content = ta.value; touch();
+  };
+  $('#eMask').onclick = () => {
+    const keepUrl = confirm('URL도 가릴까요?\n[확인] 모든 URL 가리기  [취소] URL은 그대로 두고 나머지만 가리기');
+    c.title = maskText(c.title, !keepUrl);
+    c.content = maskText(c.content, !keepUrl);
+    c.attachments.forEach(a => { if (a.text != null) a.text = maskText(a.text, !keepUrl); });
+    $('#eTitle').value = c.title; $('#eContent').value = c.content;
+    touch(); renderAtt();
+  };
+  $('#eAttachBtn').onclick = () => $('#eAttach').click();
+  $('#eAttach').onchange = async e => {
+    for (const f of e.target.files){
+      c.attachments.push(await readFile(f));
+    }
+    e.target.value = ''; touch(); renderAtt();
+  };
+  $('#eDelete').onclick = () => {
+    if (!confirm(`'${c.title}' 카드를 삭제할까요? 되돌릴 수 없습니다.`)) return;
+    cards = cards.filter(x => x.id !== c.id); save(); $('#editor').close(); render();
+  };
+  $('#eClose').onclick = () => $('#editor').close();
+  renderAtt(); showWarn();
+  $('#editor').showModal();
+}
+$('#editor').addEventListener('close', render);
+
+const TEXT_EXT = /\.(txt|md|csv|tsv|json|xml|html?|ya?ml|py|sql|log)$/i;
+function readFile(f){
+  return new Promise(res => {
+    const r = new FileReader();
+    if (TEXT_EXT.test(f.name) || f.type.startsWith('text/')){
+      r.onload = () => res({name:f.name, size:f.size, text:String(r.result)});
+      r.readAsText(f);
+    } else if (f.type.startsWith('image/') && f.size <= 1.5 * 1024 * 1024){
+      r.onload = () => res({name:f.name, size:f.size, dataUrl:String(r.result)});
+      r.readAsDataURL(f);
+    } else {
+      res({name:f.name, size:f.size});
+    }
+  });
+}
+
+/* ---------- 새 카드 ---------- */
+$('#addBtn').onclick = () => {
+  const c = {id:'u' + Date.now().toString(36), title:'새 자료', group:filter || GROUPS[0].name, status:'doing',
+    need:'제가 따로 요청하지 않았지만 알아야 할 자료가 있으면 여기에 적어 주세요.', content:'', attachments:[], confirmed:false, updatedAt:Date.now()};
+  cards.push(c); save(); render(); openEditor(c.id);
+};
+$('#groupFilter').onchange = e => { filter = e.target.value; render(); };
+
+/* ---------- 설정 ---------- */
+$('#settingsBtn').onclick = () => { $('#bannedIn').value = (settings.banned || []).join('\n'); $('#settings').showModal(); };
+$('#settingsCancel').onclick = () => $('#settings').close();
+$('#settingsSave').onclick = () => {
+  settings.banned = $('#bannedIn').value.split('\n').map(s => s.trim()).filter(Boolean);
+  if (STORAGE_OK) localStorage.setItem(SKEY, JSON.stringify(settings));
+  $('#settings').close(); render();
+};
+
+/* ---------- 내보내기 / 가져오기 ---------- */
+function download(name, text, type){
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([text], {type}));
+  a.download = name; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+}
+function stamp(){
+  const d = new Date(), p = n => String(n).padStart(2, '0');
+  return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}`;
+}
+function toMarkdown(list){
+  let md = `# 제품 온보딩 검수 자료\n\n내보낸 시각: ${new Date().toLocaleString()}\n\n`;
+  for (const g of GROUPS){
+    const sub = list.filter(c => c.group === g.name);
+    if (!sub.length) continue;
+    md += `## ${g.name}\n\n`;
+    for (const c of sub){
+      md += `### ${c.title}\n\n_단계: ${(COLS.find(s => s.id === c.status) || {}).name}_\n\n${c.content.trim() || '(비어 있음)'}\n\n`;
+      for (const a of c.attachments){
+        if (a.text != null) md += `#### 첨부: ${a.name}\n\n\`\`\`\n${a.text}\n\`\`\`\n\n`;
+        else md += `- 첨부: ${a.name} (${a.dataUrl ? '이미지, JSON 파일에 포함' : '내용 없음'})\n`;
+      }
+    }
+  }
+  return md;
+}
+$('#exportBtn').onclick = () => {
+  const body = $('#exportBody');
+  const flagged = cards.map(c => ({c, w:scanCard(c)})).filter(x => x.w.length);
+  const unconfirmed = cards.filter(c => (c.content.trim() || c.attachments.length) && !c.confirmed);
+  body.innerHTML = `
+    <h3>내보내기</h3>
+    <div class="row"><label><input type="radio" name="scope" value="shared" checked> 공유 완료·반영됨 카드만</label>
+      <label><input type="radio" name="scope" value="filled"> 내용 있는 카드 전부</label></div>
+    ${flagged.length ? `<div class="warnbox">경고가 남은 카드 ${flagged.length}개: ${flagged.map(x => esc(x.c.title) + ' (' + x.w.length + ')').join(', ')}</div>` : '<div class="okbox">자동 검사 경고가 없습니다.</div>'}
+    ${unconfirmed.length ? `<div class="warnbox">'가림 확인'을 안 한 카드 ${unconfirmed.length}개: ${unconfirmed.map(c => esc(c.title)).join(', ')}</div>` : ''}
+    <p class="muted" style="margin:0">JSON은 제가 읽는 파일입니다(첨부 포함). Markdown은 사람이 읽기 좋은 사본입니다. 받은 파일을 이 PC의 <code>온보딩/inbox/</code>에 넣어 주세요.</p>
+    <div class="foot"><button id="xCancel">취소</button>
+      <div class="row"><button id="xMd">Markdown 받기</button><button class="primary" id="xJson">JSON 받기</button></div></div>`;
+  const pick = () => {
+    const s = body.querySelector('input[name=scope]:checked').value;
+    return s === 'shared' ? cards.filter(c => c.status === 'done' || c.status === 'applied')
+                          : cards.filter(c => c.content.trim() || c.attachments.length);
+  };
+  const guard = list => {
+    if (!list.length){ alert('내보낼 카드가 없습니다. 다 쓴 카드를 "공유 완료"로 옮기거나 범위를 바꿔 주세요.'); return false; }
+    const bad = list.filter(c => scanCard(c).length);
+    return !bad.length || confirm(`경고가 남은 카드 ${bad.length}개가 포함됩니다. 그래도 내보낼까요?`);
+  };
+  $('#xCancel').onclick = () => $('#exportDlg').close();
+  $('#xJson').onclick = () => {
+    const list = pick(); if (!guard(list)) return;
+    const strip = list.map(({template, ...rest}) => rest);
+    download(`onboarding-materials-${stamp()}.json`, JSON.stringify({format:'onboarding-board', version:1, exportedAt:new Date().toISOString(), cards:strip}, null, 2), 'application/json');
+  };
+  $('#xMd').onclick = () => {
+    const list = pick(); if (!guard(list)) return;
+    download(`onboarding-materials-${stamp()}.md`, toMarkdown(list), 'text/markdown');
+  };
+  $('#exportDlg').showModal();
+};
+$('#importBtn').onclick = () => $('#importFile').click();
+$('#importFile').onchange = async e => {
+  const f = e.target.files[0]; e.target.value = '';
+  if (!f) return;
+  try {
+    const data = JSON.parse(await f.text());
+    if (data.format !== 'onboarding-board' || !Array.isArray(data.cards)) throw new Error('형식이 다릅니다');
+    let added = 0, updated = 0;
+    for (const n of data.cards){
+      const i = cards.findIndex(c => c.id === n.id);
+      if (i < 0){ cards.push({attachments:[], confirmed:false, content:'', ...n}); added++; }
+      else { cards[i] = {...cards[i], ...n}; updated++; }
+    }
+    save(); render();
+    alert(`가져오기 완료: 새 카드 ${added}개, 갱신 ${updated}개`);
+  } catch(err){ alert('가져오지 못했습니다: ' + err.message); }
+};
+
+if (!STORAGE_OK){
+  const n = document.createElement('div');
+  n.className = 'warnbox'; n.style.margin = '0 24px 12px';
+  n.textContent = '이 브라우저에서는 저장이 막혀 있어 창을 닫으면 내용이 사라집니다. 작업 중간중간 내보내기로 JSON을 받아 두고, 다시 열 때 가져오기로 불러오세요.';
+  document.querySelector('.progress').before(n);
+}
+renderFilter();
+render();
+</script>
+</body>
+</html>

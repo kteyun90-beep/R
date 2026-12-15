@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>온보딩 자동 검수 엔진 — 개선 현황 보고</title>
+<style>
+  :root{--ink:#1d2433;--sub:#5b6475;--line:#e3e6ec;--bg:#f6f7f9;--card:#fff;
+        --ok:#1f7a4d;--okbg:#e6f4ec;--wait:#9a6400;--waitbg:#fdf3df;--need:#b42318;--needbg:#fdecea;--info:#2453a6;--infobg:#e8eefb}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.65 "Pretendard","Malgun Gothic","Apple SD Gothic Neo",sans-serif}
+  .wrap{max-width:1040px;margin:0 auto;padding:40px 24px 80px}
+  header h1{font-size:26px;margin:0 0 6px}
+  header p{margin:0;color:var(--sub)}
+  h2{font-size:19px;margin:44px 0 12px;padding-bottom:8px;border-bottom:2px solid var(--ink)}
+  h3{font-size:16px;margin:24px 0 8px}
+  .summary{background:var(--card);border:1px solid var(--line);border-left:5px solid var(--info);border-radius:8px;padding:18px 22px;margin-top:24px}
+  .summary ul{margin:6px 0 0;padding-left:20px}
+  .kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-top:20px}
+  .kpi{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:14px 16px}
+  .kpi b{display:block;font-size:26px;line-height:1.2}
+  .kpi span{color:var(--sub);font-size:13px}
+  table{width:100%;border-collapse:collapse;background:var(--card);border:1px solid var(--line);border-radius:8px;overflow:hidden;font-size:14px}
+  th,td{padding:10px 12px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+  th{background:#eef0f4;font-weight:600;white-space:nowrap}
+  tr:last-child td{border-bottom:0}
+  td.n{text-align:right;white-space:nowrap}
+  .tag{display:inline-block;padding:1px 8px;border-radius:10px;font-size:12px;font-weight:600;white-space:nowrap}
+  .ok{color:var(--ok);background:var(--okbg)} .wait{color:var(--wait);background:var(--waitbg)}
+  .need{color:var(--need);background:var(--needbg)} .info{color:var(--info);background:var(--infobg)}
+  .note{color:var(--sub);font-size:13px;margin-top:8px}
+  .cards{display:grid;grid-template-columns:repeat(2,1fr);gap:12px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:14px 18px}
+  .card h4{margin:0 0 6px;font-size:15px}
+  .card p{margin:0;color:var(--sub);font-size:14px}
+  ol.steps{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:16px 20px 16px 40px;margin:0}
+  ol.steps li{margin:4px 0}
+  .bar{display:flex;height:22px;border-radius:6px;overflow:hidden;margin:10px 0 4px;border:1px solid var(--line)}
+  .bar div{display:flex;align-items:center;justify-content:center;color:#fff;font-size:12px;font-weight:600}
+  .legend{display:flex;gap:16px;flex-wrap:wrap;font-size:13px;color:var(--sub)}
+  .legend i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:5px;vertical-align:-1px}
+  @media (max-width:760px){.kpis{grid-template-columns:repeat(2,1fr)}.cards{grid-template-columns:1fr}}
+  @media print{body{background:#fff}.wrap{padding:0}h2{break-after:avoid}table,.card{break-inside:avoid}}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header>
+  <h1>온보딩 자동 검수 엔진 — 개선 현황 보고</h1>
+  <p>2026-12-15 기준 · 작업자 결과표 대조 분석과 다음 개선 과제</p>
+</header>
+
+<div class="summary">
+  <b>요약</b>
+  <ul>
+    <li>작업자 결과표와 두 번 대조했고, 불일치를 원인별로 묶어 지금까지 <b>82가지</b>를 고쳤습니다.</li>
+    <li>최근 대조(212건)의 일치율은 <b>73%</b>입니다. 불일치 57건 가운데 원인이 분명한 엔진 문제는 고쳤고, 효과는 다음 실데이터 실행에서 확인합니다.</li>
+    <li>남은 불일치의 상당수는 엔진이 아니라 <b>기준이 정해지지 않은 사례</b>입니다. 기준 결정 5건이 필요합니다(아래 6장).</li>
+    <li>판정마다 근거 문구와 위치(몇 번째 서류, 어떤 이미지 문구)가 결과표에 남아, 작업자가 바로 확인할 수 있습니다.</li>
+  </ul>
+</div>
+
+<div class="kpis">
+  <div class="kpi"><b>82</b><span>누적 수정 건수</span></div>
+  <div class="kpi"><b>73%</b><span>최근 대조 일치율 (155 / 212)</span></div>
+  <div class="kpi"><b>77%</b><span>이전 대조 일치율 (452 / 590)</span></div>
+  <div class="kpi"><b>67</b><span>자동 자가 테스트 항목 (전부 통과)</span></div>
+</div>
+<p class="note">두 대조는 상품 구성이 달라서 일치율을 추세로 비교할 수는 없습니다. 최근 대조는 수정 79~82를 반영하기 전에 실행한 결과입니다.</p>
+
+<h2>1. 최근 대조 결과 (212건 중 불일치 57건)</h2>
+<p>불일치를 원인별로 묶었습니다. 건수는 결과표 사진에서 센 대략값입니다.</p>
+<div class="bar" aria-label="불일치 처리 상태">
+  <div style="flex:22;background:#1f7a4d">고침 ~22</div>
+  <div style="flex:4;background:#2453a6">~4</div>
+  <div style="flex:12;background:#b42318">기준 결정 ~12</div>
+  <div style="flex:6;background:#9a6400">원인 확인 6</div>
+  <div style="flex:13;background:#8a93a3">작업자 판단 차이 등 ~13</div>
+</div>
+<div class="legend">
+  <span><i style="background:#1f7a4d"></i>원인이 분명해 고침</span>
+  <span><i style="background:#2453a6"></i>개선 기능을 넣었고 실데이터로 효과 확인</span>
+  <span><i style="background:#b42318"></i>업무 기준 결정이 필요</span>
+  <span><i style="background:#9a6400"></i>실데이터 판정 근거 확인이 필요</span>
+  <span><i style="background:#8a93a3"></i>엔진 문제가 아님</span>
+</div>
+
+<table style="margin-top:16px">
+  <tr><th>불일치 묶음</th><th>건수</th><th>원인</th><th>처리</th><th>상태</th></tr>
+  <tr><td>의료기기 유사 품목을 통과시킴 (자세 교정 벨트, 압박스타킹, 무릎 보호대, 콘돔 등)</td><td class="n">~13</td>
+      <td>'교정·보정' 같은 표현이 오인 문구 목록에 없었고, 신발 쿠션·피지흡입기·허리 스트레칭기는 유사 품목 목록에 없었음. 콘돔처럼 그 자체가 의료기기인 품목을 따로 보지 않았음</td>
+      <td>오인 문구·유사 품목 추가. 그 자체가 의료기기인 품목은 항상 의료기기 검수. 잡은 문구를 결과표에 표시</td><td><span class="tag ok">고침</span></td></tr>
+  <tr><td>쌀·잡곡 보관방법 승인 (작업자: 배너·공문 요청)</td><td class="n">~10</td>
+      <td>엔진은 '실온 보관' 문구만 보고 승인. 업무 기준은 공식 보관방법 배너 필요</td>
+      <td>공식 배너 문구 감지까지 넣음. 판정 규칙은 기준 결정 뒤 적용</td><td><span class="tag need">기준 결정</span></td></tr>
+  <tr><td>고압가스와 무관한 상품의 '서류 판독 실패' 보류</td><td class="n">3</td>
+      <td>서류를 못 읽으면 고압가스 대상이 아닌 상품(의료용 패치)도 보류</td>
+      <td>고압가스 대상일 때만 보류. 실패 원인을 결과표에 기록하고, 파일을 못 읽으면 추출한 글자로 다시 읽음</td><td><span class="tag ok">고침</span></td></tr>
+  <tr><td>냉장·냉동 판정이 너무 엄격</td><td class="n">3</td>
+      <td>'냉장 보관 권장'을 등록불가로 봄. 냉찜질팩의 '냉동실에 얼려' 사용법을 보관방법으로 봄</td>
+      <td>'권장'은 공문 요청, '여름철 냉장'은 등록불가. 냉찜질팩 사용법은 보관방법에서 제외</td><td><span class="tag ok">고침</span></td></tr>
+  <tr><td>구성품 오탐 (석고방향제, 온습도계)</td><td class="n">2</td>
+      <td>상품 자체 이름(방향제)과 '뒷면 양면 접착제'(붙이는 수단)를 화학제품 구성품으로 봄</td>
+      <td>본품 이름과 부착용 접착제는 구성품에서 제외</td><td><span class="tag ok">고침</span></td></tr>
+  <tr><td>구두약을 청소 도구로 면제</td><td class="n">1</td>
+      <td>'스펀지' 단어로 도구로 분류</td>
+      <td>상품명에 구두약·광택제·왁스가 있으면 면제 안 함</td><td><span class="tag ok">고침</span></td></tr>
+  <tr><td>상세 이미지의 보관방법을 못 읽음</td><td class="n">3~4</td>
+      <td>세로로 긴 상세 이미지를 통째로 보내 작은 글씨를 놓침</td>
+      <td>긴 이미지를 잘라 읽고 합치는 기능 추가. 같은 이미지는 다시 읽지 않음</td><td><span class="tag info">효과 확인</span></td></tr>
+  <tr><td>상세페이지 정보부족 판정이 엇갈림</td><td class="n">4</td>
+      <td>오반려 2건(건강식품, 수입 식품), 놓친 2건(상품명에 '스프레이'가 들어간 티셔츠)</td>
+      <td>실데이터 판정 근거 출력으로 원인 확인 예정</td><td><span class="tag wait">원인 확인</span></td></tr>
+  <tr><td>위험물 개별 사례 (오일 라이터, 은 세정제 확약서, 키보드 동일확약서, 카탈로그 불일치)</td><td class="n">4</td>
+      <td>오일 라이터를 가스 라이터로 분류. 나머지는 사례별로 다름</td>
+      <td>오일 라이터·카탈로그 불일치는 기준 결정 필요. 나머지는 근거 확인</td><td><span class="tag need">기준 결정</span></td></tr>
+</table>
+
+<h2>2. 이전 대조 (590건 중 불일치 138건)에서 고친 것</h2>
+<table>
+  <tr><th>불일치 묶음</th><th>건수</th><th>처리</th></tr>
+  <tr><td>국내 상품의 영문 상표만 보고 '정보부족' 반려</td><td class="n">35~40</td><td>외국어 '설명 문장'이 있을 때만 정보부족으로 판정 <span class="tag ok">고침</span></td></tr>
+  <tr><td>의료기기 소명이 있는데 반려 / 품목표 밖 의료기기 통과</td><td class="n">~25</td><td>소명 인정, 품목표에 없는 상품은 AI에게 품목 판단 요청 <span class="tag ok">고침</span></td></tr>
+  <tr><td>세트 구성품 오탐 (기능 설명의 접착제·세정제 등)</td><td class="n">~20</td><td>구성품 범위를 좁히고 문맥 판단 추가 <span class="tag ok">고침</span></td></tr>
+  <tr><td>식품 냉장냉동 '서류 불완전' 반려 (작업자: 증빙 후 판매 가능)</td><td class="n">~12</td><td>실제 서류 판독 결과 확인 필요 <span class="tag wait">원인 확인</span></td></tr>
+  <tr><td>테이프·강화유리·장갑이 위험물 서류 반려</td><td class="n">~8</td><td>기존 엔진이 위험물로 분류한 근거 확인 필요 <span class="tag wait">원인 확인</span></td></tr>
+</table>
+
+<h2>3. 결과를 좋게 만드는 기술 개선</h2>
+<div class="cards">
+  <div class="card"><h4>긴 상세 이미지 잘라 읽기</h4><p>세로로 긴 이미지를 겹치게 잘라 읽고 답을 합칩니다. 실패하면 다시 시도하고, 같은 이미지는 저장해 둔 답을 써서 비용이 늘지 않습니다.</p></div>
+  <div class="card"><h4>이미지 판독 사람 확인 화면</h4><p>AI가 이미지에서 읽은 값(그림문자, 의료기기 표시, 보관방법 등)을 썸네일 옆에 놓고 맞음·틀림을 표시합니다. 판독 오류를 숫자로 셀 수 있습니다.</p></div>
+  <div class="card"><h4>비슷한 이미지 답 엇갈림 기록</h4><p>거의 같은 이미지(크기·압축만 다름)를 다르게 읽으면 기록합니다. AI 판독이 흔들리는 사례를 찾아냅니다.</p></div>
+  <div class="card"><h4>판정 근거 위치 표시</h4><p>"서류 2번 MSDS", "상품명 '어깨 교정 벨트'('교정')"처럼 어디서 무엇을 보고 판정했는지 결과표에 남깁니다.</p></div>
+  <div class="card"><h4>자가 테스트와 회귀 비교</h4><p>수정할 때마다 67개 자가 테스트와 시험 상품 전체를 다시 돌려, 다른 상품의 판정이 바뀌지 않았는지 확인합니다.</p></div>
+  <div class="card"><h4>지난 결과와 자동 비교</h4><p>새로 맞은 것, 새로 틀린 것, 여전히 다른 것을 결과 엑셀의 별도 시트로 보여 줍니다.</p></div>
+</div>
+
+<h2>4. 구조와 품질 관리</h2>
+<table>
+  <tr><th>항목</th><th>내용</th></tr>
+  <tr><td>구성</td><td>기존 검수 엔진(수정하지 않음) 위에 연결 모듈을 얹은 구조. 기존 엔진의 수집·이미지 판독·서류 파싱 결과를 받아 사실(fact)로 정리하고, 판정 트리로 결론을 냄. 보완이 필요한 기존 함수는 실행 중에만 감싸서 바꿈(runtime patch). 기존 코드는 그대로</td></tr>
+  <tr><td>판정 트리</td><td>그래프 DB의 검수 규칙(Cypher)을 JSON 트리로 변환하고, 그 위에 패치 파일(<code>legacy_patch.json</code>)을 덮어씀. 업무 기준은 대부분 코드가 아니라 이 패치 파일의 단어 목록·예외 규칙으로 바뀜</td></tr>
+  <tr><td>사실 값</td><td>참 / 거짓 / <b>모름(+이유)</b>의 3값. 외부 호출이 실패하면 '거짓'이 아니라 '모름'이 되어 승인 대신 사람 확인(HOLD)으로 감. 판정 우선순위: 등록불가 &gt; 반려 &gt; 보류 &gt; 승인 &gt; 대상 아님</td></tr>
+  <tr><td>AI 사용</td><td>gemini-2.5-flash(설정에서 읽음). 상품 이해·이미지 판독·서류 항목·애매한 단어 문맥 판단에만 사용. 온도 0·JSON 답 고정. 모든 답은 저장해서 같은 입력은 다시 묻지 않음. 호출 비용을 유형별로 집계</td></tr>
+  <tr><td>이미지</td><td>긴 이미지는 1.5:1 비율로 12% 겹치게 잘라 읽고 병합(최대 8조각). 같은 파일은 SHA-1로 재사용, 거의 같은 이미지는 64비트 dHash(거리 5 이하)로 묶어 답이 엇갈리면 기록</td></tr>
+  <tr><td>테스트</td><td>자가 테스트 67개(규칙 단위) + 시험 상품 전체 회귀(수정 전후 판정 비교). 매 수정마다 둘 다 돌리고, 판정이 의도치 않게 바뀌면 반영하지 않음</td></tr>
+  <tr><td>설명 가능성</td><td>모든 판정에 이유 문장, 근거 문구, 위치(서류 번호·이름, 이미지 문구)를 남김. 결과 엑셀에 지난 실행 대비 새로 맞음/새로 틀림 시트</td></tr>
+  <tr><td>배포</td><td>설정값(클라우드 프로젝트, 저장소, 이미지 주소)은 실행 환경에서 읽고 코드에 넣지 않음. 서버(Linux)·Mac·Windows에서 같은 코드로 동작</td></tr>
+</table>
+
+<h3>알려진 한계와 기술 부채</h3>
+<table>
+  <tr><th>한계</th><th>영향</th><th>대응</th></tr>
+  <tr><td>피드백 루프가 느림: 실데이터는 회사 노트북에서만 돌고, 결과를 사진으로 받아 분석</td><td>수정 1회전에 하루 이상</td><td>결과표 자동 비교로 단축 중. 판정 근거(<code>why</code>) 출력을 함께 받으면 원인 확인이 빨라짐</td></tr>
+  <tr><td>기존 엔진 함수를 실행 중에 감싸는 방식</td><td>기존 엔진의 함수 이름·인자가 바뀌면 보완이 조용히 빠질 수 있음</td><td>감싼 함수마다 자가 테스트로 확인. 기존 엔진 버전이 바뀌면 자가 테스트를 먼저 실행</td></tr>
+  <tr><td>단어 목록 기반 규칙이 많음</td><td>목록에 없는 새 표현은 놓침</td><td>애매한 단어는 AI 문맥 판단을 붙임. 놓친 표현은 대조 때마다 목록 보완</td></tr>
+  <tr><td>AI 이미지 판독 오류는 시험 상품으로 못 잡음</td><td>판독이 틀리면 규칙이 맞아도 판정이 틀림</td><td>이미지 판독 확인 화면으로 사람이 표시한 정답을 모아 오류율 측정</td></tr>
+</table>
+
+<h2>5. 정답 데이터의 한계: 작업자 간 차이</h2>
+<p>지금은 작업자 판정을 정답으로 놓고 일치율을 셉니다. 그런데 작업자끼리 판정이 다르면 그만큼은 엔진이 맞혀도 '불일치'로 잡힙니다.</p>
+<ul>
+  <li><b>확인된 것</b>: 비슷한 쌀·잡곡 상품에 반려 사유가 '배너 추가 요청'과 '보관방법 공문 요청'으로 갈립니다. 같은 기준을 다르게 적은 것인지, 기준이 다른 것인지는 아직 모릅니다(6장 질문 1과 연결).</li>
+  <li><b>측정하지 못한 것</b>: 결과표에 작업자 구분 열이 없고 같은 상품을 두 사람이 본 경우도 없어서, 작업자 간 일치도를 숫자로 낼 수 없습니다.</li>
+  <li><b>제안</b>: 50~100건을 두 사람이 따로 검수하면 사람끼리의 일치도(Cohen's κ)를 잴 수 있습니다. 그 값이 엔진 일치율의 현실적인 상한입니다. 엇갈린 건은 그대로 기준 정비 목록이 됩니다.</li>
+  <li><b>바로 할 수 있는 것</b>: 다음 결과표부터 불일치 행을 하나씩 가이드 기준으로 다시 판단해 '엔진 오류 / 작업자 오류 / 작업자끼리 엇갈림 / 기준 없음'으로 나누고 건수를 냅니다 (도구에는 넣지 않고 분석으로만).</li>
+</ul>
+
+<h2>6. 결정이 필요한 기준 (요청)</h2>
+<p>아래는 엔진을 고쳐서 해결할 수 없고, 업무 기준이 정해져야 반영할 수 있습니다.</p>
+<table>
+  <tr><th>#</th><th>질문</th><th>영향</th></tr>
+  <tr><td>1</td><td>쌀·잡곡(콩 포함, 견과·미역 제외)은 공식 보관방법 배너 대신 <b>보관방법 공문</b>을 내도 승인인가?</td><td>~10건</td></tr>
+  <tr><td>2</td><td><b>오일 라이터</b>(가스 아님)는 어떤 기준으로 보는가? 지금은 가스 라이터와 같이 등록불가</td><td>소수</td></tr>
+  <tr><td>3</td><td><b>카탈로그 불일치</b>(상품명과 이미지가 다른 상품)의 정의와 판정</td><td>소수</td></tr>
+  <tr><td>4</td><td><b>지압 양말</b>처럼 효능 표현이 애매한 공산품의 기준 (지압·혈자리 문구를 오인 문구로 볼지)</td><td>소수</td></tr>
+  <tr><td>5</td><td>원재료 원산지에서 <b>주재료</b>(예: 석류)를 어떻게 판단하는가</td><td>소수</td></tr>
+</table>
+
+<h2>7. 다음 단계</h2>
+<ol class="steps">
+  <li>수정 79~82를 실데이터로 다시 돌려 일치율 변화를 확인 (지난 결과와 비교 시트)</li>
+  <li>이미지 판독 확인 화면으로 판독 오류가 많은 항목을 골라 개선</li>
+  <li>원인 확인이 필요한 사례(정보부족 4건, 냉장냉동 서류, 위험물 분류 근거)의 판정 근거를 실데이터에서 출력해 분석</li>
+  <li>기준이 결정되는 대로 반영하고 다시 대조</li>
+</ol>
+<p class="note">모든 수정은 사례별로 좁게 적용하고, 수정할 때마다 전체 회귀를 확인합니다. 기존 검수 엔진 코드는 바꾸지 않고 연결 모듈에서만 보완합니다.</p>
+
+</div>
+</body>
+</html>

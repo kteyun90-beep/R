@@ -467,7 +467,7 @@ check("25 결과표: 이유는 짧은 문장, 근거는 기존 엔진 분류", _
 _f, _rows = rp.build_rows({"1": _res1}, {}, {"1": {"verdict": "APPROVE", "reason": "대상아님"}})
 _f2, _rows2 = rp.build_rows({"1": _res1}, {"1": {"legacy": {"verdict": ["APPROVE", "비대상", "PASS"]}}}, {"1": {"verdict": "APPROVE"}})
 check("25 결과표: 기존 엔진 판정과 일치", _rows2[0]["기존 엔진"] == "APPROVE" and _rows2[0]["기존 일치"] == "O" and _f2[-3:] == ["기존 엔진", "기존 엔진 사유", "기존 일치"], _rows2)
-check("25 결과표: 열 구성과 일치 표시", _f[:5] == ["VIID", "상품명", "새엔진", "판정 이유", "대상 근거"] and _rows[0]["일치"] == "X"
+check("25 결과표: 열 구성과 일치 표시", _f[:7] == ["VIID", "상품명", "새엔진", "판정 이유", "판정 메모", "못 읽은 자료", "대상 근거"] and _rows[0]["일치"] == "X"
       and _rows[0]["TG_ROOT"] == "HOLD", _rows)
 
 # 25-4. 의료기기 품목: 후보 찾기, 세 갈래 판단, 불일치 원인 집계
@@ -1155,6 +1155,31 @@ check("76 섞인 보관 문장 AI 분류",
       and _a3["label"] == "unclear" and "보기에 없는 답" in _a3["why"] and _a4 is None
       and "room_cold_recommended" in _asked[0] and "건강기능식품" in _asked[0],
       (_a1, _a2, _a3, len(_asked)))
+
+# 77. 한글 설명이 많고 외국어는 상표 나열·디자인 문구뿐이면 '외국어 표시사항'인지 AI에게 묻지 않음 (정보부족 반려 방지)
+_kor = "정성 담은 수제 찹쌀 약과 두 가지 구성을 준비했습니다 같은 정성을 담아 10구와 15구로 준비했습니다 약과 수량에 따라 판매가가 달라집니다 " * 3
+_ph = ["TWO SIZES, SAME CARE", "SHINSEGAE, SAMSUNG, Stray Kids, LA MER, kt, iv", "KORAIL, FANFAN, DUTY FREE"]
+check("77 한글 위주 상세의 상표 나열은 외국어 표시사항 아님",
+      lb.korean_dominant(len(lb.HANGUL_RE.findall(_kor)), _ph)
+      and not lb.korean_dominant(len(lb.HANGUL_RE.findall(_kor)), _ph + ["How to use: apply to clean skin twice daily"])
+      and not lb.korean_dominant(20, _ph) and lb.SDP_KOREAN_ENOUGH == 100)
+
+# 78. 판정 메모·못 읽은 자료가 결과표 열과 결과 파일에 들어감 (판정 이유 칸에 섞여 잘리지 않게)
+_p78 = {"legacy": {"sdp_note": "상세 한글 230자로 한글 설명이 충분함 → 통과", "storage_ai": "보관 문장 AI 분류: room → APPROVE", "verdict": ["APPROVE"]},
+        "failed_sources": {"vision": "이미지 9장 중 7장 분석 안 됨"}}
+_f78, _r78 = rp.build_rows({"1": _res1}, {"1": _p78}, {})
+check("78 판정 메모·못 읽은 자료 열",
+      "상세 한글 230자" in _r78[0]["판정 메모"] and "보관 문장 AI 분류" in _r78[0]["판정 메모"]
+      and "9장 중 7장" in _r78[0]["못 읽은 자료"] and "상세 한글" not in _r78[0]["판정 이유"]
+      and rp.product_notes(_p78) == ["상세 한글 230자로 한글 설명이 충분함 → 통과", "보관 문장 AI 분류: room → APPROVE"],
+      _r78)
+
+# 79. 체외진단의료기기 자가검사 품목(갱년기·코로나·케톤 등)은 그 자체가 의료기기. 비슷한 생활용품·장난감은 아님
+_ivd = json.load(open(os.path.join(HERE, "rules", "ivd_items.json"), encoding="utf-8"))["items"]
+check("79 체외진단 자가검사 품목",
+      lb.always_device("갱년기 테스트기 5회분") and lb.always_device("코로나 자가검사키트 2입") and lb.always_device("케톤 검사지 100매")
+      and lb.always_device("폐경테스트기") and not lb.always_device("어항 수질 테스트기") and not lb.always_device("장난감 임신 테스트기 모양 볼펜")
+      and len(_ivd) > 200 and any(x[0] == "J14030.01" for x in _ivd))
 
 print()
 print(f"{'실패 ' + str(len(fails)) + '건: ' + ', '.join(fails) if fails else '전부 통과'}")

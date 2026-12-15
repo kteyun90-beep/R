@@ -37,16 +37,21 @@ def _validate(a):
 
 
 def _run(a):
+    from . import report as rp
     eng = Engine.from_file(a.rules)
     counts, n = {}, 0
     with open(a.products, encoding="utf-8") as fin, open(a.out, "w", encoding="utf-8") as fout:
         for lineno, line in enumerate(fin, 1):
             if not line.strip():
                 continue
+            product = json.loads(line)
             try:
-                res = eng.run(json.loads(line))
+                res = eng.run(product)
             except CoverageError as e:
                 sys.exit(f"{lineno}행: 전수 검사 실패, 중단합니다: {e}")
+            # 판정 메모·못 읽은 자료를 결과에도 넣는다 (단건 화면·엑셀 등 결과만 읽는 도구에서 보이게)
+            res["notes"] = rp.product_notes(product)
+            res["missing"] = rp.missing_sources(product)
             fout.write(json.dumps(res, ensure_ascii=False) + "\n")
             counts[res["final"]] = counts.get(res["final"], 0) + 1
             n += 1
@@ -241,6 +246,11 @@ def _why(a):
     print("못 구한 출처: " + ("; ".join(f"{k}={v}" for k, v in p.get("failed_sources", {}).items()) or "없음"))
     print("대상 신호: " + ", ".join(f"{k}={p['facts'].get(k, '확인불가')}" for k in sorted(set(p["facts"]) | set(p.get("unknown", {})))
                                  if k.startswith("gate_")))
+    from . import report as rp
+    notes = r.get("notes") if isinstance(r.get("notes"), list) else rp.product_notes(p)
+    print("판정 메모:" + ("" if notes else " 없음"))
+    for n in notes:
+        print(f"  - {n}")
     print("트리별 결과:")
     for c in r["checks"]:
         if c["verdict"] == "NA":

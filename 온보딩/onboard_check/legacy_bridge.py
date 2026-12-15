@@ -813,6 +813,9 @@ AFTER_OPEN_RE = re.compile(r"개봉\s*(후|뒤|하신\s*후)|조리\s*후|해동
 # 화장품 고시라도 향 제품은 위험물 검수 대상으로 둔다 (업무 확인: 카 디퓨저 사례)
 # 상세페이지 한글이 이 글자 수보다 적으면 정보부족 (상세 이미지를 실제로 읽었을 때만 적용)
 SDP_MIN_HANGUL = 30
+# 상세 한글이 이만큼 있으면 외국어 문구가 많아도 '외국어로만 된 상세'(정보부족)로 보지 않는다 (업무 확인:
+# 한국어가 충분한데 외국어도 많다고 정보부족 반려되면 안 됨). 표시사항이 한글인지는 각 검수 유형이 따로 확인한다
+SDP_KOREAN_ENOUGH = 100
 # 고시에 '상세페이지 참조' 같은 말만 있으면 정보로 치지 않는다
 # 고시의 자리 채움 말: '상세페이지 참조', '상품상세 이미지 참조', '상세페이지에 별도 표기', '판매자 문의' 등은 정보가 아니다
 NOTICE_PLACEHOLDER_RE = re.compile(r"(상품\s*)?(상세|컨텐츠|콘텐츠|본문|이미지)[가-힣\s]{0,10}?(참조|참고|확인|표기|표시|기재)(\s*(바랍니다|하세요|해\s*주세요|부탁드립니다|요망))?|상세참조|(구매처|판매자|판매처|고객센터|업체)\s*(에\s*|로\s*)?문의|해당\s*(사항\s*)?없음|별도\s*표기")
@@ -883,6 +886,19 @@ LANG_PROMPT = """상품 상세페이지 이미지에서 읽은 글자입니다. 
 - brand_only: 외국어는 상표·로고·짧은 디자인 문구뿐이고, 설명 문장은 거의 없다
 - unclear: 판단할 수 없다
 JSON만 답변하세요."""
+# 외국어 문구 가운데 표시사항·설명으로 볼 만한 말 (상표 나열·디자인 문구와 구별)
+LABEL_EN_RE = re.compile(r"ingredient|direction|how\s*to|warning|caution|manufactur|made\s*in|contain|net\s*w|store|storage|keep|apply|"
+                         r"\buse\b|usage|dose|serving|expir|best\s*before|nutrition|facts|allerg|precaution|instruction", re.I)
+
+
+def korean_dominant(hangul, phrases):
+    """한글 설명이 외국어 문구보다 훨씬 많고(외국어 글자의 2배 넘게), 외국어 문구에 표시사항·설명 말이 없는가.
+    이러면 외국어는 상표 나열·디자인 문구로 보고 '외국어로만 된 표시사항'인지 AI에게 묻지 않는다
+    (예: 한글 설명 230자 + 'SHINSEGAE, SAMSUNG, …', 'TWO SIZES, SAME CARE' → 정보부족으로 반려되던 문제)."""
+    latin = sum(len(re.findall(r"[A-Za-z]", str(p))) for p in phrases)
+    return latin * 2 < hangul and not any(LABEL_EN_RE.search(str(p)) for p in phrases)
+
+
 FOREIGN_RE = re.compile(r"[A-Za-z]{2,}(?:[^A-Za-z]*[A-Za-z]){6,}|[\u3040-\u30ff\u4e00-\u9fff](?:[^\u3040-\u30ff\u4e00-\u9fff]*[\u3040-\u30ff\u4e00-\u9fff]){3,}")
 # '의료기기가 아니다/아닙니다/아님/아닌', '의료용이 아닌' 등 의료기기 아님 소명 표현
 NOT_DEVICE_RE = re.compile(
@@ -2081,19 +2097,25 @@ class Legacy:
             # 가이드: 보관방법은 대표·추가 이미지, 상세페이지(SDP), 라벨에서 본다. 기존 엔진은 상세페이지의 글(이미지가 아닌 설명)을
             # 보지 않아, 거기에 '실온 보관'이 있어도 '확인 불가 → 서류 요청'이 됐다. 이미지·서류에서 못 찾았을 때만 상세 글에서 찾는다
             sc = (storage_comparison or {}).get("final_class")
-            if isinstance(storage_comparison, dict) and sc in ("UNKNOWN", "REJECT", None):
-                sent = storage_sentence(plain)
+            # 이미지 글자에도 같은 방법을 쓴다: 기존 엔진은 이미지 분석 답의 '보관방법' 칸만 보므로, AI가 보관 문장을 글자 목록에는
+            # 읽어 두고 보관방법 칸을 비우면(긴 표시사항 표 이미지에서 흔함) '확인 불가 → 서류 요청'이 됐다
+            vision_lines = "\n".join(str(x) for p in (_parse_vision(v) for v in vision_data or []) if p
+                                     for x in (p.get("texts") if isinstance(p.get("texts"), list) else [p.get("texts") or ""]))
+            for body, label in ((plain, "SDP 상세 설명 글"), (vision_lines, "상세 이미지 글자")):
+                sc = (storage_comparison or {}).get("final_class")
+                if not (isinstance(storage_comparison, dict) and sc in ("UNKNOWN", "REJECT", None)):
+                    break
+                sent = storage_sentence(body)
                 if storage_not_rule(sent) == "개봉 후·조리 후 문구":
                     sent = storage_before_open(sent)
                 if sent and not storage_not_rule(sent) and storage_mixed(sent) and understanding.get("is_food", True) \
                         and not (STORAGE_ALT_RE.search(sent) or STORAGE_SEASON_RE.search(sent) or STORAGE_RECOMMEND_RE.search(sent)):
-                    storage_comparison = apply_storage_ai([sent], storage_comparison, "SDP 상세 설명 글")
+                    storage_comparison = apply_storage_ai([sent], storage_comparison, label)
                 elif sent and not storage_not_rule(sent):
                     cls, txt = self.storage.classify_storage_text(sent, understanding.get("product_type", ""))
                     if cls in ("APPROVE", "DROP", "CONDITIONAL"):
-                        storage_comparison = dict(storage_comparison, final_class=cls, final_text=txt,
-                                                  final_source="SDP 상세 설명 글")
-                        notes["storage_sdp_text"] = f"상세 설명 글의 보관방법: {txt[:40]} → {cls}"
+                        storage_comparison = dict(storage_comparison, final_class=cls, final_text=txt, final_source=label)
+                        notes["storage_sdp_text"] = f"{label}의 보관방법: {txt[:40]} → {cls}"
             if len(fails) > mark:
                 failed["storage"] = "보관방법 분류 중 외부 호출 실패"
             elif not (storage_comparison or {}).get("final_class"):
@@ -2471,6 +2493,10 @@ class Legacy:
                 """외국어 설명 문장이 많을 때 AI에게 표시사항이 외국어로만 되어 있는지 묻는다 → 근거 문장 또는 ''."""
                 if len(phrases) < 3:
                     return ""
+                if hangul >= SDP_KOREAN_ENOUGH or korean_dominant(hangul, phrases):
+                    out.setdefault("legacy", {})["sdp_note"] = (f"상세 한글 {hangul}자로 한글 설명이 충분함 (외국어 문구 {len(phrases)}개, "
+                                                                f"예: \"{phrases[0][:30]}\") → 외국어로만 된 상세 아님, 통과")
+                    return ""
                 ans = self.lang_answer(env["name"], "\n".join(dict.fromkeys(phrases + [all_text[:600]])))
                 return (ans or {}).get("quote", "") if (ans or {}).get("kind") == "foreign_label" else ""
 
@@ -2486,10 +2512,12 @@ class Legacy:
             if nh >= NOTICE_MIN_HANGUL:
                 out.setdefault("legacy", {})["sdp_note"] = f"상세 한글 정보는 적지만 고시에 한글 정보 있음 (고시 한글 {nh}자) → 통과"
                 return "정상", ""
-            if not contents and not s3.get("images"):
+            # 대표 이미지(main_image)·HTML 안 이미지·분석된 이미지가 있으면 '이미지가 하나도 없음'이 아니다 (아래에서 글자로 판단)
+            if not contents and not s3.get("images") and not s3.get("main_image") and not _sdp_paths(s3) and not env["vision"]:
                 if s3.get("_presto_missing") or s3.get("_source") == "presto":
                     return None, "자료 출처에 상세 이미지 목록이 없음 (" + str(s3.get("_presto_missing") or s3.get("_source")) + ")"
-                return "SDP부족", ""  # 상품 자료는 받았는데 대표·상세 이미지가 하나도 없음
+                out.setdefault("legacy", {})["sdp_note"] = "정보부족: 상품 자료에 대표·상세 이미지가 하나도 없음"
+                return "SDP부족", ""
             if not vision_ok:
                 return None, failed["vision"]
             if not env["vision"]:
@@ -2543,6 +2571,13 @@ class Legacy:
                 if missing_why:
                     return None, missing_why
                 dnote("의료기기 고시인데 의료기기 표시가 있는 라벨(실물 사진·구비서류)을 찾지 못함 → 라벨 요청", "gate_MD")
+                return "라벨 미확인", ""
+            # 상품명이 그 자체로 의료기기인 품목(갱년기 테스트기·콘돔·혈압계 등)은 표시가 안 보이면 '의료기기 아님'이 아니라 라벨 요청
+            always = always_device(env["name"])
+            if always and facts.get("gate_MD") is True:
+                if missing_why:
+                    return None, missing_why
+                dnote(f"상품명 '{always}'는 그 자체가 의료기기인데 의료기기 표시가 있는 라벨을 찾지 못함 → 라벨 요청", "gate_MD")
                 return "라벨 미확인", ""
             return "의료기기 표시 없음", ""
 

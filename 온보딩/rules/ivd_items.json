@@ -1,0 +1,1125 @@
+{
+ "_설명": "체외진단의료기기 품목 및 품목별 등급에 관한 규정 [별표] (식품의약품안전처 고시, 공개 자료)에서 뽑은 품목 목록. 각 줄은 [품목번호, 영문 품목명, 등급]. 원본 PDF의 한글 품목명은 글자로 뽑히지 않아(글꼴에 글자 정보 없음) 영문 이름만 넣었음. 상품명으로 찾는 일상 단어는 legacy_patch.json의 md_items.always_device에 있음",
+ "items": [
+  [
+   "I01010.01",
+   "Centrifuge, tabletop, low-/medium-speed, room temperature, general-purpose",
+   1
+  ],
+  [
+   "I01020.01",
+   "Centrifuge, floor, high/ultra high-speed",
+   1
+  ],
+  [
+   "I01030.01",
+   "Centrifuge, low-/medium-speed, cytological",
+   1
+  ],
+  [
+   "I01040.01",
+   "Centrifuge, low-/medium-speed, refrigerating",
+   2
+  ],
+  [
+   "I02010.01",
+   "Sample processing instruments",
+   1
+  ],
+  [
+   "I02020.01",
+   "Blood sample preparation instruments, general",
+   1
+  ],
+  [
+   "I02030.01",
+   "Auto stainer for pathology",
+   1
+  ],
+  [
+   "I03010.01",
+   "Extractor, nucleic acid",
+   1
+  ],
+  [
+   "I03020.01",
+   "IVD reagents for extracting nucleic acids",
+   1
+  ],
+  [
+   "I03030.01",
+   "Clinical sample concentrator",
+   1
+  ],
+  [
+   "I03040.01",
+   "Blood cell separating tools",
+   1
+  ],
+  [
+   "I03050.01",
+   "IVD reagents for concentrating hematopoietic cell",
+   2
+  ],
+  [
+   "I04010.01",
+   "Human cell & Tissue culture incubator",
+   1
+  ],
+  [
+   "I04020.01",
+   "Culture medium, bacterial cultivation incubator",
+   1
+  ],
+  [
+   "I20010.01",
+   "Other reagent of sample preparation kit",
+   1
+  ],
+  [
+   "I20020.01",
+   "Specimen transport media",
+   1
+  ],
+  [
+   "I20030.01",
+   "Other devices or tools for sample preparation",
+   1
+  ],
+  [
+   "J01010.01",
+   "Flow type clinical chemistry automated analyzer",
+   1
+  ],
+  [
+   "J01020.01",
+   "Clinical chemistry automated analyzer",
+   1
+  ],
+  [
+   "J01030.01",
+   "Centrifugal clinical chemistry automated analyzer",
+   1
+  ],
+  [
+   "J01040.01",
+   "Dry type clinical chemistry automated analyzer",
+   1
+  ],
+  [
+   "J01050.01",
+   "Packed type clinical chemistry automated analyzer",
+   1
+  ],
+  [
+   "J01060.01",
+   "Fluorometer for clinical use",
+   1
+  ],
+  [
+   "J01070.01",
+   "Photometer for clinical use",
+   1
+  ],
+  [
+   "J01080.01",
+   "Spectrophotometer for clinical use",
+   1
+  ],
+  [
+   "J01090.01",
+   "Colorimeter for clinical use",
+   1
+  ],
+  [
+   "J01100.01",
+   "analyzer, photometer, flame emission",
+   1
+  ],
+  [
+   "J01110.01",
+   "Protein electrophoresis system",
+   1
+  ],
+  [
+   "J01120.01",
+   "analyzer, Chromatograph, liquid gas",
+   1
+  ],
+  [
+   "J01130.01",
+   "analyzer, Chromatograph, high pressure liquid",
+   1
+  ],
+  [
+   "J01140.01",
+   "Mass spectrometry",
+   1
+  ],
+  [
+   "J01150.01",
+   "Electrolyte, Ion-selective analyzer (",
+   1
+  ],
+  [
+   "J01160.01",
+   "Protein analyzer, electronic, plasmonic (",
+   1
+  ],
+  [
+   "J02010.01",
+   "Radiation survey meter, beta ray",
+   2
+  ],
+  [
+   "J02020.01",
+   "Radiation survey meter, gamma ray",
+   2
+  ],
+  [
+   "J02030.01",
+   "Radiation survey meter, gamma ray, beta ray",
+   2
+  ],
+  [
+   "J03010.01",
+   "Glucose analyzer for clinical use",
+   1
+  ],
+  [
+   "J03020.01",
+   "Hematology analyzer, cell-quantifying",
+   1
+  ],
+  [
+   "J03030.01",
+   "Oximeter, in vitro, line-powered",
+   2
+  ],
+  [
+   "J03040.01",
+   "Cholesterol analyzer, laboratory",
+   1
+  ],
+  [
+   "J03050.01",
+   "Hematology analyzer, glycohemoglobin",
+   1
+  ],
+  [
+   "J03060.01",
+   "Catecholamine analyzer",
+   1
+  ],
+  [
+   "J03070.01",
+   "Creatinine analyzer",
+   1
+  ],
+  [
+   "J03080.01",
+   "Lactate analyzer",
+   1
+  ],
+  [
+   "J03090.01",
+   "analyzer, Bilirubinometry",
+   1
+  ],
+  [
+   "J03100.01",
+   "Hemoglobin analyzer",
+   1
+  ],
+  [
+   "J03110.01",
+   "Hematocrit analyzer",
+   1
+  ],
+  [
+   "J03120.01",
+   "analyzer, blood gases",
+   1
+  ],
+  [
+   "J03130.01",
+   "Erythrocyte sedimentation rate analyzer",
+   1
+  ],
+  [
+   "J03140.01",
+   "Heparin analyzer",
+   1
+  ],
+  [
+   "J03150.01",
+   "Blood viscometer for clinical use",
+   1
+  ],
+  [
+   "J04010.01",
+   "Blood glucose meter for self test",
+   3
+  ],
+  [
+   "J04020.01",
+   "Urine analyzer for self test",
+   2
+  ],
+  [
+   "J04030.01",
+   "Endocrinology/hormone analyzer for self test, related to pregnancy",
+   2
+  ],
+  [
+   "J04040.01",
+   "Blood coagulation analyzer for self test",
+   3
+  ],
+  [
+   "J05010.01",
+   "Coagulation analyzer",
+   1
+  ],
+  [
+   "J05020.01",
+   "Haematology analyzer, thrombosis",
+   1
+  ],
+  [
+   "J05030.01",
+   "Aggregrometer, platelet",
+   1
+  ],
+  [
+   "J06010.01",
+   "Viscometer, electronic",
+   1
+  ],
+  [
+   "J06020.01",
+   "Sperm/semen analyzer",
+   1
+  ],
+  [
+   "J06030.01",
+   "analyzer, human milk",
+   1
+  ],
+  [
+   "J06040.01",
+   "Osmometer for clinical use",
+   1
+  ],
+  [
+   "J07010.01",
+   "Urine chemistry analyzer, (semi-)automated",
+   1
+  ],
+  [
+   "J07020.01",
+   "Urine cell image analyzer, (semi-)automated",
+   1
+  ],
+  [
+   "J07030.01",
+   "analyzer, stool",
+   1
+  ],
+  [
+   "J07040.01",
+   "Urine specific gravity kit",
+   1
+  ],
+  [
+   "J08010.01",
+   "IVD reagents for electrolyte tests",
+   2
+  ],
+  [
+   "J08020.01",
+   "IVD reagents for blood gas analysis",
+   2
+  ],
+  [
+   "J08030.01",
+   "IVD reagents for total Hb test",
+   2
+  ],
+  [
+   "J08040.01",
+   "IVD reagents for clinical enzymes (AST)",
+   2
+  ],
+  [
+   "J08050.01",
+   "IVD Reagents for congenital anomaly screening",
+   3
+  ],
+  [
+   "J08060.01",
+   "General calibrators, controls o",
+   1
+  ],
+  [
+   "J08060.02",
+   "General calibrators, controls or standards, class, for clinical chemistry",
+   2
+  ],
+  [
+   "J08060.03",
+   "General calibrators, controls orstandards, class, for clinical chemistry",
+   3
+  ],
+  [
+   "J09010.01",
+   "IVD reagents for hematological stains",
+   1
+  ],
+  [
+   "J09020.01",
+   "IVD reagents for erythrocyte sedimentation rate(ESR)",
+   2
+  ],
+  [
+   "J09030.01",
+   "IVD supportive reagents for flow cytometric test",
+   1
+  ],
+  [
+   "J09040.01",
+   "IVD reagents for flow cytometric test",
+   2
+  ],
+  [
+   "J10010.01",
+   "IVD reagents for diagnostic blood coagulation test",
+   3
+  ],
+  [
+   "J10020.01",
+   "IVD reagents for blood coagulation factor test",
+   2
+  ],
+  [
+   "J10030.01",
+   "IVD reagents for red cell agglutination, not for transfusion",
+   2
+  ],
+  [
+   "J11010.01",
+   "IVD reagents for diabetes mellitus C-(C-peptide)",
+   2
+  ],
+  [
+   "J11020.01",
+   "IVD reagents for kidney metabolite measurement test",
+   2
+  ],
+  [
+   "J11030.01",
+   "IVD reagents for bone and mineral metabolite measurement test",
+   2
+  ],
+  [
+   "J11040.01",
+   "IVD reagents for endocrine hormone and peptide",
+   2
+  ],
+  [
+   "J11050.01",
+   "IVD reagents for neurosecretion function (Bombesin)",
+   2
+  ],
+  [
+   "J11060.01",
+   "IVD Reagents for thyroid function hormone tests",
+   2
+  ],
+  [
+   "J11070.01",
+   "IVD Reagents for pregnancy/childbirth hormone and protein tests",
+   2
+  ],
+  [
+   "J12010.01",
+   "IVD reagents for urine chemistry",
+   2
+  ],
+  [
+   "J12020.01",
+   "IVD reagents for fecal occult blood test",
+   2
+  ],
+  [
+   "J12030.01",
+   "IVD reagents for fecal albumin test",
+   2
+  ],
+  [
+   "J13010.01",
+   "Clinical IVD strip for glucose strip",
+   2
+  ],
+  [
+   "J13020.01",
+   "Clinical IVD strip for protein/lipid strip (Cholesterol), (HDL)",
+   2
+  ],
+  [
+   "J13030.01",
+   "Clinical IVD strip for endocrine, related to pregnant",
+   2
+  ],
+  [
+   "J14010.01",
+   "IVD strip for glucose self test",
+   3
+  ],
+  [
+   "J14020.01",
+   "IVD strip for protein/lipid self test",
+   2
+  ],
+  [
+   "J14030.01",
+   "IVD strip for endocrine self test",
+   2
+  ],
+  [
+   "J14040.01",
+   "IVD strip for blood coagulation self test",
+   3
+  ],
+  [
+   "J20010.01",
+   "Other instruments or devices, class, for other clinical chemistry",
+   1
+  ],
+  [
+   "J20010.02",
+   "Other instruments or devices, class, for other clinical chemistry",
+   2
+  ],
+  [
+   "J20010.03",
+   "Other instruments or devices, class, for other clinical chemistry",
+   3
+  ],
+  [
+   "J20020.01",
+   "Other Reagents, class, for clinical chemistry",
+   1
+  ],
+  [
+   "J20020.02",
+   "Other Reagents, class, for clinical chemistry",
+   2
+  ],
+  [
+   "J20020.03",
+   "Other Reagents, class , for clinical chemistry",
+   3
+  ],
+  [
+   "J20030.01",
+   "Other IVD strip, class, for clinical chemistry",
+   1
+  ],
+  [
+   "J20030.02",
+   "Other IVD strip, class, for clinical chemistry",
+   2
+  ],
+  [
+   "J20030.03",
+   "Other IVD strip, class, for clinical chemistry",
+   3
+  ],
+  [
+   "K01010.01",
+   "Enzyme immunoassay/ELISA analyzer",
+   1
+  ],
+  [
+   "K01020.01",
+   "Fluorimetric immunoassay analyzer(FIA), stationary",
+   1
+  ],
+  [
+   "K01030.01",
+   "Chemiluminescence assay(CLIA) analyzer",
+   1
+  ],
+  [
+   "K01040.01",
+   "Immunonephelometry analyzer",
+   1
+  ],
+  [
+   "K01050.01",
+   "Immunoabsorbance analyzer",
+   1
+  ],
+  [
+   "K01060.01",
+   "Flow cytometry",
+   1
+  ],
+  [
+   "K01070.01",
+   "Immunodilution analyzer for clinical use",
+   1
+  ],
+  [
+   "K02010.01",
+   "IVD reagents for specific protein(immunoglobulin) test",
+   2
+  ],
+  [
+   "K02020.01",
+   "IVD reagents for specific protein(complement component) test (C1q, C3/C3c, C4, C5a, C5-9",
+   2
+  ],
+  [
+   "K02030.01",
+   "IVD reagents for cardiac marker B",
+   3
+  ],
+  [
+   "K02040.01",
+   "IVD reagents for in born error of metabolism",
+   3
+  ],
+  [
+   "K02050.01",
+   "IVD reagents for general immune test (Glucose), (Bilirubin), (BUN), (Creatinine), (Creatine), (Uric acid), (Am",
+   2
+  ],
+  [
+   "K02060.01",
+   "IVD reagents for anemia test (Erythropoietin), (Ferritin), (Folate), (Iron)",
+   2
+  ],
+  [
+   "K02070.01",
+   "IVD reagents for vitamin test",
+   2
+  ],
+  [
+   "K02080.01",
+   "IVD reagents for tumor marker (Bladder Tumor)",
+   3
+  ],
+  [
+   "K02090.01",
+   "General Calibrators, controls or standards, class, for clinical immunology, not a component of specific kit, wide use",
+   1
+  ],
+  [
+   "K02090.02",
+   "General Calibrators, controls or standards, class, for clinical immunology, not a component of specific kit, wide use",
+   2
+  ],
+  [
+   "K02090.03",
+   "General Calibrators, controls or standards, class, for clinical immunology, not a component of specific kit, wide use",
+   3
+  ],
+  [
+   "K02090.04",
+   "General Calibrators, controls or standards, class, for clinical immunology, not a component of specific kit, wide use",
+   4
+  ],
+  [
+   "K03010.01",
+   "IVD reagents for autoimmune disease",
+   2
+  ],
+  [
+   "K03020.01",
+   "IVD reagents for inflammatory tests (Circulating Immune Complexes), C",
+   2
+  ],
+  [
+   "K03030.01",
+   "IVD reagents for allergy test (Histamine), (Immunoglobulin) E",
+   2
+  ],
+  [
+   "K04010.01",
+   "IVD reagents for histocompatibility antigen, antibody for transfusion or transplantation, immunological method",
+   3
+  ],
+  [
+   "K04010.02",
+   "Complement for lymphocytotoxicity",
+   1
+  ],
+  [
+   "K04020.01",
+   "IVD reagents for histocompatibility antigen, antibody not for transfusion or transplantation, immunological method",
+   2
+  ],
+  [
+   "K04030.01",
+   "IVD reagents for flow cytometric HLA test",
+   3
+  ],
+  [
+   "K05010.01",
+   "IVD reagents for diagnosis of HIV, HBV, HCV",
+   4
+  ],
+  [
+   "K05020.01",
+   "IVD reagents for serotyping or patient monitoring of HIV, HBV, HCV, HTLV, immunological method",
+   3
+  ],
+  [
+   "K05030.01",
+   "IVD reagents for infectious disease marker(Diagnosis of Sexually transmitted disease, Legally designated infectious pathogens other than `high risk",
+   3
+  ],
+  [
+   "K05040.01",
+   "IVD reagents for Infectious disease marker(Detection of low infectivity pathogen), immunological method",
+   2
+  ],
+  [
+   "K05050.01",
+   "IVD reagents for infectious inflammatory test - DNAse B(Anti-Streptococcal Deoxyribonuclease B(Anti-DNAase B)), -",
+   2
+  ],
+  [
+   "K05060.01",
+   "IVD reagents for diagnosis of HIV immunological method for self test",
+   4
+  ],
+  [
+   "K05070.01",
+   "IVD reagents for self testing of Influenza virus or SARS-CoV-2 using immunological method",
+   3
+  ],
+  [
+   "K06010.01",
+   "IVD reagents for Cardiovascular, centralnervous system TDM test (Digoxin), (Digitoxin), (Disopyramide)",
+   3
+  ],
+  [
+   "K06020.01",
+   "IVD Reagents for antibiotic and antiviral",
+   3
+  ],
+  [
+   "K06030.01",
+   "IVD reagents for toxin, heavy metal and drugs of abuse",
+   2
+  ],
+  [
+   "K06040.01",
+   "IVD reagents for complementar",
+   2
+  ],
+  [
+   "K06050.01",
+   "IVD reagents for companion diagnostics with immunological method",
+   3
+  ],
+  [
+   "K06060.01",
+   "IVD reagents for self testing of drugs of abuse",
+   2
+  ],
+  [
+   "K20010.01",
+   "Devices for other clinical immunology",
+   1
+  ],
+  [
+   "K20020.01",
+   "Other reagents, class , for clinical immunology",
+   1
+  ],
+  [
+   "K20020.02",
+   "Other reagents, class , for clinical immunology",
+   2
+  ],
+  [
+   "K20020.03",
+   "Other reagents, class , for clinical immunology",
+   3
+  ],
+  [
+   "K20020.04",
+   "Other reagents, class , for clinical immunology",
+   4
+  ],
+  [
+   "L01010.01",
+   "Hemagglutination assay device for transfusion -",
+   1
+  ],
+  [
+   "L01020.01",
+   "Blood type(automation) analyzer",
+   1
+  ],
+  [
+   "L02010.01",
+   "IVD reagents for ABORhD blood typing, red cell agglutination ABO typing test, RhD typing test",
+   4
+  ],
+  [
+   "L02020.01",
+   "IVD reagents for blood typing other than ABO",
+   3
+  ],
+  [
+   "L02030.01",
+   "IVD reagents for red cell agglutination -(Anti-globulin), - (Polyspecific anti-human globulin, Monospecific anti-human globulin)",
+   3
+  ],
+  [
+   "L02040.01",
+   "IVD reagents for ABORhD blood typing test notfor transfusion or transplantation, molecular diagnostic test",
+   4
+  ],
+  [
+   "L02050.01",
+   "IVD reagents for transfusionor transplantation for not ABORhD blood typing test, molecular diagnostic test",
+   3
+  ],
+  [
+   "L02060.01",
+   "General calibrators, controls or standards, class , for blood transfusion",
+   1
+  ],
+  [
+   "L02060.02",
+   "General calibrators, controls or standards, class , for blood transfusion",
+   2
+  ],
+  [
+   "L02060.03",
+   "General calibrators, controls or standards, class , for blood transfusion",
+   3
+  ],
+  [
+   "L02060.04",
+   "General calibrators, controls or standards, class , for blo",
+   4
+  ],
+  [
+   "L20010.01",
+   "Other devices, class , for bloodtransfusion",
+   1
+  ],
+  [
+   "L20010.02",
+   "Other devices, class , for bloodtransfusion",
+   2
+  ],
+  [
+   "L20020.01",
+   "Other reagents, class , for blood transfusion",
+   1
+  ],
+  [
+   "L20020.02",
+   "Other reagents, class , for blood transfusion",
+   2
+  ],
+  [
+   "L20020.03",
+   "Other reagents, class , for blood transfusion",
+   3
+  ],
+  [
+   "L20020.04",
+   "Other reagents, class , for blood transfusion",
+   4
+  ],
+  [
+   "M01010.01",
+   "Microbial identification analyzer",
+   1
+  ],
+  [
+   "M01020.01",
+   "Microbial susceptibility testing analyzer",
+   1
+  ],
+  [
+   "M01030.01",
+   "Microbial auto stainer",
+   1
+  ],
+  [
+   "M02010.01",
+   "IVD reagents for staining or culturing clinical microbiology",
+   1
+  ],
+  [
+   "M02020.01",
+   "IVD reagents and media for antibiotic susceptibility",
+   2
+  ],
+  [
+   "M02030.01",
+   "IVD reagents for Infectious disease marker(Drug resistant microorganism)",
+   3
+  ],
+  [
+   "M02040.01",
+   "General calibrators, contr",
+   1
+  ],
+  [
+   "M02040.02",
+   "General calibrators, controls or standards, class, for clinical microbiology",
+   2
+  ],
+  [
+   "M02040.03",
+   "General calibrators, controls or standards, class, for clinical microbiology",
+   3
+  ],
+  [
+   "M20010.01",
+   "Devices for other clinical microbiology",
+   1
+  ],
+  [
+   "M20020.01",
+   "Other Reagents, class, forclinical microbiology",
+   1
+  ],
+  [
+   "M20020.02",
+   "Other Reagents, class, forclinical microbiology",
+   2
+  ],
+  [
+   "M20020.03",
+   "Other Reagents, class, forclinical microbiology",
+   3
+  ],
+  [
+   "N01010.01",
+   "Nucleic acid electrophoresis devices",
+   1
+  ],
+  [
+   "N01020.01",
+   "General gene amplificator, nucleic acid, without fluorescence meter",
+   1
+  ],
+  [
+   "N01030.01",
+   "Real-time gene amplificator, nucleic acid",
+   2
+  ],
+  [
+   "N01040.01",
+   "analyzer, microarray chip",
+   2
+  ],
+  [
+   "N01050.01",
+   "Genetic analyzer, sequencing, sanger's method (DNA",
+   2
+  ],
+  [
+   "N01060.01",
+   "Next-generation sequencer",
+   2
+  ],
+  [
+   "N01070.01",
+   "Digital gene amplificator, nucleic a",
+   2
+  ],
+  [
+   "N02010.01",
+   "Molecular diagnostic reagents for congenital or genetic disease",
+   3
+  ],
+  [
+   "N02020.01",
+   "IVD reagents for congenital anomaly screening",
+   3
+  ],
+  [
+   "N02030.01",
+   "IVD reagents for cancer related gene BRAF",
+   3
+  ],
+  [
+   "N03010.01",
+   "IVD reagents for pharmacogenetics",
+   3
+  ],
+  [
+   "N03020.01",
+   "IVD reagents for complementary companion diagnostics with",
+   2
+  ],
+  [
+   "N03030.01",
+   "IVD reagents for companion diagnostics with NAT",
+   3
+  ],
+  [
+   "N04010.01",
+   "IVD reagents for histocompatibility antigen, antibody for transfusion or transplantation, molecular diagnostics",
+   3
+  ],
+  [
+   "N04020.01",
+   "IVD reagents for histocompatibility antigen, antibody not for transfusion or transplantation but for specific disease diagnosis, molecular diagno",
+   2
+  ],
+  [
+   "N05010.01",
+   "IVD reagents for diagnosis of HIV, HBV, HCV",
+   4
+  ],
+  [
+   "N05020.01",
+   "IVD reagents for genotyping or patient monitoring of HIV, HBV, HCV, HTLV, molecular diagnostics",
+   3
+  ],
+  [
+   "N05030.01",
+   "IVD reagents for infectious disease marker(Diagnosis of Sexually transmitted disease, Legally designated infectious pathogens other than `high risk p",
+   3
+  ],
+  [
+   "N05040.01",
+   "IVD reagents for Infectious disease marker(Detection of low infectivity pathogen), nucleic acid test",
+   2
+  ],
+  [
+   "N05050.01",
+   "General calibrators, controls or standards, class, for molecular diagnosis",
+   1
+  ],
+  [
+   "N05050.02",
+   "General calibrators, control",
+   2
+  ],
+  [
+   "N05050.03",
+   "General calibrators, controlsor standards, class, for molecular diagnosis",
+   3
+  ],
+  [
+   "N05050.04",
+   "General calibrators, controlsor standards, class, for molecular diagnosis",
+   4
+  ],
+  [
+   "N20010.01",
+   "Other devices, class, for molecular diagnostics",
+   1
+  ],
+  [
+   "N20010.02",
+   "Other devices, class, for molecular diagnostics",
+   2
+  ],
+  [
+   "N20020.01",
+   "Other reagents, class, for molecular diagnostics",
+   1
+  ],
+  [
+   "N20020.02",
+   "Other reagents, class, for molecular diagnostics",
+   2
+  ],
+  [
+   "N20020.03",
+   "Other reagents, class, for molecular diagnostics",
+   3
+  ],
+  [
+   "N20020.04",
+   "Other reagents, class, for molecular diagnostics",
+   4
+  ],
+  [
+   "O01010.01",
+   "Cell/histopathologic image processor",
+   1
+  ],
+  [
+   "O01020.01",
+   "Cell/histopathology diagnosticanalyzer",
+   2
+  ],
+  [
+   "O02010.01",
+   "Histological staining reagent",
+   1
+  ],
+  [
+   "O02010.02",
+   "Histological staining reagent , Immunohistochemistry reagent",
+   2
+  ],
+  [
+   "O03010.01",
+   "Nucleic acid in situ hybridization (FISH, SISH)",
+   1
+  ],
+  [
+   "O03010.02",
+   "Nucleic acid in situ hybridization (FISH, SISH) II",
+   2
+  ],
+  [
+   "O03010.03",
+   "Nucleic acid in situ hybridization (FISH, SISH) III",
+   3
+  ],
+  [
+   "O04010.01",
+   "IVD reagents for complementary companion diagnostics with protein level",
+   2
+  ],
+  [
+   "O04020.01",
+   "IVD reagents for companion diagnostics with protein level",
+   3
+  ],
+  [
+   "O20010.01",
+   "Other devices, class, for pathological test",
+   1
+  ],
+  [
+   "O20010.02",
+   "Other devices, class, for pathological test",
+   2
+  ],
+  [
+   "O20020.01",
+   "Other reagents, class, for pathological test",
+   1
+  ],
+  [
+   "O20020.02",
+   "Other reagents, class, for pathological test",
+   2
+  ],
+  [
+   "O20020.03",
+   "Other reagent,s class, for pathological test",
+   3
+  ]
+ ]
+}
