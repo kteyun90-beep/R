@@ -106,6 +106,30 @@ class _HazardMark:
 HAZARD_RE = _HazardMark()
 SANCTIONED = ["이란", "북한", "조선민주주의인민공화국", "쿠바", "Iran", "Cuba", "DPRK"]
 ORIGIN_RE = re.compile(r"(원산지|제조국)\s*[:：]?\s*([^\n,;]{1,20})")
+# 원재료 줄의 'OO산' 원산지: '석류착즙액 40%(튀르키예산, 석류 100%)', '석류농축액(이란산)'.
+# '구연산·젖산·엽산'처럼 '산'으로 끝나는 성분 이름은 원산지가 아님
+_ORIGIN_SAN_RE = re.compile(r"(?:^|[\s(\[,/:：])([가-힣]{2,8})\s*산(?![가-힣])")
+ACID_WORDS = ("구연", "젖", "엽", "초", "유", "인", "탄", "규", "수", "판토텐", "아스코르브", "글루탐", "히알루론", "살리실",
+              "아미노", "지방", "올레", "리놀레", "리놀렌", "팔미트", "스테아르", "주석", "사과", "호박", "숙신", "푸마르",
+              "소르빈", "벤조", "프로피온", "아세트", "알긴", "카프르", "라우르", "엘라그", "니코틴", "폴리", "수입", "외국", "원")
+
+
+def ingredient_origins(text, item=""):
+    """원재료 글자에서 'OO산' 원산지를 찾는다. item이 있으면 그 원료가 나온 뒤 40자 안에서만."""
+    t = str(text or "")
+    if item:
+        spans = [t[m.start():m.start() + 40] for m in re.finditer(re.escape(item), t)]
+    else:
+        spans = [t]
+    out = []
+    for sp in spans:
+        for m in _ORIGIN_SAN_RE.finditer(sp):
+            w = m.group(1)
+            if w not in ACID_WORDS and w not in out:
+                out.append(w)
+    return out
+
+
 GIFT_WORDS = ["증정", "사은품", "구성품"]
 # "이름은 규제 품목 같지만 실제로는 대상이 아닌 유형" 표. 규칙 파일(rules/legacy_patch.json)의 out_of_scope 에 있다.
 # 코드를 고치지 않고 표에 줄을 추가해 늘린다. 예: 도장 도구, 가스를 쓰지 않는 전기식 라이터.
@@ -755,9 +779,28 @@ def storage_sentence(text):
     return ""
 
 
+# 배송 안내: '냉동된 제품이 아이스팩과 함께 아이스박스에 담겨 배송', '해동되어 도착' → 보관 지시가 아님
+SHIPPING_RE = re.compile(r"배송|택배|아이스\s*(박스|팩)|해동\s*(되어|된\s*상태)|도착|수령|교환|반품|포장되")
+
+
+def storage_before_open(text):
+    """'실온보관 / 개봉후 냉장보관' → '실온보관' (개봉 후 문구 앞뒤의 원래 보관방법). 원래 보관방법이 실온 쪽이 아니면 ''."""
+    t = str(text or "")
+    m = AFTER_OPEN_RE.search(t)
+    if not m:
+        return ""
+    rest = re.split(r"[.\n。]", t[m.end():], maxsplit=1)
+    main = (t[:m.start()].strip(" /,·-(") + " " + (rest[1] if len(rest) > 1 else "")).strip()
+    if re.search(r"실온|상온|서늘|건조한|직사광선|그늘|통풍", main) and not COLD_WORD_RE.search(main):
+        return main
+    return ""
+
+
 def storage_not_rule(text):
     """보관방법 후보 문장이 실제 보관 지시가 아니면 그 이유, 맞으면 ''."""
     t = str(text or "")
+    if COLD_WORD_RE.search(t) and SHIPPING_RE.search(t) and not STORAGE_WORD_RE.search(t):
+        return "배송 안내 문구"
     if AVOID_TEMP_RE.search(t) and not re.search(r"(냉장|냉동)\s*(보관|보존|유통)(?!\s*(하지|금지|마시|마세요))", t):
         return "피해야 할 온도 문구"
     if not COLD_WORD_RE.search(t):
@@ -1559,6 +1602,13 @@ class Legacy:
                                                        understanding.get("product_type", ""))
             for k, v in list((src or {}).items()):
                 why = storage_not_rule((v or {}).get("text")) if isinstance(v, dict) else ""
+                main = storage_before_open(v.get("text")) if why == "개봉 후·조리 후 문구" else ""
+                if main:
+                    # '실온보관 / 개봉후 냉장보관' → 개봉 전 보관방법(실온)으로 본다 (가이드: 개봉 후 냉장은 등록가능)
+                    cls, _ = self.storage.classify_storage_text(main, understanding.get("product_type", ""))
+                    src[k] = dict(v, **{"class": cls, "text": main})
+                    notes["storage_after_open"] = f"'{str(v.get('text'))[:40]}' → 개봉 후 문구는 빼고 '{main[:20]}'로 판단"
+                    continue
                 if why:
                     src[k] = None
                     notes["storage_ignored"] = (notes.get("storage_ignored", "보관방법으로 보지 않음:") + f" {v.get('text')} ({why})")[:300]
@@ -1585,6 +1635,8 @@ class Legacy:
             sc = (storage_comparison or {}).get("final_class")
             if isinstance(storage_comparison, dict) and sc in ("UNKNOWN", "REJECT", None):
                 sent = storage_sentence(plain)
+                if storage_not_rule(sent) == "개봉 후·조리 후 문구":
+                    sent = storage_before_open(sent)
                 if sent and not storage_not_rule(sent):
                     cls, txt = self.storage.classify_storage_text(sent, understanding.get("product_type", ""))
                     if cls in ("APPROVE", "DROP", "CONDITIONAL"):
@@ -1758,7 +1810,14 @@ class Legacy:
             out.setdefault("legacy", {})["sc_note"] = f"상세·고시에 제재국가 표기가 있으나 제출 라벨 원산지({doc_origins[0][:20]})가 우선"
         # 주재료 원산지를 확인해야 하는 식품 (석류, 커피, 피스타치오 등)
         main_item = next((w for w in MAIN_ORIGIN_ITEMS if w in env["name"]), "") if ctx.get("is_food") else ""
-        known_origins = [o for o in [origin] + label_origins + doc_origins if o.strip() and not o.strip().startswith(ORIGIN_NOINFO)]
+        # 원재료 줄에 적힌 'OO산'도 원산지 표기로 본다 (예: '석류착즙액 40%(튀르키예산)'). 주재료가 있으면 그 원료 옆의 표기만
+        ing_origins = ingredient_origins(blob, main_item)
+        if ing_origins and any(w in o for o in ing_origins for w in SANCTIONED) and not doc_origins:
+            sanction_hit = True
+        known_origins = [o for o in [origin] + label_origins + doc_origins + ing_origins
+                         if o.strip() and not o.strip().startswith(ORIGIN_NOINFO)]
+        if ing_origins and main_item:
+            out.setdefault("legacy", {})["sc_origin_ing"] = f"원재료 줄의 {main_item} 원산지: {', '.join(ing_origins)[:30]}"
 
         # 트리 진입 신호
         positive("gate_ML", ctx["has_misleading"], {"understand"})

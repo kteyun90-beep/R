@@ -9,7 +9,7 @@ import json
 import os
 import re
 
-SEV = {"NA": 0, "APPROVE": 1, "HOLD": 2, "DROP": 3, "REJECT": 4}  # engine.SEVERITY와 같게
+SEV = {"NA": 0, "APPROVE": 1, "HOLD": 2, "REJECT": 3, "DROP": 4}  # engine.SEVERITY와 같게
 
 # 기존 엔진 분류 이름 → 새 엔진 검수 유형 (대상으로 본 근거를 보여 줄 때 쓴다)
 LEGACY_TO_CHECK = {

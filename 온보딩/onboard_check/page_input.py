@@ -242,10 +242,10 @@ def groups(result: dict) -> dict:
             g["decided"].append({"verdict": "APPROVE", "check": title,
                                  "message": "; ".join(f["message"] for f in rows if f.get("message"))})
     verdicts = {d["verdict"] for d in g["decided"]}
-    if "REJECT" in verdicts:  # 반려와 등록불가가 같이 있으면 반려가 최종 (업무 기준)
-        g["conclusion"], g["level"] = "공개 자료만으로 반려(REJECT) 사유가 있음" + (" (등록불가 사유도 있음)" if "DROP" in verdicts else ""), "REJECT"
-    elif "DROP" in verdicts:
-        g["conclusion"], g["level"] = "공개 자료만으로 등록불가(DROP) 사유가 있음", "DROP"
+    if "DROP" in verdicts:  # 등록불가와 반려가 같이 있으면 등록불가가 최종 (업무 기준)
+        g["conclusion"], g["level"] = "공개 자료만으로 등록불가(DROP) 사유가 있음" + (" (반려 사유도 있음)" if "REJECT" in verdicts else ""), "DROP"
+    elif "REJECT" in verdicts:
+        g["conclusion"], g["level"] = "공개 자료만으로 반려(REJECT) 사유가 있음", "REJECT"
     elif g["need_docs"] or g["lacking"]:
         g["conclusion"], g["level"] = "공개 자료에서 걸리는 것은 없음. 아래 항목은 서류 또는 추가 자료로 확인 필요", "HOLD"
     else:

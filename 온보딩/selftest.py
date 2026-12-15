@@ -181,8 +181,8 @@ check("11 규칙에 없는 값 → HOLD, 값 표시", by(r, "A_ROOT")["verdict"]
 r = run2(a_grade=KeyError)
 check("11 값 없음 → HOLD", by(r, "A_ROOT")["verdict"] == "HOLD", by(r, "A_ROOT"))
 r = run2(a_grade="위험", CHK_B_IMG=True)
-check("11 중복 저촉 모두 표시, 반려와 등록불가가 같이 있으면 최종은 반려 (업무 기준)", by(r, "A_ROOT")["verdict"] == "DROP" and by(r, "B_ROOT")["verdict"] == "REJECT"
-      and r["final"] == "REJECT", r["final"])
+check("11 중복 저촉 모두 표시, 반려와 등록불가가 같이 있으면 최종은 등록불가 (업무 기준)", by(r, "A_ROOT")["verdict"] == "DROP" and by(r, "B_ROOT")["verdict"] == "REJECT"
+      and r["final"] == "DROP", r["final"])
 r = run2(CHK_B_TEXT=KeyError)
 check("11 체크항목 하나 모름 → HOLD", by(r, "B_ROOT")["verdict"] == "HOLD", by(r, "B_ROOT"))
 r = run2(CHK_B_TEXT=KeyError, CHK_B_IMG=True)
@@ -863,6 +863,20 @@ check("51 딜도 '진동 마사지기'는 품목 후보 아님, 윤활제는 그
       lb.md_item_hits("리얼 딜도 진동 마사지기") == [] and lb.md_item_hits("진동 마사지기 어깨 안마")
       and lb.md_item_hits("딜도 세트 마사지젤 윤활제") and lb.md_mislead_words("의료용 실리콘 소재로 안전") == []
       and lb.md_mislead_words("의료용 등급 실리콘") == [] and lb.md_mislead_words("근육통 완화 의료용 패치") != [])
+
+# 52. '실온보관 / 개봉후 냉장보관'은 실온, 배송 안내의 '냉동된 제품…아이스박스'는 보관방법 아님
+check("52 개봉 후 냉장 문구는 앞의 실온으로, 배송 안내는 보관방법 아님",
+      lb.storage_before_open("실온보관 / 개봉후 냉장보관") == "실온보관"
+      and lb.storage_before_open("냉장보관 / 개봉후 빨리 드세요") == ""
+      and lb.storage_not_rule("냉동된 제품이 아이스팩과 함께 아이스박스에 담겨 배송") == "배송 안내 문구"
+      and lb.storage_not_rule("냉동 보관 (아이스박스 배송)") == ""
+      and lb.storage_not_rule("-18℃ 이하 냉동보관") == "")
+
+# 53. 원재료 줄의 'OO산' 원산지 (주재료 석류 등)
+check("53 원재료 줄 'OO산'을 원산지로 읽고 구연산·수입산은 제외",
+      lb.ingredient_origins("올리브오일 60%(스페인산), 석류착즙액 40%(튀르키예산, 석류 100%)", "석류") == ["튀르키예"]
+      and lb.ingredient_origins("석류농축액(이란산), 구연산", "석류") == ["이란"]
+      and lb.ingredient_origins("석류추출물(수입산), 구연산, 엽산", "석류") == [])
 
 print()
 print(f"{'실패 ' + str(len(fails)) + '건: ' + ', '.join(fails) if fails else '전부 통과'}")
