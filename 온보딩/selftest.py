@@ -181,8 +181,8 @@ check("11 규칙에 없는 값 → HOLD, 값 표시", by(r, "A_ROOT")["verdict"]
 r = run2(a_grade=KeyError)
 check("11 값 없음 → HOLD", by(r, "A_ROOT")["verdict"] == "HOLD", by(r, "A_ROOT"))
 r = run2(a_grade="위험", CHK_B_IMG=True)
-check("11 중복 저촉 모두 표시", by(r, "A_ROOT")["verdict"] == "DROP" and by(r, "B_ROOT")["verdict"] == "REJECT"
-      and r["final"] == "DROP", r["final"])
+check("11 중복 저촉 모두 표시, 반려와 등록불가가 같이 있으면 최종은 반려 (업무 기준)", by(r, "A_ROOT")["verdict"] == "DROP" and by(r, "B_ROOT")["verdict"] == "REJECT"
+      and r["final"] == "REJECT", r["final"])
 r = run2(CHK_B_TEXT=KeyError)
 check("11 체크항목 하나 모름 → HOLD", by(r, "B_ROOT")["verdict"] == "HOLD", by(r, "B_ROOT"))
 r = run2(CHK_B_TEXT=KeyError, CHK_B_IMG=True)
@@ -493,14 +493,14 @@ check("33 유사 품목에 오인 문구가 있으면 증빙 요청", lb.md_item
       and lb.md_mislead_words("무릎 통증 완화 보호대") == ["통증", "완화"] and lb.md_mislead_words("운동용 보호대") == [])
 _mc = rp.mismatch_causes({"1": _res1, "2": dict(_res1, id="2")}, {"1": {"verdict": "APPROVE"}, "2": {"verdict": "APPROVE"}})
 check("25 불일치 원인별 집계", _mc and _mc[0][0] == 2 and "유해화학물질" in _mc[0][1] and "확인 필요" in _mc[0][1], _mc)
-_cl = pi.build({"name": "여성 니트 가디건", "notices": {"소재": "면"}, "image_texts": ["100% COTTON SOFT KNIT"], "images_total": 1, "images_read": 1,
+_cl = pi.build({"name": "여성 니트 가디건", "notices": {"소재": "면"}, "image_texts": ["How to use: apply a small amount to clean hands", "Keep out of reach of children and store in a cool place"], "images_total": 1, "images_read": 1,
                 "understand": {"product_type": "가디건"}})
 _dt = pi.build({"name": "주방 세정제", "notices": {"품명": "세정제"}, "image_texts": ["CLEANER 500ML"], "images_total": 1, "images_read": 1,
                 "understand": {"product_type": "세정제", "dg_tg_match": "세정제"}})
 _ph = pi.build({"name": "여성 니트 가디건", "notices": {"소재": "면"}, "image_texts": ["2", "S M L"], "images_total": 1, "images_read": 1,
                 "understand": {"product_type": "가디건"}})
-check("25 한글 상세가 없을 때: 외국어 설명만 있으면 상품과 상관없이 반려(정보부족), 사진만 있으면 대상 아닐 때 통과",
-      _cl["facts"].get("sdp_quality") == "SDP부족" and _dt["facts"].get("sdp_quality") == "SDP부족" and _ph["facts"].get("sdp_quality") == "정상",
+check("25 한글 상세가 없을 때: 외국어 설명 문장만 있으면 반려(정보부족), 상표·짧은 문구('CLEANER 500ML')·사진뿐이면 대상이어도 통과 (수정 53)",
+      _cl["facts"].get("sdp_quality") == "SDP부족" and _dt["facts"].get("sdp_quality") == "정상" and _ph["facts"].get("sdp_quality") == "정상",
       (_cl["facts"].get("sdp_quality"), _dt["facts"].get("sdp_quality"), _ph["facts"].get("sdp_quality")))
 
 # 25-5. DG/TG 품목표
@@ -550,7 +550,7 @@ check("25 의료기기 아님 소명 표현", all(_nd.search(t) for t in ("본 �
 # 25-7. 상세 한글 정보 부족, 닦개 도구, 의료기기 후보 단어
 _sp = pi.build({"name": "탄력 크림", "notices": {"품명": "크림"}, "image_texts": ["탄력 크림", "50ml"], "images_total": 2, "images_read": 2,
                 "understand": {"product_type": "크림"}})
-check("25 상세를 다 읽었는데 한글이 거의 없으면 정보부족 반려", _sp["facts"].get("sdp_quality") == "SDP부족", _sp["facts"].get("sdp_quality"))
+check("25 상세에 한글이 거의 없어도 외국어 설명이 아니면 통과 (수정 53: 사진 위주 상세는 정보부족 아님)", _sp["facts"].get("sdp_quality") == "정상", _sp["facts"].get("sdp_quality"))
 _tl = [r for r in lb.load_out_of_scope() if r["id"] == "TOOL"][0]
 check("25 닦개: 상품명이 '클리너'여도 상품 종류가 유리닦개면 도구, 워셔액이 있으면 면제 안 함",
       lb.oos_status(_tl, "자동차 유리 클리너 앞유리 세차용품", "실리콘 고무 날", False, "", ptype="유리닦개")[0] is True
@@ -561,7 +561,7 @@ check("25 의료기기 후보: 자석 파스, 임테기, 관절 보호 패치", 
 _kn = pi.build({"name": "수입 핸드크림", "notices": {"용량": "50ml", "제조국": "프랑스", "사용방법": "적당량을 손에 덜어 펴 바릅니다", "제조업자": "상세페이지 참조"},
                 "image_texts": ["HAND CREAM SHEA BUTTER NOURISHING"], "images_total": 1, "images_read": 1, "understand": {"product_type": "핸드크림"}})
 _kp = pi.build({"name": "수입 핸드크림", "notices": {"용량": "상품 상세페이지 참조", "제조국": "상세참조", "사용방법": "컨텐츠 참조"},
-                "image_texts": ["HAND CREAM SHEA BUTTER NOURISHING"], "images_total": 1, "images_read": 1, "understand": {"product_type": "핸드크림"}})
+                "image_texts": ["How to use: apply a small amount to clean hands", "Keep out of reach of children and store in a cool place"], "images_total": 1, "images_read": 1, "understand": {"product_type": "핸드크림"}})
 check("25 외국어 상세라도 고시에 한글 정보가 있으면 통과, '상세페이지 참조'만 있으면 반려",
       _kn["facts"].get("sdp_quality") == "정상" and _kp["facts"].get("sdp_quality") == "SDP부족", (_kn["facts"].get("sdp_quality"), _kp["facts"].get("sdp_quality")))
 
@@ -831,6 +831,38 @@ check("46 '저온(0℃ 이하)을 피하여'는 보관 지시 아님, '0~10℃ �
       and lb.storage_temp_rule("직사광선, 고온(30℃ 이상) 및 저온(0℃ 이하)을 피하여 보관하십시오") == ""
       and lb.storage_not_rule("0~10℃ 냉장 보관, 직사광선을 피해 주세요") == ""
       and lb.storage_temp_rule("0~10℃ 냉장 보관") != "")
+
+# 47. 세트 수량('3세트')은 세트 상품이 아니고, 상품명의 본품 단어는 구성품이 아님
+_cw3 = {"set_words": ["세트", "+", "증정"], "gates": {"gate_DG": {"label": "위험물", "words": ["탈취제", "락카", "오일"], "checks": ["DG_ROOT"]}}}
+check("47 '신발 탈취제 80g, 3세트'는 보류 안 함, '스프레이건 + 락카 세트'·'에어건 세트(구성: 오일 1병)'는 보류",
+      lb.component_watch("신발장 탈취제, 80g, 3세트", "탈취제 습기 제거제 사용상 주의사항", {"gate_DG": False}, _cw3) == {}
+      and lb.component_watch("신발장 탈취제 10팩 세트", "탈취제", {"gate_DG": False}, _cw3) == {}
+      and lb.component_watch("스프레이건 + 락카 페인트 세트", "", {"gate_DG": False}, _cw3) != {}
+      and lb.component_watch("에어건 세트", "구성: 에어건 본체, 윤활 오일 1병", {"gate_DG": False}, _cw3) != {})
+
+# 48. 공개 페이지: 이미지 일부를 못 읽어도 근거 단어가 없으면 냉장냉동·꽃불류 보류 안 함
+_pp = pi.build({"name": "리필 향수공병 5ml", "notices": {"품명": "공병"}, "image_texts": ["고운 분사력으로 미스트를 뿌리듯이", "손쉬운 충전 방법"],
+                "images_total": 5, "images_read": 4, "understand": {"product_type": "빈 용기"}})
+_pc = pi.build({"name": "아이스 젤리", "notices": {"품명": "젤리"}, "image_texts": ["냉동 보관"], "images_total": 5, "images_read": 4,
+                "understand": {"product_type": "간식"}})
+check("48 일부 미판독: 냉장·불꽃 단어가 없으면 대상 아님 확정, 냉동 단어가 있으면 그대로",
+      _pp["facts"].get("gate_CF") is False and _pp["facts"].get("tf_status") == "비화약류" and _pp["facts"].get("nonfood_storage_class") == "등록가능"
+      and _pc["facts"].get("gate_CF") is True, (_pp["facts"].get("gate_CF"), _pp["facts"].get("tf_status"), _pp["facts"].get("nonfood_storage_class")))
+
+# 49. 승인 품목(제습제)이어도 상품명이 DG 품목(탈취제)이기도 하면 DG 검수
+check("49 '신발장 탈취제'를 AI가 '제습제'로 골라도 DG 검수, 그냥 제습제는 승인",
+      lb.dgtg_lookup("제습제", "발냄새 제거 신발장 탈취제 10팩 세트")["kind"] == "DG"
+      and lb.dgtg_lookup("제습제", "옷장 제습제 대용량 10개")["kind"] == "APPROVE")
+
+# 50. 상세 설명 글(HTML)에서 보관방법 문장 찾기 (가이드: 대표·추가 이미지, 상세페이지, 라벨에서 확인되면 서류 요청 안 함)
+check("50 상세 글의 보관방법 문장", lb.storage_sentence("<p>국내산 쌀 100%</p><p>개봉 전후 직사광선을 피해 실온에서 보관하세요</p>") == "개봉 전후 직사광선을 피해 실온에서 보관하세요"
+      and lb.storage_sentence("<p>보관이 편리한 지퍼백</p>") == "")
+
+# 51. 성인용품의 '마사지기·진동' 광고와 '의료용 실리콘' 재질 설명은 의료기기 오인 근거가 아님
+check("51 딜도 '진동 마사지기'는 품목 후보 아님, 윤활제는 그대로, '의료용 실리콘'은 효능 문구 아님",
+      lb.md_item_hits("리얼 딜도 진동 마사지기") == [] and lb.md_item_hits("진동 마사지기 어깨 안마")
+      and lb.md_item_hits("딜도 세트 마사지젤 윤활제") and lb.md_mislead_words("의료용 실리콘 소재로 안전") == []
+      and lb.md_mislead_words("의료용 등급 실리콘") == [] and lb.md_mislead_words("근육통 완화 의료용 패치") != [])
 
 print()
 print(f"{'실패 ' + str(len(fails)) + '건: ' + ', '.join(fails) if fails else '전부 통과'}")

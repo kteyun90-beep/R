@@ -417,6 +417,25 @@
      "message": "꽃불류 제품인지 불명 → 화약 사용 여부 확인 요청"
     }
    }
+  },
+  "CF_FOOD_REPORT": {
+   "cases": {
+    "서류없음": {
+     "verdict": "REJECT",
+     "rule_id": "CF-서류요청",
+     "message": "보관방법이 대표·추가 이미지, 상세페이지, 라벨에서 확인 안 됨(또는 조건부) → 보관방법 확인 서류 요청 (실온·상온 보관 가능 공문, 품목제조보고서)"
+    },
+    "서류 불완전": {
+     "verdict": "REJECT",
+     "rule_id": "CF-서류부족",
+     "message": "보관방법 확인 서류 불완전 → 보완 요청"
+    }
+   },
+   "default": {
+    "verdict": "REJECT",
+    "rule_id": "CF-서류요청",
+    "message": "보관방법이 확인 안 됨 → 보관방법 확인 서류 요청"
+   }
   }
  },
  "out_of_scope": [

@@ -75,7 +75,8 @@ CHECKS = {
     "CHK_SOLEMN_VISION": {"understand", "vision"},
     "CHK_SOLEMN_CATEGORY": {"understand"},
 }
-COLD_WORD_RE = re.compile(r"냉장|냉동|0\s*~\s*10\s*℃|-\s*18\s*℃|아이스박스|드라이아이스")
+# 이미지 일부를 못 읽었을 때 '대상 아님'으로 확정하는 근거 단어 (보관방법 판단용 COLD_WORD_RE와 따로 둔다)
+CF_RULEOUT_RE = re.compile(r"냉장|냉동|0\s*~\s*10\s*℃|-\s*18\s*℃|아이스박스|드라이아이스")
 GAS_WORD_RE = re.compile(r"스프레이|에어로졸|에어졸|미스트|분사|가스|부탄|LPG|무스|휘핑|폼\s*클렌|충전식|압축|고압|aerosol|spray", re.I)
 FIRE_WORD_RE = re.compile(r"화약|불꽃|꽃불|폭죽|축포|스파클|크래커|팡팡|연막|신호탄|신호기|조명탄|성냥|딱총|폭음|firework|sparkler", re.I)
 TARGET_GATES = ("gate_ML", "gate_MD", "gate_MDI", "gate_CF", "gate_DG", "gate_HPG", "gate_TF", "gate_SC", "gate_TG", "gate_food")
@@ -524,12 +525,20 @@ def load_md_items(path=None, patch_path=None):
     return _MD_ITEMS[key]
 
 
+# 성인용품(딜도·바이브레이터 등)은 '마사지기·진동 마사지'로 광고해도 의료용 진동기가 아니다 (작업자 대조).
+# 윤활제·콘돔처럼 성인용품과 함께 팔려도 의료기기인 품목은 그대로 본다
+ADULT_TOY_RE = re.compile(r"딜도|바이브레이터|바이브|성인\s*용품|자위|오나홀|우머나이저|클리토리스|G\s*스팟|애널|러브\s*토이|섹스\s*토이", re.I)
+VIBRATOR_ITEMS = ("의료용 진동기",)
+
+
 def md_item_hits(name, text="", data=None):
     """상품명·고시 글자에서 의료기기 품목 후보를 찾는다 → ['단어(고시 품목명)', ...] 최대 3개."""
     official, aliases = data or load_md_items()
     blob = f"{name or ''} {text or ''}"
     flat = blob.replace(" ", "")
-    hits = [f"{w}({', '.join(v[:2])})" for w, v in aliases.items() if w in blob or w.replace(" ", "") in flat]
+    adult = bool(ADULT_TOY_RE.search(blob))
+    hits = [f"{w}({', '.join(v[:2])})" for w, v in aliases.items() if (w in blob or w.replace(" ", "") in flat)
+            and not (adult and v and v[0] in VIBRATOR_ITEMS)]
     if not hits:
         hits = [n for n in official if n in flat][:1]
     return hits[:3]
@@ -542,7 +551,8 @@ def md_mislead_words(text, path=None):
             words = json.load(f).get("md_items", {}).get("mislead_words", []) or []
     except (OSError, ValueError):
         words = []
-    t = str(text or "")
+    # '의료용 실리콘', '의료용 등급 소재'는 재질 설명이지 효능 문구가 아니다
+    t = re.sub(r"의료용\s*(등급\s*)?(실리콘|스테인리스|스텐|플라스틱|소재|원료|재질|TPE|TPR|ABS|PP|PE)", " ", str(text or ""), flags=re.I)
     return [w for w in words if w in t][:3]
 
 
@@ -632,6 +642,11 @@ def dgtg_lookup(item, name="", text="", table=None):
             if need:
                 out.update(kind="HOLD", why=f"'{w}': {row.get('note') or '조건 확인 필요'} (확인 못 함: {', '.join(need)})")
                 break
+            # 상품명이 DG 검수 품목이기도 하면(예: '신발장 탈취제'인데 AI가 '제습제'로 고름) 승인하지 않고 DG 검수 (작업자 대조)
+            also = next(((r, _row_hit(r, name_s)) for r in t.get("dg") or [] if _row_hit(r, name_s) and _row_hit(r, name_s) not in w), None)
+            if also:
+                out["why"] = f"'{w}'(승인 품목)이지만 상품명이 '{also[1]}'({also[0]['group']})이기도 함 → DG 검수"
+                break
             out.update(kind="APPROVE", why=f"품목표 '검수 없이 승인' ({row['group']}: {w})")
             break
         if not out["kind"]:
@@ -639,6 +654,8 @@ def dgtg_lookup(item, name="", text="", table=None):
             out["kind"] = "DG"
             if row:
                 out["why"] = (out["why"] + " / " if out["why"] else "") + f"품목표 'DG 검수' ({row['group']}: {_row_hit(row, item_s)})"
+            elif "이기도 함 → DG 검수" in out["why"]:
+                pass
             else:
                 out["why"] = (out["why"] + " / " if out["why"] else "") + f"품목표에 없는 품목 '{item}' → DG 검수"
     if out["kind"] not in ("DROP", "APPROVE"):
@@ -724,6 +741,20 @@ FRAGRANCE_ITEMS = ("방향제", "디퓨저", "섬유향수", "탈취제", "향�
 STORAGE_ALT_RE = re.compile(r"(냉장|냉동)[^.\n]{0,8}?(또는|혹은|이나|거나)[^.\n]{0,4}?(실온|상온)[^.\n]{0,6}|(실온|상온)[^.\n]{0,8}?(또는|혹은|이나|거나)[^.\n]{0,4}?(냉장|냉동)[^.\n]{0,6}")
 
 
+_STORAGE_SENT_RE = re.compile(r"[^.\n。]*(보관|보존)[^.\n。]*")
+
+
+def storage_sentence(text):
+    """글에서 보관방법 문장 하나를 찾는다 ('보관' 문장 중 실온·상온·냉장·냉동·서늘한 등 보관 조건이 있는 것)."""
+    plain_text = re.sub(r"<\s*(br|/p|/div|/li|/h\d|/tr)[^>]*>", "\n", str(text or ""), flags=re.I)  # 줄을 끝내는 태그는 문장 끝으로
+    plain_text = re.sub(r"<[^>]+>|&nbsp;", " ", plain_text)  # 나머지 HTML 태그 제거
+    for m in _STORAGE_SENT_RE.finditer(plain_text):
+        t = m.group(0).strip()
+        if re.search(r"실온|상온|냉장|냉동|서늘|건조한|직사광선|그늘|통풍|\d+\s*(℃|도)", t):
+            return t[:120]
+    return ""
+
+
 def storage_not_rule(text):
     """보관방법 후보 문장이 실제 보관 지시가 아니면 그 이유, 맞으면 ''."""
     t = str(text or "")
@@ -795,10 +826,31 @@ def listed_with_qty(word, text):
     return bool(re.search(re.escape(word) + _QTY_AFTER, str(text or "")))
 
 
+# '3세트', '10팩 세트', '1세트'는 수량이지 구성품이 다른 세트 상품이 아니다 ('4종 세트'는 세트 상품)
+_QTY_SET_RE = re.compile(r"\d+\s*(팩|개입|개|입|박스|box|BOX|p|P)?\s*$")
+
+
+def set_word_in(name, words):
+    """상품명에서 세트·증정 표시를 찾는다. 수량을 뜻하는 '3세트'·'10팩 세트'는 빼고."""
+    n = str(name or "")
+    for w in words:
+        for m in re.finditer(re.escape(w), n):
+            if w in ("세트", "SET", "set", "Set") and _QTY_SET_RE.search(n[max(0, m.start() - 8):m.start()]):
+                continue
+            return w
+    return ""
+
+
 def component_text(name, text):
-    """상품명 전체와, 이미지·고시 글자 가운데 구성품 표시 가까이의 글자만 모은다."""
+    """상품명과 이미지·고시 글자 가운데 구성품 표시 가까이의 글자만 모은다.
+    상품명도 '+·증정·구성' 표시 가까이만 본다: '신발 탈취제 3세트'의 '탈취제'는 본품이지 구성품이 아님 (작업자 대조)."""
     t = str(text or "")
-    parts = [str(name or "")]
+    n = str(name or "")
+    parts = []
+    for m in COMPONENT_MARK_RE.finditer(n):
+        if m.group(0).strip().lower() in ("세트", "set"):
+            continue
+        parts.append(n[max(0, m.start() - COMPONENT_WINDOW[0]):m.end() + COMPONENT_WINDOW[1]])
     for m in COMPONENT_MARK_RE.finditer(t):
         parts.append(t[max(0, m.start() - COMPONENT_WINDOW[0]):m.end() + COMPONENT_WINDOW[1]])
     return " … ".join(parts)
@@ -813,7 +865,7 @@ def component_watch(name, text, facts, cfg=None, judge=None):
     (작업자 대조: 상품 설명 전체에서 찾으면
     '강력 접착', '연료 없이', '세정제 자동 분사' 같은 기능 설명에 걸려 보류가 너무 많았음)."""
     cfg = load_component_watch() if cfg is None else cfg
-    set_word = next((w for w in cfg.get("set_words", []) if w in str(name or "")), "")
+    set_word = set_word_in(name, cfg.get("set_words", []))
     holds = {}
     if not set_word:
         return holds
@@ -1528,6 +1580,17 @@ class Legacy:
                 storage_comparison = dict(storage_comparison, final_class="CONDITIONAL", final_text=alt,
                                           final_source=f"{storage_comparison.get('final_source', '')} → 이어 쓴 문구는 조건부")
                 notes["storage_alt"] = f"'{alt}' → 냉장·실온을 함께 적어 조건부(서류 확인)"
+            # 가이드: 보관방법은 대표·추가 이미지, 상세페이지(SDP), 라벨에서 본다. 기존 엔진은 상세페이지의 글(이미지가 아닌 설명)을
+            # 보지 않아, 거기에 '실온 보관'이 있어도 '확인 불가 → 서류 요청'이 됐다. 이미지·서류에서 못 찾았을 때만 상세 글에서 찾는다
+            sc = (storage_comparison or {}).get("final_class")
+            if isinstance(storage_comparison, dict) and sc in ("UNKNOWN", "REJECT", None):
+                sent = storage_sentence(plain)
+                if sent and not storage_not_rule(sent):
+                    cls, txt = self.storage.classify_storage_text(sent, understanding.get("product_type", ""))
+                    if cls in ("APPROVE", "DROP", "CONDITIONAL"):
+                        storage_comparison = dict(storage_comparison, final_class=cls, final_text=txt,
+                                                  final_source="SDP 상세 설명 글")
+                        notes["storage_sdp_text"] = f"상세 설명 글의 보관방법: {txt[:40]} → {cls}"
             if len(fails) > mark:
                 failed["storage"] = "보관방법 분류 중 외부 호출 실패"
             elif not (storage_comparison or {}).get("final_class"):
@@ -1794,7 +1857,7 @@ class Legacy:
                     facts[key] = False
                     out.setdefault("legacy", {}).setdefault("gate_note", []).append(f"{why} (이미지 일부 못 읽음: {img_why[:40]})")
             rule_out("gate_CF", lambda: und.get("is_food") is not True and und.get("storage_cold") is not True
-                     and words_clear(COLD_WORD_RE, "냉장·냉동으로 보관·배송해야 하는 상품인지"),
+                     and words_clear(CF_RULEOUT_RE, "냉장·냉동으로 보관·배송해야 하는 상품인지"),
                      "냉장냉동 대상 아님: 식품이 아니고 읽은 글자에 냉장·냉동 보관 근거 없음")
             dropper = DROPPER_RE.search(seen) or any(str(x.get("spray_device") or "").lower() == "dropper" for x in env["vision"])
             strong_gas = next((w for w in GAS_TEXT_WORDS if w in seen), "")
@@ -2090,6 +2153,8 @@ class Legacy:
             if not of_kind(details, "letter", "explain", "mfg_report"):
                 if missing_why and v == "서류 완전":
                     return None, missing_why
+                if v != "서류 완전" and not missing_why:
+                    return "서류없음", ""  # 보관방법이 확인 안 되는데 공문·품목제조보고서가 없음 → 서류 요청
                 return v, why
             st, swhy = food_doc_state(details, ours)
             dnote(swhy, "gate_CF")
@@ -2107,7 +2172,9 @@ class Legacy:
                         return None, failed["vision"] + " (라벨 보관방법을 놓쳤을 수 있음)"
                     return "조건부", ""
                 v = self.de._evaluate_condition(node, ctx)
-                if v != safe_bad and not vision_ok:
+                found_ok = v in ("APPROVE", "등록가능") and (env.get("storage") or {}).get("final_class") == "APPROVE" \
+                    and not re.search(r"미기재|소스없음", str((env.get("storage") or {}).get("final_source", "")))
+                if v != safe_bad and not vision_ok and not found_ok:
                     return None, failed["vision"] + " (라벨 보관방법을 놓쳤을 수 있음)"
                 return v, ""
             return f

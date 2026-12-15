@@ -19,7 +19,8 @@ from __future__ import annotations
 
 import re
 
-from .legacy_bridge import NOTICE_MIN_HANGUL, storage_temp_rule, SDP_MIN_HANGUL, notice_hangul, DISINFECT_WORDS, FOREIGN_RE, NOT_DEVICE_RE, QUASI_DRUG_RE, FRAGRANCE_ITEMS, TARGET_GATES, dgtg_lookup, storage_not_rule, component_watch, md_item_hits, md_item_status, md_mislead_words, parse_md_answer, pet_status, watch_text
+from .doc_rules import LICENSE_PHRASE_RE, find_license
+from .legacy_bridge import CF_RULEOUT_RE, FIRE_WORD_RE, foreign_phrases, foreign_described, NOTICE_MIN_HANGUL, storage_temp_rule, SDP_MIN_HANGUL, notice_hangul, DISINFECT_WORDS, FOREIGN_RE, NOT_DEVICE_RE, QUASI_DRUG_RE, FRAGRANCE_ITEMS, TARGET_GATES, dgtg_lookup, storage_not_rule, component_watch, md_item_hits, md_item_status, md_mislead_words, parse_md_answer, pet_status, watch_text
 from .legacy_bridge import (CANCEL_RE, GIFT_WORDS, HANGUL_RE, HAZARD_RE, ORIGIN_RE,
                             PLEDGE_BLOCK_WORDS, SANCTIONED, load_out_of_scope, oos_key, oos_status)
 
@@ -58,6 +59,8 @@ def build(page: dict) -> dict:
         vision_why = f"상세 이미지 {total}장 중 {read}장만 읽음"
     u_why = "" if isinstance(u, dict) and u else "상품 이해(understand) 없음"
     u = u if isinstance(u, dict) else {}
+    # 이미지 일부만 읽었어도, 읽은 글자에 근거 단어가 전혀 없고 상품 이해도 '아님'이면 냉장냉동·꽃불류는 대상 아님으로 확정 (실제 엔진 수정 49와 같음)
+    partial = bool(vision_why) and bool(read) and not u_why
     everything = f"{name} {notice_text} {img}"
     ptype = str(u.get("product_type") or "")
 
@@ -131,6 +134,9 @@ def build(page: dict) -> dict:
     md_hits = md_item_hits(name, watch_text(notices.items()))
     md_hits = md_hits or md_item_hits(name, f"{watch_text(notices.items())} {img}")
     facts["gate_MDI"] = bool(md_hits)
+    # 의료기기 표시 없이 허가·신고번호 문구가 있는지 (ML 트리 신호. 값이 없으면 대상 여부가 '확인 불가'가 됨)
+    _lic = find_license(f"{notice_text} {img}") or LICENSE_PHRASE_RE.search(f"{notice_text} {img}")
+    facts["gate_MD_LICENSE"] = bool(_lic) and not md_mark
     md_words = md_mislead_words(f"{name} {watch_text(notices.items())} {img}") if md_hits else []
     put("md_item_status", *md_item_status(md_hits, bool(misleading or md_words), parse_md_answer(u.get("md_item")), bool(md_mark)))
     put("label_medical", *neg("의료기기 표시 있음", md_mark, "의료기기 표시 없음", vision_why))
@@ -156,7 +162,8 @@ def build(page: dict) -> dict:
     is_food = bool(u.get("is_food")) and pet != "pet"
     pet_edible = bool(u.get("is_food")) and pet == "pet"
     positive("gate_food", is_food, u_why)
-    positive("gate_CF", u.get("storage_cold") or is_food or pet_edible or cold, u_why, vision_why)
+    cf_clear = partial and not (u.get("storage_cold") or is_food or pet_edible or CF_RULEOUT_RE.search(f"{notice_text} {img}"))
+    positive("gate_CF", u.get("storage_cold") or is_food or pet_edible or cold, u_why, "" if cf_clear else vision_why)
     if pet == "unsure":
         unknown["is_food"] = "식품 여부 확인 필요: " + pet_why
     else:
@@ -166,9 +173,9 @@ def build(page: dict) -> dict:
     elif cold:
         cls = "DROP"
     elif room:
-        cls = "APPROVE" if not vision_why else None
+        cls = "APPROVE" if not vision_why or cf_clear else None
     else:
-        cls = "UNKNOWN" if not vision_why else None
+        cls = "UNKNOWN" if not vision_why or cf_clear else None
     put("storage_class", cls, vision_why + " (냉장/냉동 표기를 놓쳤을 수 있음)")
     put("nonfood_storage_class", {"DROP": "등록불가", "CONDITIONAL": "조건부", "APPROVE": "등록가능",
                                   "UNKNOWN": "조건부" if pet_edible else "등록가능"}.get(cls), vision_why)
@@ -177,8 +184,9 @@ def build(page: dict) -> dict:
 
     # 꽃불류
     flare = any(w in everything for w in FLARE_WORDS) and not any(w in everything for w in FLARE_SAFE)
-    positive("gate_TF", flare, vision_why)
-    put("tf_status", *neg("화약류", flare, "비화약류", vision_why))
+    tf_clear = partial and not FIRE_WORD_RE.search(everything)
+    positive("gate_TF", flare, "" if tf_clear else vision_why)
+    put("tf_status", *neg("화약류", flare, "비화약류", "" if tf_clear else vision_why))
 
     # 제재국가 원산지
     origin = next((v for k, v in notices.items() if any(w in k for w in ("원산지", "제조국", "원산"))), "")
@@ -191,21 +199,19 @@ def build(page: dict) -> dict:
         unknown["gate_SC"] = unknown["cate5_origin"] = "원산지 표기를 찾지 못했고 " + vision_why
     unknown["EXC_SC_CATE5"] = "판단 기준(가이드라인 주재료 목록) 없음"
 
-    # 공통: 한글 상세 정보가 없을 때, 확인할 것이 있는 상품(어느 유형이든 대상)에만 국문 SDP를 요청한다
+    # 공통: 정보부족은 외국 사이트 상품처럼 상품 설명이 외국어 문장으로만 된 경우만 (수정 53, 업무 기준).
+    # 상표·짧은 문구·글자 없는 사진뿐인 상세는 통과. understand.foreign_label=true 는 AI(또는 사람)가 '표시사항이 외국어'라고 본 것
+    phrases = foreign_phrases(img_texts)
     if total == 0:
         put("sdp_quality", "SDP부족")
-    elif len(HANGUL_RE.findall(img)) >= SDP_MIN_HANGUL or notice_hangul(notices.items()) >= NOTICE_MIN_HANGUL:
-        put("sdp_quality", "정상")  # 상세 한글이 적어도 고시에 한글 정보가 있으면 통과
+    elif notice_hangul(notices.items()) >= NOTICE_MIN_HANGUL:
+        put("sdp_quality", "정상")  # 고시에 한글 정보가 있으면 통과
+    elif len(HANGUL_RE.findall(img)) >= SDP_MIN_HANGUL:
+        put("sdp_quality", "SDP부족" if len(phrases) >= 3 and u.get("foreign_label") else "정상")
     elif vision_why:
         put("sdp_quality", None, vision_why)
-    elif HANGUL_RE.search(img):  # 상세 이미지를 다 읽었는데 한글 정보가 거의 없음 → 정보부족
+    elif foreign_described(phrases):
         put("sdp_quality", "SDP부족")
-    elif FOREIGN_RE.search(img):  # 외국어 설명만 있으면 정보부족으로 반려
-        put("sdp_quality", "SDP부족")
-    elif any(facts.get(g) is True for g in TARGET_GATES) or pet_edible:
-        put("sdp_quality", "SDP부족")
-    elif any(g in unknown for g in TARGET_GATES):
-        put("sdp_quality", None, "한글 상세 정보가 없는데 검수 대상 여부가 확정되지 않음")
     else:
         put("sdp_quality", "정상")
     facts = {k: v for k, v in facts.items() if not (v == "" and k != "dg_tg_match")}
@@ -236,10 +242,10 @@ def groups(result: dict) -> dict:
             g["decided"].append({"verdict": "APPROVE", "check": title,
                                  "message": "; ".join(f["message"] for f in rows if f.get("message"))})
     verdicts = {d["verdict"] for d in g["decided"]}
-    if "DROP" in verdicts:
+    if "REJECT" in verdicts:  # 반려와 등록불가가 같이 있으면 반려가 최종 (업무 기준)
+        g["conclusion"], g["level"] = "공개 자료만으로 반려(REJECT) 사유가 있음" + (" (등록불가 사유도 있음)" if "DROP" in verdicts else ""), "REJECT"
+    elif "DROP" in verdicts:
         g["conclusion"], g["level"] = "공개 자료만으로 등록불가(DROP) 사유가 있음", "DROP"
-    elif "REJECT" in verdicts:
-        g["conclusion"], g["level"] = "공개 자료만으로 반려(REJECT) 사유가 있음", "REJECT"
     elif g["need_docs"] or g["lacking"]:
         g["conclusion"], g["level"] = "공개 자료에서 걸리는 것은 없음. 아래 항목은 서류 또는 추가 자료로 확인 필요", "HOLD"
     else:

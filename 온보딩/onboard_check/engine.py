@@ -21,7 +21,8 @@ import json
 import re
 from dataclasses import asdict, dataclass, field
 
-SEVERITY = {"NA": 0, "APPROVE": 1, "HOLD": 2, "REJECT": 3, "DROP": 4}
+# 반려(REJECT)와 등록불가(DROP)가 같이 나오면 반려가 최종 (업무 기준: 셀러가 고칠 수 있는 것을 먼저 요청. 예: 무선 차량용 디퓨저)
+SEVERITY = {"NA": 0, "APPROVE": 1, "HOLD": 2, "DROP": 3, "REJECT": 4}
 ACTION_VERDICTS = {"APPROVE", "HOLD", "REJECT", "DROP"}
 OPS = {"always", "all", "any", "not", "eq", "in", "true", "present", "regex", "text_any"}
 MAX_DEPTH = 200
