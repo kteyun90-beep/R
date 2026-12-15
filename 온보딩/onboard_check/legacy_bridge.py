@@ -553,6 +553,15 @@ def load_md_items(path=None, patch_path=None):
 # 윤활제·콘돔처럼 성인용품과 함께 팔려도 의료기기인 품목은 그대로 본다
 ADULT_TOY_RE = re.compile(r"딜도|바이브레이터|바이브|성인\s*용품|자위|오나홀|우머나이저|클리토리스|G\s*스팟|애널|러브\s*토이|섹스\s*토이", re.I)
 VIBRATOR_ITEMS = ("의료용 진동기",)
+# 의료기기 이름이 모양·놀이를 뜻하는 말 앞에만 나오면 의료기기가 아니다: '주사기 물총', '청진기 장난감', '체온계 모양 볼펜'
+LOOKALIKE_TAIL_RE = re.compile(r"\s*(형\b|형\s|모양|물총|장난감|완구|놀이|소꿉|코스튬|볼펜|펜\b|캔디|사탕|젤리|키링|소품|분수|피규어)")
+
+
+def md_lookalike(word, text):
+    """상품 글자에 나온 의료기기 단어가 모두 '주사기 물총'처럼 모양·놀이 말 앞에 붙어 있으면 True."""
+    t = str(text or "")
+    spots = [m.end() for m in re.finditer(re.escape(word), t)]
+    return bool(spots) and all(LOOKALIKE_TAIL_RE.match(t, e) for e in spots)
 
 
 def md_item_hits(name, text="", data=None):
@@ -562,7 +571,7 @@ def md_item_hits(name, text="", data=None):
     flat = blob.replace(" ", "")
     adult = bool(ADULT_TOY_RE.search(blob))
     hits = [f"{w}({', '.join(v[:2])})" for w, v in aliases.items() if (w in blob or w.replace(" ", "") in flat)
-            and not (adult and v and v[0] in VIBRATOR_ITEMS)]
+            and not (adult and v and v[0] in VIBRATOR_ITEMS) and not md_lookalike(w, blob)]
     if not hits:
         hits = [n for n in official if n in flat][:1]
     return hits[:3]
@@ -731,8 +740,20 @@ def foreign_phrases(texts):
     return out
 
 
+# 영문이 상품 설명·표시사항으로 보이는 단어 (사용법·주의·성분·보관·제조·소재·세탁·용량 등).
+# 사진 소품·배경 장식 글자(종이봉투의 프랑스어, 'Have a nice day' 같은 타이포)는 이런 말이 없어 설명으로 세지 않는다
+LABEL_WORD_RE = re.compile(
+    r"\b(how\s+to|use|usage|direction|instruction|ingredient|warning|caution|keep|store|storage|apply|made\s+in|"
+    r"manufactur\w*|origin|contain\w*|material|fabric|cotton|polyester|wash\w*|dry|iron|bleach|capacity|volume|"
+    r"weight|size|dimension|net|battery|charg\w*|voltage|power|expir\w*|children|fire|heat|skin|eye|swallow|"
+    r"product|item|model|feature|function|suitable|recommend\w*|effect\w*|benefit|protect\w*|daily|"
+    r"remove|fill|refill\w*|clean\w*|leak\w*)\b", re.I)
+
+
 def foreign_described(phrases):
-    """외국어 설명이 있다고 볼 만큼인지: 설명 문장 2개 이상, 또는 8단어 이상 긴 문장 1개."""
+    """외국어 설명이 있다고 볼 만큼인지: 설명 문장 2개 이상, 또는 8단어 이상 긴 문장 1개.
+    영문 문장은 설명·표시사항 단어가 있는 것만 센다 (배경 장식 글자 제외)."""
+    phrases = [p for p in phrases if not re.search(r"[A-Za-z]", p) or LABEL_WORD_RE.search(p)]
     return len(phrases) >= 2 or any(len(re.findall(r"[A-Za-z]+", p)) >= 8 or len(p) >= 16 and not re.search(r"[A-Za-z]", p) for p in phrases)
 
 
@@ -917,7 +938,8 @@ def component_watch(name, text, facts, cfg=None, judge=None):
     asked = {}  # 같은 단어 묶음은 한 번만 묻는다 (위험물·유해화학물질 목록이 거의 같다)
     for gate, row in cfg.get("gates", {}).items():
         if facts.get(gate) is False:
-            hits = [w for w in row.get("words", []) if _mentioned(w, blob) or (has_word(w, whole) and listed_with_qty(w, whole))]
+            hits = [w for w in row.get("words", []) if (_mentioned(w, blob) or (has_word(w, whole) and listed_with_qty(w, whole)))
+                    and not md_lookalike(w, whole)]  # '주사기 물총'의 주사기는 구성품이 아님
             if hits and judge:  # 단어가 걸리면 AI가 문맥으로 다시 본다 ('신나는', '시너지', '세정제 없이도' 같은 경우를 거른다)
                 meaning = COMPONENT_MEANING.get(gate) or _CHEM_MEANING.format(label=row.get("label", gate))
                 key = (tuple(hits), meaning)
@@ -1076,6 +1098,7 @@ class Legacy:
 
         self.index = self.s3.build_viid_index() or {}
         self.doc_parse = self.docp.load_all_doc_parses() or {}
+        self._docs_tried = set()
         cfg = getattr(self.config, "SMART_MATCH_CFG", None)
         self.smart_cfg = {}
         if cfg is not None and os.path.exists(str(cfg)):
@@ -1190,6 +1213,49 @@ class Legacy:
             contents=[types.Content(role="user", parts=[types.Part.from_text(text=prompt),
                                                         types.Part.from_bytes(data=data, mime_type=mime)])])
         return resp.text
+
+    def parse_docs(self, viid, s3_data, tries=3, wait=(2, 6)):
+        """첨부 서류를 파싱한다. 실패한 서류만 잠시 뒤 다시 읽는다 (이미지와 같은 방식).
+
+        기존 엔진은 서류 일부만 파싱돼도 그 결과를 상품 단위로 저장하고, 다음 실행부터는 저장본만 쓴다.
+        그래서 한 번 실패한 서류는 다시 읽지 않는다. 여기서는 저장본에 빠진 서류를 서류 단위로 다시 읽어
+        이번 실행의 결과에만 채운다 (기존 엔진의 상품 단위 저장본은 건드리지 않는다).
+        서류 항목 판독(doc_detail)도 못 읽은 것만 다시 묻는다."""
+        viid = str(viid)
+        want = _doc_path_list(s3_data)
+        one = getattr(self.docp, "_auto_parse_one", None)
+        for attempt in range(tries):
+            if attempt:
+                time.sleep(wait[min(attempt - 1, len(wait) - 1)])
+            try:
+                self.docp.ensure_doc_parsed(viid, s3_data, self.doc_parse)
+            except Exception:
+                pass
+            cur = self.doc_parse.get(viid) or {}
+            docs = [d for d in cur.get("docs") or [] if isinstance(d, dict)]
+            have = {str(d.get("path") or "") for d in docs}
+            if one is not None:
+                for path, label in want:
+                    if path in have:
+                        continue
+                    try:
+                        got = one(path, label)
+                    except Exception:
+                        got = None
+                    if isinstance(got, dict):
+                        docs.append(got)
+                        have.add(path)
+                if docs:
+                    self.doc_parse[viid] = dict(cur, viid=viid, docs=docs, count=len(docs))
+            ok_parse = all(p in have for p, _ in want) if one is not None else bool(docs) or not want
+            ok_detail = True
+            for d in docs:
+                if isinstance(d.get("parse"), dict) and not d["parse"].get("parse_error") \
+                        and d.get("path") and self.doc_detail(d) is None:
+                    ok_detail = False
+            if ok_parse and ok_detail:
+                return True
+        return False
 
     def doc_detail(self, doc):
         """서류 한 건을 항목별(직인, 상품 번호, MSDS 15번·9번 등)로 다시 읽는다. 못 읽으면 None.
@@ -1424,10 +1490,8 @@ class Legacy:
                 if loaded.get(v):
                     if not one_image:  # 장 단위 함수가 없는 엔진이면 예전처럼 상품 단위로 읽는다
                         self.vision.get_vision_for_viid(v, loaded[v])
-                    got = self.docp.ensure_doc_parsed(v, loaded[v], self.doc_parse) or {}
-                    for d in got.get("docs") or []:
-                        if isinstance(d, dict) and isinstance(d.get("parse"), dict):
-                            self.doc_detail(d)
+                    self.parse_docs(v, loaded[v], tries=retries + 1, wait=wait)
+                    self._docs_tried.add(str(v))
             except Exception:
                 pass
             return time.time() - t1
@@ -1651,9 +1715,9 @@ class Legacy:
         # 5. 서류
         if self.allow_api:
             mark = len(fails)
-            self.docp.ensure_doc_parsed(viid, s3_data, self.doc_parse)
-            if len(fails) > mark:
-                failed["docs"] = "서류 판독 중 외부 호출 실패"
+            # 미리 읽기(prewarm)에서 이미 다시 읽어 본 상품은 한 번만 더 본다 (기다림이 겹치지 않게)
+            if not self.parse_docs(viid, s3_data, tries=1 if viid in self._docs_tried else 3) and len(fails) > mark:
+                failed["docs"] = "서류 판독 중 외부 호출 실패 (다시 읽어도 실패)"
         attached = _doc_count(self.s3, s3_data)
         docs = self.doc_parse.get(viid, {}).get("docs", []) or []
         good = [d["parse"] for d in docs if isinstance(d, dict) and isinstance(d.get("parse"), dict)
@@ -2437,6 +2501,20 @@ class Legacy:
             unknown["is_food"] = "식품 여부 확인 필요: " + env["pet_unsure"]
         pairs = [(n.get("noticeCategoryDetailName"), n.get("content")) for n in env["s3"].get("notices") or [] if isinstance(n, dict)]
         out["holds"] = component_watch(env["name"], watch_text(pairs, env["vision_text"], env["tags"]), facts, judge=judge)
+
+
+def _doc_path_list(s3_data):
+    """첨부 서류 경로와 이름 목록 (기존 엔진 ensure_doc_parsed 와 같은 순서·기준)."""
+    out = []
+    for d in (s3_data or {}).get("required_docs") or []:
+        if isinstance(d, dict) and d.get("documentPath"):
+            out.append((str(d["documentPath"]), d.get("templateName", "")))
+    for c in (s3_data or {}).get("certifications") or []:
+        for a in (c or {}).get("certificationAttachments") or []:
+            ap = (a or {}).get("path") or (a or {}).get("documentPath") or ""
+            if ap:
+                out.append((str(ap), "인증첨부"))
+    return out
 
 
 def _doc_count(s3_mod, s3_data):

@@ -878,6 +878,47 @@ check("53 원재료 줄 'OO산'을 원산지로 읽고 구연산·수입산은 �
       and lb.ingredient_origins("석류농축액(이란산), 구연산", "석류") == ["이란"]
       and lb.ingredient_origins("석류추출물(수입산), 구연산, 엽산", "석류") == [])
 
+# 54. '주사기 물총'처럼 모양·놀이 말 앞의 의료기기 단어는 품목 후보·구성품 아님
+check("54 '주사기 물총'은 의료기기 품목 후보 아님, '일회용 주사기 10개'는 그대로",
+      lb.md_item_hits("회오리 분수 주사기 물총 1+1") == [] and lb.md_item_hits("일회용 주사기 10개")
+      and lb.md_lookalike("주사기", "주사기 물총 주사기형 장난감") and not lb.md_lookalike("주사기", "주사기 물총 + 주사기 1개")
+      and lb.md_item_hits("청진기 장난감 병원놀이") == [] if lb.md_item_hits("청진기") else True)
+
+# 55. 시트세제는 고체세제처럼 승인 품목 (캡슐 표기가 있으면 DG 검수)
+check("55 시트세제 승인, 캡슐 표기 시 DG",
+      lb.dgtg_lookup("세탁세제", "독일 과학 시트세제 140매")["kind"] == "APPROVE"
+      and lb.dgtg_lookup("세탁세제", "캡슐세제 시트세제 겸용")["kind"] == "DG")
+
+# 56. 사진 소품·배경 장식 영문(종이봉투 프랑스어, 타이포 문구)은 외국어 설명으로 세지 않음
+_deco = pi.build({"name": "여성 프렌치 원피스", "notices": {"소재": "상세페이지 참조"},
+                  "image_texts": ["Le sac en papier Ce sac est fabriqué à partir de papier végétal 100% naturel. Ne le jetez pas. Il peut servir plus",
+                                  "Have a nice day with my lovely friends"], "images_total": 3, "images_read": 3, "understand": {"product_type": "원피스"}})
+check("56 배경 장식 영문은 정보부족 아님, 사용법·주의 영문은 정보부족",
+      _deco["facts"].get("sdp_quality") == "정상" and _cl["facts"].get("sdp_quality") == "SDP부족", _deco["facts"].get("sdp_quality"))
+
+# 57. 첨부 서류: 실패한 서류만 다시 읽음, 기존 엔진 저장본에 빠진 서류도 다시 읽음
+class _FakeDocp:
+    def __init__(self):
+        self.calls = {}
+    def ensure_doc_parsed(self, viid, s3, dp):
+        return dp.get(viid) or {}
+    def _auto_parse_one(self, path, label):
+        self.calls[path] = self.calls.get(path, 0) + 1
+        if path == "b.pdf" and self.calls[path] < 2:
+            return None  # 첫 번째는 실패, 두 번째에 성공
+        return {"label": label, "path": path, "parse": {"summary": "ok"}}
+_lg = lb.Legacy.__new__(lb.Legacy)
+_lg.docp, _lg.allow_api, _lg._docs_tried = _FakeDocp(), True, set()
+import tempfile as _tf
+_lg.detail_dir = _tf.mkdtemp()
+_lg._doc_bytes = lambda p: (b"", "application/pdf")
+_lg.doc_ask = lambda data, mime, prompt: '{"kind": "msds"}'
+_lg.doc_parse = {"9": {"viid": "9", "docs": [{"path": "a.pdf", "parse": {"detail": {"kind": "label"}}}], "count": 1}}
+_s3 = {"required_docs": [{"documentPath": "a.pdf", "templateName": "라벨"}, {"documentPath": "b.pdf", "templateName": "MSDS"}]}
+_ok = _lg.parse_docs("9", _s3, tries=3, wait=(0, 0))
+check("57 서류 다시 읽기: 저장본에 없는 서류를 읽고, 실패하면 다시 시도",
+      _ok and _lg.docp.calls == {"b.pdf": 2} and [d["path"] for d in _lg.doc_parse["9"]["docs"]] == ["a.pdf", "b.pdf"], (_ok, _lg.docp.calls))
+
 print()
 print(f"{'실패 ' + str(len(fails)) + '건: ' + ', '.join(fails) if fails else '전부 통과'}")
 sys.exit(1 if fails else 0)

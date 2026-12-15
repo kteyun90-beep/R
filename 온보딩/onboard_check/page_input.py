@@ -146,6 +146,8 @@ def build(page: dict) -> dict:
     positive("CHK_SOLEMN_SDP", said_not, vision_why)
     positive("CHK_SOLEMN_VISION", said_not, vision_why)
     positive("CHK_SOLEMN_CATEGORY", any(w in ptype for w in ("화장품", "의약외품", "위생용품")) or u.get("is_cosmetics"), u_why)
+    # 고시 변경 요청 예외는 '의료기기 대기열' 상품에만 적용 (업무 기준). 공개 페이지에는 대기열 정보가 없어 적용하지 않음
+    put("EXC_MD_NOTICE_CHANGE", False)
     if any(w in name for w in GIFT_WORDS):
         unknown["EXC_MD_COMPONENT"] = "상품명에 증정/사은품/구성품 문구가 있음. 구성품에 의료기기가 있는지는 사람이 확인"
     else:
