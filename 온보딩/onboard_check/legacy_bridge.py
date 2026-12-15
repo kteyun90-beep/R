@@ -549,6 +549,33 @@ def load_md_items(path=None, patch_path=None):
     return _MD_ITEMS[key]
 
 
+_MD_HINTS = {}
+
+
+def md_hints(hits, patch_path=None):
+    """품목 후보(['단어(고시 품목명, ...)', '고시품목명']) → 품목별 구분 기준 한 줄 목록 (최대 2개). 판정에는 쓰지 않는다."""
+    key = patch_path or OOS_PATH
+    if key not in _MD_HINTS:
+        try:
+            with open(key, encoding="utf-8") as f:
+                raw = json.load(f).get("md_items", {}).get("hints", {}) or {}
+        except (OSError, ValueError):
+            raw = {}
+        _MD_HINTS[key] = {k.replace(" ", ""): (k, v) for k, v in raw.items()}
+    table, out = _MD_HINTS[key], []
+    for h in hits or []:
+        m = re.match(r"^(.*?)\((.*)\)$", str(h))
+        names = [x.strip() for x in m.group(2).split(",")] if m else [str(h)]
+        for n in names:
+            got = table.get(n.replace(" ", ""))
+            if got:
+                line = f"{got[0]}: {got[1]}"
+                if line not in out:
+                    out.append(line)
+                break
+    return out[:2]
+
+
 # 성인용품(딜도·바이브레이터 등)은 '마사지기·진동 마사지'로 광고해도 의료용 진동기가 아니다 (작업자 대조).
 # 윤활제·콘돔처럼 성인용품과 함께 팔려도 의료기기인 품목은 그대로 본다
 ADULT_TOY_RE = re.compile(r"딜도|바이브레이터|바이브|성인\s*용품|자위|오나홀|우머나이저|클리토리스|G\s*스팟|애널|러브\s*토이|섹스\s*토이", re.I)
@@ -714,13 +741,26 @@ AFTER_OPEN_RE = re.compile(r"개봉\s*(후|뒤|하신\s*후)|조리\s*후|해동
 # 상세페이지 한글이 이 글자 수보다 적으면 정보부족 (상세 이미지를 실제로 읽었을 때만 적용)
 SDP_MIN_HANGUL = 30
 # 고시에 '상세페이지 참조' 같은 말만 있으면 정보로 치지 않는다
-NOTICE_PLACEHOLDER_RE = re.compile(r"(상품\s*)?(상세\s*(페이지|설명|정보)?|컨텐츠|콘텐츠|본문|이미지)\s*(참조|참고|확인)|상세참조|해당\s*(사항\s*)?없음|별도\s*표기|제품\s*별도\s*표기")
+# 고시의 자리 채움 말: '상세페이지 참조', '상품상세 이미지 참조', '상세페이지에 별도 표기', '판매자 문의' 등은 정보가 아니다
+NOTICE_PLACEHOLDER_RE = re.compile(r"(상품\s*)?(상세|컨텐츠|콘텐츠|본문|이미지)[가-힣\s]{0,10}?(참조|참고|확인|표기|표시|기재)(\s*(바랍니다|하세요|해\s*주세요|부탁드립니다|요망))?|상세참조|(구매처|판매자|판매처|고객센터|업체)\s*(에\s*|로\s*)?문의|해당\s*(사항\s*)?없음|별도\s*표기")
 NOTICE_MIN_HANGUL = 10
+
+
+# 짧은 고시 값이 '…참조/참고/표기/문의/있습니다'로 끝나면 표현이 달라도 다른 곳을 가리키는 말로 본다
+# ('라벨 참조', '제품 포장에 표기', '제조사 문의', '상세 설명에 있습니다', '추후 공지')
+NOTICE_POINTER_END_RE = re.compile(r"(참조|참고|확인|표기|표시|기재|문의|공지|있습니다|있음|바랍니다|주세요|요망|됨)[\s.)\]]*$")
+
+
+def _notice_value_info(v):
+    v = str(v or "").strip()
+    if len(v) <= 25 and NOTICE_POINTER_END_RE.search(v):
+        return ""
+    return NOTICE_PLACEHOLDER_RE.sub(" ", v)
 
 
 def notice_hangul(pairs):
     """고시 내용(항목 이름 제외)에서 '상세페이지 참조' 같은 말을 뺀 한글 글자 수."""
-    text = " ".join(NOTICE_PLACEHOLDER_RE.sub(" ", str(v or "")) for _, v in pairs)
+    text = " ".join(_notice_value_info(v) for _, v in pairs)
     return len(HANGUL_RE.findall(text))
 
 
@@ -1020,6 +1060,26 @@ def _image_paths(s3_data):
         out.append(s3_data["main_image"])
     out += _sdp_paths(s3_data)
     return list(dict.fromkeys(out))
+
+
+GHS_KO = {"flame": "불꽃", "flame_over_circle": "원 위의 불꽃", "exploding_bomb": "폭발 폭탄", "corrosion": "부식성",
+          "gas_cylinder": "가스 용기", "skull": "해골", "skull_crossbones": "해골", "exclamation": "느낌표",
+          "health_hazard": "건강 유해", "environment": "환경"}
+
+
+def _image_labels(s3_data):
+    """이미지 주소(끝부분·md5) → '대표 이미지 1', '상세 이미지 3' (결과표에 위치를 적을 때)."""
+    out, rep, sdp = {}, [], _sdp_paths(s3_data or {})
+    for img in (s3_data or {}).get("images") or []:
+        if isinstance(img, dict) and img.get("cdnPath"):
+            rep.append(img["cdnPath"])
+    if (s3_data or {}).get("main_image"):
+        rep.append(s3_data["main_image"])
+    for kind, paths in (("대표·추가 이미지", list(dict.fromkeys(rep))), ("상세 이미지", sdp)):
+        for i, p in enumerate(paths, 1):
+            for k in (_tail(p), hashlib.md5(p.encode()).hexdigest()):
+                out.setdefault(k, f"{kind} {i}번째")
+    return out
 
 
 def _sdp_paths(s3_data):
@@ -1581,12 +1641,19 @@ class Legacy:
             failed["vision"] = "상품 데이터가 없어 이미지 목록을 알 수 없음"
         elif missing or unread:
             failed["vision"] = f"이미지 {len(paths)}장 중 {len(missing)}장 분석 안 됨, {unread}장 결과 못 읽음"
-        ghs_types, ghs_unknown = set(), False
+        ghs_types, ghs_unknown, ghs_where = set(), False, []
+        img_label = _image_labels(s3_data)
         for v, x in zip(vision_data, parsed):
             if x is not None:
                 t = self.ghs_types_of(v, x)
                 ghs_unknown |= t is None
                 ghs_types |= set(t or [])
+                if t:
+                    # 어느 이미지에 어떤 그림문자가 있었는지 (결과표 메모용)
+                    where = img_label.get(v.get("hash")) or img_label.get(_tail(v.get("cdn_path") or v.get("cdn"))) or "이미지"
+                    ghs_where.append(f"{where}: " + ", ".join(GHS_KO.get(k, k) for k in t))
+        if ghs_where:
+            out.setdefault("legacy", {})["ghs_where"] = "그림문자 위치 — " + " / ".join(ghs_where[:4])
         ghs_types = None if ghs_unknown and "gas_cylinder" not in ghs_types else ghs_types
         vision_pairs = [(v, x) for v, x in zip(vision_data, parsed) if x is not None]
         parsed = [x for x in parsed if x is not None]
@@ -1730,11 +1797,13 @@ class Legacy:
             failed.setdefault("docs", f"첨부 서류 {max(len(docs), attached)}건 중 {len(good)}건만 파싱됨")
         # 서류를 항목별로 다시 읽는다 (직인, 상품 번호, MSDS 15번·9번 등). 못 읽은 건수는 따로 센다
         details, detail_missing = [], 0
-        for d in docs:
+        for no, d in enumerate(docs, 1):
             if isinstance(d, dict) and isinstance(d.get("parse"), dict) and not d["parse"].get("parse_error"):
                 x = self.doc_detail(d)
                 if x:
-                    details.append(x)
+                    # 결과표에 '서류 2번 label.pdf'처럼 어느 서류인지 적기 위한 표시 (판정에는 쓰지 않음)
+                    tail = str(d.get("path") or "").replace("\\", "/").rsplit("/", 1)[-1]
+                    details.append(dict(x, _no=no, _name=(tail if len(tail) <= 24 else "…" + tail[-23:])))
                 else:
                     detail_missing += 1
         ours = [viid, s3_data.get("vendor_id"), row.get("product_id"), row.get("seller_product_id"), s3_data.get("product_id")]
@@ -1794,6 +1863,7 @@ class Legacy:
                 "details": details, "detail_missing": detail_missing, "ours": [x for x in ours if x], "doc_text": doc_text,
                 "vision_pairs": vision_pairs,
                 "ptype": f"{understanding.get('product_type', '')} {understanding.get('summary', '')}", "rg_cat": rg_cat,
+                "product_type": str(understanding.get("product_type") or ""),
                 "ai_md": understanding.get("medical_device"), "ghs_types": ghs_types, "und": understanding,
                 "pet_edible": pet_edible, "pet_unsure": understanding.get("_pet_unsure", ""), "storage": storage_comparison}
 
@@ -1906,7 +1976,8 @@ class Legacy:
         # 의료기기 품목 후보: 상품명·고시(회사 이름 칸 제외)에서 찾는다. 후보이거나 효능 문구가 있을 때만 AI에게 품목인지 묻는다.
         md_pairs = [(n.get("noticeCategoryDetailName"), n.get("content")) for n in env["s3"].get("notices") or [] if isinstance(n, dict)]
         md_text = watch_text(md_pairs, env["tags"])
-        md_hits = md_item_hits(env["name"], md_text)
+        # 상품 파악 AI가 정리한 상품 유형도 본다: '다리를 조여주는 스타킹' → 유형 '압박스타킹'처럼 다른 표현을 잡는다 (추가 호출 없음)
+        md_hits = md_item_hits(env["name"], f"{md_text} {env.get('product_type', '')}")
         if not md_hits:  # 상품명·고시에 없으면 상세 이미지 글자·상세 글에서도 찾는다 (예: 상품명 '자기발생파스', 상세 '의료용 자기 발생기')
             md_hits = md_item_hits(env["name"], f"{md_text} {env['vision_text']} {env.get('sdp_text', '')}")
         put("gate_MDI", bool(md_hits))
@@ -1946,9 +2017,16 @@ class Legacy:
                 put("EXC_MD_NOTICE_CHANGE", bool(not_md))
         if md_hits:
             out.setdefault("legacy", {})["md_item"] = {"hits": md_hits, "answer": md_ans or "답 없음", "marked": md_marked}
+            hint = md_hints(md_hits)
+            if hint:
+                out["legacy"]["md_hint"] = ["확인 기준 — " + x for x in hint]
             if md_status[0] == "품목_오인문구" and not NOT_DEVICE_RE.search(f"{env['vision_text']} {env.get('sdp_text', '')}"):
                 out["legacy"]["md_note"] = ("의료기기 유사 품목(" + ", ".join(md_hits)[:60] + ")에 오인 문구"
                                             + (f"({', '.join(md_words)})" if md_words else "(AI 판단)") + " → 의료기기 증빙 필요")
+            elif md_status[0] == "품목아님" and not out["legacy"].get("md_note"):
+                # 결과의 '품목아님'은 여러 경우를 묶는다. 유사 품목인데 통과한 이유를 남긴다 (작업자 대조: 압박스타킹)
+                out["legacy"]["md_note"] = ("의료기기 유사 품목(" + ", ".join(md_hits)[:60] + ")이지만 오인 문구를 찾지 못함 → 통과"
+                                            " (오인 문구 목록에 없는 효능 표현이면 목록 보완 필요)")
         elif ctx["has_misleading"] and md_status[0] == "품목아님":
             out.setdefault("legacy", {})["md_note"] = "의료기기 광고문구 포함 (의료기기 품목 목록에 없어 통과)"
         positive("gate_CF", "냉장냉동" in cats, {"understand", "vision"})

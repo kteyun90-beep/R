@@ -131,7 +131,7 @@ def build(page: dict) -> dict:
     positive("gate_MD", u.get("medical_device") or "의료기기" in notice_text, u_why)
     positive("gate_ML", misleading, u_why)
     # 의료기기 품목: 후보(상품명·고시)이거나 효능 문구가 있으면 입력의 understand.md_item(MEDICAL/OTHER/UNSURE)로 정한다
-    md_hits = md_item_hits(name, watch_text(notices.items()))
+    md_hits = md_item_hits(name, f"{watch_text(notices.items())} {u.get('product_type') or ''}")
     md_hits = md_hits or md_item_hits(name, f"{watch_text(notices.items())} {img}")
     facts["gate_MDI"] = bool(md_hits)
     # 의료기기 표시 없이 허가·신고번호 문구가 있는지 (ML 트리 신호. 값이 없으면 대상 여부가 '확인 불가'가 됨)

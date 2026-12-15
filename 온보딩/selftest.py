@@ -919,6 +919,45 @@ _ok = _lg.parse_docs("9", _s3, tries=3, wait=(0, 0))
 check("57 서류 다시 읽기: 저장본에 없는 서류를 읽고, 실패하면 다시 시도",
       _ok and _lg.docp.calls == {"b.pdf": 2} and [d["path"] for d in _lg.doc_parse["9"]["docs"]] == ["a.pdf", "b.pdf"], (_ok, _lg.docp.calls))
 
+# 58. 압박스타킹 '하지정맥류' 문구는 오인 문구
+check("58 하지정맥류·정맥류는 오인 문구 (붓기는 아님)",
+      lb.md_mislead_words("압박스타킹 하지정맥류 예방") == ["정맥류"] and lb.md_mislead_words("압박스타킹 붓기 케어") == []
+      and lb.md_item_status(lb.md_item_hits("압박스타킹 하지정맥류 예방"), True, "OTHER", False)[0] == "품목_오인문구")
+
+# 59. '보완 필요' 같은 뭉뚱그린 서류 판정에 제출 서류와 빠진 서류를 붙임
+_gres = {"final": "REJECT", "checks": [{"check": "DG_ROOT", "name": "위험물", "verdict": "REJECT",
+         "findings": [{"rule_id": "DG-S3-불완전", "verdict": "REJECT", "message": "화학물질첨부확약서 불완전 → 보완 필요"}]}]}
+_g0 = rp.summarize(_gres, {"legacy": {}})[0]
+_g1 = rp.summarize(_gres, {"legacy": {"doc_kinds": ["MSDS", "라벨"]}})[0]
+check("59 서류 보완 판정에 빠진 서류 표시",
+      "제출 없음 → 세트 중 하나 필요" in _g0 and "3) 화학물질첨부확약서 + 라벨(제조·수입사)" in _g0
+      and "2) MSDS + 동일제품확약서 + 라벨 세트 기준 빠진 서류: 동일제품확약서" in _g1, (_g0, _g1))
+
+# 60. 의료기기 유사 품목: 빠진 단어(착유기·함몰유두·요실금) 추가, 품목별 구분 기준을 메모로
+check("60 유사 품목 단어 추가와 구분 기준 메모",
+      lb.md_item_hits("전동 모유착유기") and lb.md_item_hits("함몰유두 교정") and lb.md_item_hits("요실금 방지 밴드")
+      and lb.md_hints(lb.md_item_hits("목쿠션 경추 베개"))[0].startswith("수동식 정형용 견인장치: 단순 목쿠션은 공산품")
+      and lb.md_hints(["임피던스체지방측정기"]) and lb.md_hints(["없는단어"]) == [])
+
+# 61. 고시 자리 채움 말('상품상세 이미지 참조', '판매자 문의')은 한글 정보로 세지 않음
+check("61 고시 자리 채움 말 제외",
+      lb.notice_hangul([("a", "상품상세 이미지 참조"), ("b", "상세페이지에 별도 표기"), ("c", "판매자 문의")]) == 0
+      and lb.notice_hangul([("소재", "폴리에스터 85% 스판덱스 15%")]) >= 9
+      and lb.notice_hangul([("a", "라벨 참조"), ("b", "제품 포장에 표기"), ("c", "제조사 문의"), ("d", "상세 설명에 있습니다")]) == 0)
+# 62. 의료기기 유사 품목: 상품 파악 AI의 상품 유형으로도 찾고, 코골이 기구 다른 표현(입벌림, 콧구멍 확장) 추가
+_pt = pi.build({"name": "다리를 강하게 조여주는 슬림 스타킹", "notices": {"소재": "나일론"}, "image_texts": ["다리 부종 완화"], "images_total": 1, "images_read": 1,
+                "understand": {"product_type": "압박스타킹", "medical_claim": True, "md_item": "OTHER"}})
+check("62 상품 유형으로 유사 품목, 입벌림·콧구멍 확장",
+      _pt["facts"].get("gate_MDI") is True and lb.md_item_hits("수면 입벌림 방지 테이프") and lb.md_item_hits("콧구멍 확장 클립"), _pt["facts"].get("md_item_status"))
+
+# 63. 어느 서류·이미지가 문제인지 표시 (서류 2번 파일명, 상세 이미지 3번째)
+from onboard_check import doc_rules as _dr
+_lab = dict(_dr.clean_detail({"kind": "label", "label_ghs": True}), _no=2, _name="label.pdf")
+check("63 문제 서류 위치 표시",
+      "(서류 2번 label.pdf)" in _dr.label_issue([_lab], need_maker=False, has_msds=False)
+      and lb._image_labels({"images": [{"cdnPath": "a/rep1.jpg"}], "contents": [{"contentDetails": [{"detailType": "IMAGE", "content": "b/d1.jpg"}]},
+                                                                             {"contentDetails": [{"detailType": "IMAGE", "content": "b/d2.jpg"}]}]}).get(lb._tail("b/d2.jpg")) == "상세 이미지 2번째")
+
 print()
 print(f"{'실패 ' + str(len(fails)) + '건: ' + ', '.join(fails) if fails else '전부 통과'}")
 sys.exit(1 if fails else 0)

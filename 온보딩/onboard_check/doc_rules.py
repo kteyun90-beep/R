@@ -178,6 +178,19 @@ def flash_state(d):
     return "unknown", "MSDS 9번 인화점 자료없음·공란"
 
 
+def where(d):
+    """서류 위치 표시: ' (서류 2번 label.pdf)'. 번호를 모르면 ''."""
+    no = (d or {}).get("_no")
+    if not no:
+        return ""
+    name = str(d.get("_name") or "")
+    return f" (서류 {no}번" + (f" {name}" if name else "") + ")"
+
+
+def where_all(ds):
+    return "".join(where(d) for d in ds)
+
+
 def msds_state(details):
     """MSDS 전체 → (값, 설명). 값: 석유류 | 인화점위험 | 비위험물 | 자료없음 | None(MSDS 없음)."""
     msds = of_kind(details, "msds")
@@ -186,7 +199,7 @@ def msds_state(details):
     states = [(msds15_status(d), d) for d in msds]
     for st, d in states:
         if st == "class":
-            return "석유류", f"MSDS 15번 위험물안전관리법: {d['msds15_dg_text'][:40]}"
+            return "석유류", f"MSDS 15번 위험물안전관리법: {d['msds15_dg_text'][:40]}" + where(d)
     if all(st == "not_applicable" for st, _ in states):
         return "비위험물", "MSDS 15번 위험물안전관리법 해당없음"
     fl = [flash_state(d) for st, d in states if st != "not_applicable"]
@@ -204,9 +217,10 @@ def label_issue(details, need_maker, has_msds):
     if not labels:
         return "라벨 미제출 → 라벨 요청"
     if need_maker and not any(d["maker"] for d in labels):
-        return "라벨에서 제조·수입사 확인 불가 → 라벨 재요청"
-    if not has_msds and any(d["label_ghs"] for d in labels):
-        return "라벨에 위험 그림문자(GHS) 있음 → MSDS 요청 (15번·3번·9번 확인)"
+        return "라벨에서 제조·수입사 확인 불가 → 라벨 재요청" + where_all(labels)
+    ghs = [d for d in labels if d["label_ghs"]]
+    if not has_msds and ghs:
+        return "라벨에 위험 그림문자(GHS) 있음" + where_all(ghs) + " → MSDS 요청 (15번·3번·9번 확인)"
     return ""
 
 
@@ -215,11 +229,11 @@ def same_pledge_state(details, ours):
     same = of_kind(details, "same_pledge")
     if not same:
         return "missing", "동일제품확약서 없음"
-    best = min((pledge_problems(d, "same_pledge", ours) for d in same), key=lambda x: (len(x[0]), len(x[1])))
+    best, bd = min(((pledge_problems(d, "same_pledge", ours), d) for d in same), key=lambda x: (len(x[0][0]), len(x[0][1])))
     if best[0]:
-        return "bad", "동일제품확약서 누락: " + ", ".join(best[0])
+        return "bad", "동일제품확약서 누락: " + ", ".join(best[0]) + where(bd)
     if best[1]:
-        return "unsure", "동일제품확약서 " + best[1][0]
+        return "unsure", "동일제품확약서 " + best[1][0] + where(bd)
     return "ok", ""
 
 
@@ -228,9 +242,9 @@ def chem_pledge_state(details, ours):
     chem = of_kind(details, "chem_pledge")
     if not chem:
         return "불완전", "화학물질첨부확약서 없음"
-    miss, unsure = min((pledge_problems(d, "chem_pledge", ours) for d in chem), key=lambda x: (len(x[0]), len(x[1])))
+    (miss, unsure), cd = min(((pledge_problems(d, "chem_pledge", ours), d) for d in chem), key=lambda x: (len(x[0][0]), len(x[0][1])))
     if miss:
-        return "불완전", "화학물질첨부확약서 누락: " + ", ".join(miss)
+        return "불완전", "화학물질첨부확약서 누락: " + ", ".join(miss) + where(cd)
     issue = label_issue(details, need_maker=True, has_msds=bool(of_kind(details, "msds")))
     if issue:
         return ("MSDS요청" if "MSDS 요청" in issue else "불완전"), issue

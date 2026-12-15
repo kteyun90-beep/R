@@ -27,6 +27,40 @@ def _cut(text, n):
     return text if len(text) <= n else text[: n - 1] + "…"
 
 
+# '보완 필요'처럼 뭉뚱그린 판정에는 무엇이 빠졌는지 한 줄을 붙인다 (제출된 서류 종류와 빠진 서류).
+# 각 항목: (빠졌을 때 쓸 이름, 이 중 하나만 있으면 됨)
+# 위험물 서류 세트 (가이드 'DG 서류리뷰': 3세트 중 1세트, 번호가 낮을수록 우선)
+DG_SETS = [("위험물판정시험결과서 + 동일제품확약서 + 라벨", ("위험물판정시험결과서", "동일제품확약서", "라벨")),
+           ("MSDS + 동일제품확약서 + 라벨", ("MSDS", "동일제품확약서", "라벨")),
+           ("화학물질첨부확약서 + 라벨(제조·수입사)", ("화학물질첨부확약서", "라벨"))]
+DOC_NEEDS = {
+    "DG-동일제품확약서": [("동일제품확약서", ("동일제품확약서",)), ("라벨", ("라벨",))],
+    "CF-서류부족": [("실온·상온 보관 가능 공문 또는 품목제조보고서", ("공문", "품목제조보고서", "소명서"))],
+    "HPG-확인서보완": [("고압가스확인서", ("고압가스확인서",))],
+}
+DG_SET_RULES = ("DG-S3-불완전", "DG-서류보완")
+
+
+def doc_gap(check_name, rule_id, product):
+    """뭉뚱그린 서류 판정 → '유형 서류: 제출 OO → 빠진 서류: OO' 한 줄. 해당 없으면 ''."""
+    kinds = list(dict.fromkeys(((product or {}).get("legacy") or {}).get("doc_kinds") or []))
+    head = f"{check_name} 서류: 제출 " + (", ".join(kinds) if kinds else "없음")
+    if rule_id in DG_SET_RULES:
+        if not kinds:
+            return head + " → 세트 중 하나 필요: " + " / ".join(f"{i}) {n}" for i, (n, _) in enumerate(DG_SETS, 1))
+        # 가장 많이 갖춘 세트 기준으로 빠진 서류 (같으면 번호가 낮은 세트)
+        i, (name, need) = min(enumerate(DG_SETS, 1), key=lambda x: (sum(k not in kinds for k in x[1][1]), x[0]))
+        missing = [k for k in need if k not in kinds]
+        if missing:
+            return head + f" → {i}) {name} 세트 기준 빠진 서류: " + ", ".join(missing)
+        return head + f" → {i}) 세트는 갖춤, 항목 미비 (뒤 메모 참고)"
+    needs = DOC_NEEDS.get(rule_id)
+    if not needs:
+        return ""
+    missing = [name for name, alts in needs if not any(a in kinds for a in alts)]
+    return head + (" → 빠진 서류: " + ", ".join(missing) if missing else " → 서류는 다 있으나 항목 미비 (뒤 메모 참고)")
+
+
 def short_finding(check_name, f):
     """판정 한 줄을 사람이 읽는 짧은 문장으로."""
     msg = str(f.get("message") or "")
@@ -72,6 +106,9 @@ def summarize(result, product=None):
             v = f.get("verdict")
             if v in ("DROP", "REJECT") and SEV.get(v, 0) >= SEV.get(final, 0) - 1:
                 hits.append((SEV[v], short_finding(name, f)))
+                gap = doc_gap(name, f.get("rule_id"), product)
+                if gap:
+                    hits.append((SEV[v], _cut(gap, 200)))
             elif v == "HOLD":
                 holds.append(short_finding(name, f))
     hits.sort(key=lambda x: -x[0])
@@ -81,7 +118,7 @@ def summarize(result, product=None):
                   for c in result.get("checks") or [] if c.get("exempt")]
         on = [c.get("name") for c in result.get("checks") or [] if c.get("verdict") not in ("NA", None)]
         parts = exempt or ["대상 유형 모두 통과: " + ", ".join(on) if on else "대상 유형 없음"]
-    for k in ("sdp_note", "md_note", "hpg_note", "tf_note", "sc_note", "ml_quote", "storage_alt", "doc_note", "gate_note", "word_note"):
+    for k in ("sdp_note", "md_note", "hpg_note", "tf_note", "sc_note", "ml_quote", "storage_alt", "doc_note", "gate_note", "word_note", "md_hint", "ghs_where"):
         note = ((product or {}).get("legacy") or {}).get(k)
         if note:
             parts.extend(note if isinstance(note, list) else [note])
