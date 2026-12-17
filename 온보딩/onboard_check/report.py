@@ -1,6 +1,7 @@
 """제품별 결과표: 새 엔진 판정, 유형별 판정, 짧은 판정 이유, 대상으로 본 근거, 작업자 결과와 일치 여부.
 
-엑셀에서 바로 열리도록 CSV(utf-8-sig)를 쓰고, openpyxl이 있으면 같은 내용의 .xlsx도 쓴다.
+엑셀에서 바로 열리도록 CSV(utf-8-sig)를 쓰고, openpyxl이 있으면 .xlsx도 쓴다.
+.xlsx의 첫 시트 '검수결과'는 사람이 읽는 핵심(판정·걸린 유형·이유·근거 문구·위치·조치), 둘째 시트 '상세'는 CSV와 같은 전체 열이다.
 """
 from __future__ import annotations
 
@@ -8,6 +9,8 @@ import csv
 import json
 import os
 import re
+
+from . import explain as ex
 
 SEV = {"NA": 0, "APPROVE": 1, "HOLD": 2, "REJECT": 3, "DROP": 4}  # engine.SEVERITY와 같게
 
@@ -99,7 +102,7 @@ def legacy_reasons(product):
 # 판정 메모: 왜 그렇게 판단했는지 엔진이 남긴 설명 (예: '상세 한글 230자로 한글 설명이 충분함 → 통과').
 # 결과 파일(results.jsonl)의 'notes', 결과표의 '판정 메모' 열, why 명령에 나온다
 NOTE_KEYS = ("sdp_note", "md_note", "hpg_note", "tf_note", "sc_note", "ml_quote", "storage_alt", "storage_season", "storage_recommend",
-             "storage_ai", "storage_temp", "storage_ignored", "storage_sdp_text", "md_scope", "ml_where", "grain_note", "cosmetic_label",
+             "storage_ai", "storage_temp", "storage_ignored", "storage_sdp_text", "md_scope", "ml_where", "grain_note", "storage_banner", "banner_note", "cosmetic_label",
              "cosmetic_fragrance", "quasi_drug", "dg_name", "dgtg", "sc_origin_ing", "doc_note", "gate_note", "word_note", "md_hint",
              "ghs_where")
 
@@ -193,6 +196,7 @@ def build_rows(results, products=None, workers=None):
         row = {"VIID": pid, "상품명": (p.get("text") or {}).get("name", ""), "새엔진": r.get("final", ""),
                "판정 이유": reason, "판정 메모": _cut(" / ".join(notes), MAX_ALL),
                "못 읽은 자료": _cut(r.get("missing") or missing_sources(p), 300), "대상 근거": basis}
+        row["_explain"] = r.get("explain") or ex.build(r, p)  # '검수결과' 시트용. CSV·상세 시트에는 안 나감
         row.update({cid: by.get(cid, "") for cid in check_ids})
         lv = (p.get("legacy") or {}).get("verdict")
         lverdict, lreason = (str(lv[0]).upper(), _cut(lv[1] if len(lv) > 1 else "", 120)) if isinstance(lv, list) and lv else ("", str(lv or ""))
@@ -258,6 +262,170 @@ def _extra_sheet(wb, title, lines, xfields, xrows, fill, openpyxl, Font, Pattern
         xs.auto_filter.ref = f"A{head}:{openpyxl.utils.get_column_letter(len(xfields))}{head + len(xrows)}"
 
 
+# ---- 엑셀 첫 시트: 사람이 읽는 핵심 ----
+
+VERDICT_FILL = {"DROP": "F4B6B6", "REJECT": "FAD7C0", "HOLD": "FFEFB0", "APPROVE": "D5EBCF"}
+MAX_ITEMS = 5  # 한 상품에 이유가 많으면 무거운 것부터 이만큼만 (전부는 '상세' 시트의 판정 이유)
+KEY_WIDTHS = {"번호": 8, "VIID": 15, "상품명": 34, "판정": 11, "걸린 유형": 17, "이유": 40, "근거 문구": 46, "근거 위치": 25,
+              "필요한 조치": 34, "참고": 46, "지난 판정": 11, "변화": 12, "작업자": 11, "일치": 8, "작업자 사유": 28}
+
+
+def _quote_lines(quotes):
+    """근거 문구들 → [(앞뒤를 포함한 글자, [그 안의 근거 문구], 위치)]. 같은 문장에서 나온 것은 한 줄로 합친다."""
+    out = []
+    for q in quotes:
+        body = q.get("ctx") or q["q"]
+        same = next((o for o in out if o[2] == q["where"] and q["q"] in o[0]), None)
+        if same:
+            same[1].append(q["q"])
+        else:
+            out.append((body, [q["q"]], q["where"]))
+    return out
+
+
+def key_row(no, row):
+    """결과 한 건 → '검수결과' 시트의 한 줄. 이유가 여러 개면 칸마다 ①②③으로 맞춰 적는다."""
+    x = row.get("_explain") or {}
+    items = (x.get("items") or x.get("passed") or [])[:MAX_ITEMS]
+    many = len(items) > 1
+    types, reasons, quotes, wheres, actions, notes = [], [], [], [], {}, []
+    for i, it in enumerate(items):
+        n = "①②③④⑤"[i] + " " if many else ""
+        same = all(y["verdict"] == items[0]["verdict"] for y in items)
+        types.append(n + it["type"] + ("" if same else f" [{ex.VERDICT_KO.get(it['verdict'], '')}]"))
+        reasons.append(n + it["reason"])
+        if it.get("action"):
+            actions[it["action"]] = actions.get(it["action"], "") + n.strip()  # 같은 조치는 '②③ 사람이 직접 확인'으로 묶는다
+        for body, qs, where in _quote_lines(it.get("quotes") or []):
+            quotes.append((n, body, qs))
+            wheres.append(n + where)
+        notes += [n + _cut(d, 160) for d in it.get("detail") or []]
+    if not x.get("items"):  # 승인: 조치 칸은 비우고, 왜 통과했는지만 적는다
+        actions = {}
+        reasons = reasons or ["검수 대상 유형에 해당하지 않음"]
+        types = [t + " 확인" for t in types] or ["대상 유형 없음"]
+    if row.get("못 읽은 자료"):
+        notes.insert(0, "못 읽은 자료: " + row["못 읽은 자료"])
+    out = {"번호": no, "VIID": row.get("VIID", ""), "상품명": row.get("상품명", ""), "판정": ex.VERDICT_KO.get(row.get("새엔진"), row.get("새엔진", "")),
+           "걸린 유형": "\n".join(types), "이유": "\n".join(reasons), "근거 문구": quotes, "근거 위치": "\n".join(dict.fromkeys(wheres)),
+           "필요한 조치": "\n".join(f"{n} {a}".strip() for a, n in actions.items()), "참고": "\n".join(dict.fromkeys(notes))}
+    for k in ("지난 판정", "작업자"):
+        out[k] = ex.VERDICT_KO.get(row.get(k), row.get(k, ""))
+    for k in ("변화", "일치", "작업자 사유"):
+        out[k] = row.get(k, "")
+    return out
+
+
+def key_fields(rows):
+    fields = ["번호", "VIID", "상품명", "판정", "걸린 유형", "이유", "근거 문구", "근거 위치", "필요한 조치", "참고"]
+    if any("지난 판정" in r for r in rows):
+        fields[4:4] = ["지난 판정", "변화"]
+    if any(r.get("작업자") for r in rows):
+        fields += ["작업자", "일치", "작업자 사유"]
+    return fields
+
+
+def _safe(text):
+    """엑셀에 못 들어가는 제어 문자를 빼고 길이를 막는다. '='로 시작하는 글자는 수식이 되지 않게 한다."""
+    text = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f]", "", str(text or ""))[:8000]
+    return "'" + text if text[:1] == "=" else text
+
+
+def _rich(quotes):
+    """근거 문구 칸: 판정 이유가 된 글자를 굵은 빨간색으로. 엑셀 도구 판이 낮으면 그냥 글자로."""
+    plain = "\n".join(f'{n}"{_safe(body)}"' for n, body, _ in quotes)
+    try:
+        from openpyxl.cell.rich_text import CellRichText, TextBlock
+        from openpyxl.cell.text import InlineFont
+    except ImportError:
+        return plain
+    if not quotes:
+        return ""
+    hot, base, parts = InlineFont(b=True, color="C00000", sz=10), InlineFont(sz=10), []
+    for i, (n, body, qs) in enumerate(quotes):
+        buf = ("\n" if i else "") + n + '"'
+        body = _safe(body)
+        rx = re.compile("|".join(re.escape(_safe(q)) for q in sorted(qs, key=len, reverse=True)))
+        at = 0
+        for m in rx.finditer(body):
+            buf += body[at:m.start()]
+            if buf and not buf.strip() and parts:
+                parts[-1].text += buf  # 빈칸뿐인 조각은 엑셀이 '손상된 파일'로 보므로 앞 단어에 붙인다
+            elif buf:
+                parts.append(TextBlock(base, buf))
+            parts.append(TextBlock(hot, m.group(0)))
+            buf, at = "", m.end()
+        buf += body[at:] + '"'
+        parts.append(TextBlock(base, buf))
+    return CellRichText(*parts)
+
+
+def _lines_needed(text, width):
+    """칸 너비에서 몇 줄이 되는지 어림 (한글은 두 칸)."""
+    n = 0
+    for line in str(text or "").split("\n"):
+        w = sum(2 if ord(c) > 0x2000 else 1 for c in line)
+        n += max(1, -(-w // max(1, int(width) - 2)))
+    return n
+
+
+def _key_sheet(ws, rows, openpyxl):
+    from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+    letter = openpyxl.utils.get_column_letter
+    fields = key_fields(rows)
+    line = Side(style="thin", color="D0D5DB")
+    box = Border(left=line, right=line, top=line, bottom=line)
+    counts = {}
+    for r in rows:
+        counts[r.get("새엔진", "")] = counts.get(r.get("새엔진", ""), 0) + 1
+    ws["A1"] = f"전체 {len(rows)}건   " + "   ".join(f"{ex.VERDICT_KO.get(k, k)} {counts[k]}건" for k in ("DROP", "REJECT", "HOLD", "APPROVE") if counts.get(k))
+    ws["A1"].font = Font(bold=True, size=12)
+    ws.row_dimensions[1].height = 24
+    for i, k in enumerate(fields, 1):
+        c = ws.cell(2, i, k)
+        c.font, c.fill, c.border = Font(bold=True, color="FFFFFF", size=10), PatternFill("solid", fgColor="2F4156"), box
+        c.alignment = Alignment(horizontal="center", vertical="center")
+        ws.column_dimensions[letter(i)].width = KEY_WIDTHS.get(k, 14)
+    ws.row_dimensions[2].height = 22
+    ko = {ex.VERDICT_KO[k]: v for k, v in VERDICT_FILL.items()}
+    for no, r in enumerate(rows, 1):
+        key, need = key_row(no, r), 1
+        for i, k in enumerate(fields, 1):
+            v = key.get(k, "")
+            if k == "근거 문구":
+                need = max(need, _lines_needed("\n".join(f'{n}"{b}"' for n, b, _ in v), KEY_WIDTHS[k]))
+                v = _rich(v)
+            elif k != "번호":
+                v = _safe(v)
+                need = max(need, _lines_needed(v, KEY_WIDTHS.get(k, 14)))
+            c = ws.cell(no + 2, i)
+            c.value = v
+            c.font, c.border = Font(size=10, bold=k == "판정", color="808080" if k == "참고" else None), box
+            mid = k in ("번호", "VIID", "판정", "지난 판정", "변화", "작업자", "일치")
+            c.alignment = Alignment(wrap_text=True, vertical="top", horizontal="center" if mid else None)
+            if k in ("판정", "지난 판정", "작업자") and ko.get(v):
+                c.fill = PatternFill("solid", fgColor=ko[v])
+            elif k == "일치" and v == "X":
+                c.font = Font(size=10, bold=True, color="C00000")
+        ws.row_dimensions[no + 2].height = min(400, 14 * need + 6)
+    ws.freeze_panes = ws.cell(3, fields.index("판정") + 2)
+    ws.auto_filter.ref = f"A2:{letter(len(fields))}{len(rows) + 2}"
+    ws.sheet_view.zoomScale = 90
+    ws.page_setup.orientation, ws.page_setup.fitToWidth, ws.page_setup.fitToHeight = "landscape", 1, 0
+    ws.sheet_properties.pageSetUpPr = openpyxl.worksheet.properties.PageSetupProperties(fitToPage=True)
+    ws.print_title_rows = "2:2"
+
+
+def write_results(path, results, products=None, workers=None):
+    """결과 → 결과표 파일. 다른 화면의 '엑셀 다운로드'에서 이 한 줄만 부르면 같은 모양으로 나온다.
+
+    results: 판정 결과 목록 또는 {id: 결과}. explain이 채워져 있으면 products 없이도 근거가 나온다."""
+    if not isinstance(results, dict):
+        results = {str(r.get("id")): r for r in results}
+    fields, rows = build_rows(results, products, workers)
+    return write(path, fields, rows)
+
+
 def write(path, fields, rows, extra=None):
     """CSV를 쓰고, openpyxl이 있으면 같은 이름의 .xlsx도 쓴다. 쓴 파일 목록을 돌려준다.
 
@@ -266,7 +434,7 @@ def write(path, fields, rows, extra=None):
     base = os.path.splitext(path)[0]
     written = []
     with open(base + ".csv", "w", encoding="utf-8-sig", newline="") as f:
-        w = csv.DictWriter(f, fieldnames=fields)
+        w = csv.DictWriter(f, fieldnames=fields, extrasaction="ignore")
         w.writeheader()
         w.writerows(rows)
     written.append(base + ".csv")
@@ -276,11 +444,17 @@ def write(path, fields, rows, extra=None):
     except ImportError:
         return written
     wb = openpyxl.Workbook()
-    ws = wb.active
-    ws.title = "검수결과"
+    top = wb.active
+    top.title = "검수결과"
+    try:  # 핵심 시트에서 문제가 나도 상세 시트와 CSV는 저장한다
+        _key_sheet(top, rows, openpyxl)
+    except Exception as e:
+        top["A1"] = f"핵심 시트를 만들지 못함: {type(e).__name__}: {e} ('상세' 시트를 보세요)"
+        print(top["A1"].value)
+    ws = wb.create_sheet("상세")
     ws.append(fields)
     for r in rows:
-        ws.append([r.get(k, "") for k in fields])
+        ws.append([_safe(r.get(k, "")) for k in fields])
     fill = {"DROP": "F8CBAD", "REJECT": "FCE4D6", "HOLD": "FFF2CC", "APPROVE": "E2EFDA",
             "새로 틀림": "F4B183", "새로 맞음": "A9D08E"}
     for cell in ws[1]:

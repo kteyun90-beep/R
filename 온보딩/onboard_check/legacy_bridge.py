@@ -43,6 +43,7 @@ import re
 import sys
 import time
 
+from . import explain
 from . import word_judge as wj
 from . import word_lists as wl
 from .doc_rules import (DOC_PROMPT, FLASH_LIMIT_C, KIND_KO, LICENSE_PHRASE_RE, MAIN_ORIGIN_ITEMS, ORIGIN_NOINFO, TF_KINDS, TF_PROMPT,
@@ -241,9 +242,18 @@ def oos_status(row, name, other_text, hazard_mark_found, text_incomplete_why="",
     return True, ""
 
 
-# 고압가스가 들어 있다는 글자 근거. 이 중 하나라도 있으면 '일반 용기'로 보지 않는다
-GAS_TEXT_WORDS = ["에어로졸", "에어졸", "LPG", "부탄", "프로판", "분사제", "고압가스", "압축가스", "액화가스",
-                  "가스 충전", "가스충전", "충전가스", "DME", "디메틸에테르"]
+# 고압가스가 들어 있다는 글자 근거. 하나라도 있으면 '일반 용기'로 보지 않는다.
+# 글자에서 가스 이름을 찾는 정규식. 성분 이름이 비슷할 뿐인 것(부탄다이올·프로판올 등)과 '가스 미사용·부탄 FREE' 같은 부정 표현은 뺀다
+_GAS_NOT = r"(?!.{0,10}?(미\s*사용|미\s*함유|미\s*포함|미\s*충전|무\s*첨가|없는|없이|없음|없습|아님|아닌|아닙|않|free|zero|제로))"
+GAS_NAME_RE = re.compile(r"(?:(?<!논)(?<!논-)(?<!논 )에어로졸|에어졸|LPG|부탄(?!\s*(?:다이|디|트리)?\s*(?:올|온|산|엔))|프로판(?!\s*(?:다이|디|트리)?\s*(?:올|온|산|엔))|분사제"
+                         r"|고압\s*가스|압축\s*가스|액화\s*가스|가스\s*충전|충전\s*가스|(?<![A-Za-z])DME(?![A-Za-z])|디메틸\s*에(?:테르|터)|다이메틸\s*에터"
+                         r"|(?:iso)?butane(?!diol)|propane(?!diol))" + _GAS_NOT, re.I)
+
+
+def gas_text(text):
+    """글자에서 찾은 가스 근거 하나. 없으면 빈 문자열."""
+    m = GAS_NAME_RE.search(str(text or ""))
+    return m.group(0).strip() if m else ""
 
 
 # ---- 그림문자 종류: 도형 규칙(OpenCV) 대신 이미지 분석 AI에게 직접 묻는다 ----
@@ -283,6 +293,21 @@ def _only_prompt(what, field, help_text):
             + "\n}\n```\n" + help_text + "JSON만 답변하세요.")
 
 
+# ---- 용기 몸통: 분사 머리 모양만으로는 가스 용기인지 알 수 없다 (캔 위에 방아쇠 손잡이를 단 거품 제품이 있다). 몸통과 펌프 증거를 따로 묻는다 ----
+_BODY_FIELD = ('  "container_body": "metal|clear|plastic|none|unknown",\n  "pump_proof": "straw|screw|text|none",\n'
+               '  "container_mark": "metal|plastic|glass|none",\n  "container_why": "몸통 재질을 그렇게 본 이유 한 마디",\n')
+_BODY_HELP = ("- container_body: 내용물을 뿌리거나 거품으로 짜내는 제품의 용기 몸통. 머리(손잡이·버튼) 모양은 보지 말고 몸통만 보세요.\n"
+              "  * metal: 금속 캔·금속 병으로 보임. 어깨까지 이음새 없이 둥글게 이어지거나, 목이 금속 테로 눌려 막혀 있거나, 바닥이 캔처럼 말려 있음\n"
+              "  * clear: 속이 비치는 병\n  * plastic: 비치지 않는 플라스틱 병. 확실할 때만\n"
+              "  * none: 뿌리거나 짜내는 제품이 아님\n  * unknown: 이 이미지로는 알 수 없음. 금속인지 플라스틱인지 헷갈리면 unknown\n"
+              "- pump_proof: 가스 없이 펌프로 뿌리는 용기라는 눈에 보이는 증거\n"
+              "  * straw: 병 속에 빨대(관)가 보임\n  * screw: 머리를 돌려 여는 나사식 목이 보임\n"
+              "  * text: '펌프식', '가스 미사용', '무가스' 같은 글자가 있음\n"
+              "  * none: 그런 증거가 안 보임. '미스트', '안개 분사', '미세 분사'라는 말은 증거가 아님\n"
+              "- container_mark: 용기 본체의 분리배출 표시(삼각 화살표)나 재질 글자. 캔류·알루미늄·철이면 metal, PET·HDPE·PP 등 플라스틱이면 plastic, 유리면 glass. "
+              "뚜껑·펌프·포장 상자·비닐의 표시는 세지 말고, 어느 부분의 표시인지 모르거나 안 보이면 none\n"
+              "- container_why: container_body를 그렇게 고른 이유를 눈에 보인 것으로 15자 안에 (예: '목의 금속 테', '어깨까지 이음새 없음', '속이 비침'). 없으면 빈 문자열\n")
+
 MD_LABEL_ONLY_PROMPT = _only_prompt(
     "'의료기기' 표시가 어디에 있는지", '  "md_label": "real|design|text|none|unclear",\n',
     "- md_label: '의료기기' 또는 '체외진단의료기기' 글자가\n"
@@ -292,11 +317,13 @@ MD_LABEL_ONLY_PROMPT = _only_prompt(
     "  * none: 그런 글자가 없음\n  * unclear: 구분할 수 없음\n")
 GHS_ONLY_PROMPT = _only_prompt("GHS 그림문자(빨간 마름모 테두리 안의 경고 그림)가 있는지", _GHS_FIELD, _GHS_HELP)
 SPRAY_ONLY_PROMPT = _only_prompt("분사 장치와 가스 표기를", _SPRAY_FIELD, _SPRAY_HELP)
+BODY_ONLY_PROMPT = _only_prompt("용기 몸통과 분사 장치, 가스 표기를", _BODY_FIELD + _SPRAY_FIELD, _BODY_HELP + _SPRAY_HELP)
 
 
 def add_image_questions(prompt):
     """기존 엔진의 이미지 분석 질문에 그림문자 종류, 분사 장치 항목을 끼워 넣는다. 이미 있는 항목은 그대로 둔다."""
     for key, field, help_text in (("ghs_types", _GHS_FIELD, _GHS_HELP), ("spray_device", _SPRAY_FIELD, _SPRAY_HELP),
+                                  ("container_body", _BODY_FIELD, _BODY_HELP),
                                   ("not_medical_quote", _NOTMD_FIELD, _NOTMD_HELP)):
         if f'"{key}"' in prompt:
             continue
@@ -355,7 +382,7 @@ def hpg_recheck(reasons, images, name, all_text, vision_incomplete_why="", ghs_t
         if d in ("aerosol_valve", "finger_pump", "trigger") and str(x.get("spray_confidence") or "high").lower() != "low":
             devices.add(d)
     can = "aerosol_valve" in devices or any(x.get("aerosol_can") is True for x in images)
-    word = next((w for w in GAS_TEXT_WORDS if w in f"{name} {all_text}"), "") or next(iter(hpg_phrases(f"{name} {all_text}")), "")
+    word = gas_text(f"{name} {all_text}") or next(iter(hpg_phrases(f"{name} {all_text}")), "")
     gas = bool(word) or any(x.get("gas_marking") is True for x in images) or (ghs_types is not None and "gas_cylinder" in ghs_types)
     if can and gas:
         return "drop", ""
@@ -376,6 +403,148 @@ def hpg_recheck(reasons, images, name, all_text, vision_incomplete_why="", ghs_t
     if not devices:
         return "hold", ask + "이미지에서 분사 장치가 확인되지 않음"
     return "pass", ""
+
+
+# ---- 뿌리는 제품의 용기로 고압가스를 가른다 (수정 97) ----
+# 글자만 본 AI가 '에어로졸 아님'이라고 하면 검사가 시작되지 않아, 거품 캔·구강 스프레이 캔이 그대로 승인되던 문제.
+HPG_WATCH = wl.words("hpg_watch_items")          # 상품명에 있으면 용기를 확인하는 품목
+HPG_WATCH_TYPE = tuple(wl.section("hpg_watch_items")["product_type_words"])  # AI가 파악한 상품 종류에 있으면 확인
+HPG_WATCH_NOT = tuple(wl.section("hpg_watch_items")["except"])               # 빈 용기·도구
+CAN_WORD_RE = re.compile(r"캔\s*(타입|형)?\s*스프레이|스프레이\s*캔(?!들)|캔\s*(타입|형)\s*(용기|분사)|에어로졸\s*(용기|캔|타입|형)")
+PUMP_TEXT_RE = re.compile(r"(펌프\s*(식|형|타입)|펌핑\s*(식|형|타입)|펌프\s*스프레이|무\s*가스|논\s*-?\s*에어로졸|non\s*-?\s*aerosol"
+                          r"|가스(를|가)?\s*(미\s*사용|미\s*충전|미\s*함유|(충전|사용)하지\s*않|(들어\s*있지|쓰지)\s*않))(?!.{0,10}(달리|아닌|아니|아님|보다|대비|불편))", re.I)
+LOW = "low"
+
+
+def _device(x):
+    return str(x.get("spray_device") or "").strip().lower()
+
+
+def metal_can(x):
+    """이미지 한 장의 AI 답에서 '뿌리는 금속 캔'인지. 뿌리는 용기가 아니라고 답한 이미지(통조림·텀블러 등)는 아니다."""
+    if _device(x) in ("none", "dropper"):
+        return False
+    body = str(x.get("container_body") or "").strip().lower()
+    if body in ("clear", "plastic", "none"):
+        return False
+    return body == "metal" or x.get("aerosol_can") is True or (_device(x) == "aerosol_valve" and str(x.get("spray_confidence") or "").lower() != LOW)
+
+
+def hpg_suspect(name, und, images, attrs=""):
+    """용기를 확인해야 하는 상품인지. 이유(빈 문자열이면 아님)."""
+    if any(wl_has(w, name) for w in ("라이터", "소화기")):
+        return ""  # 전용 규칙이 있다
+    if any(wl_has(w, name) for w in HPG_WATCH_NOT):
+        return ""
+    m = CAN_WORD_RE.search(f"{name} {attrs}")
+    if m:
+        return f"상품 속성·상품명에 '{m.group(0)}'"
+    w = next((w for w in HPG_WATCH if wl_has(w, name)), "")
+    if w:
+        return f"캔 제품이 많은 품목 '{w}'"
+    tool = und.get("contains_hazardous") is False and not any(und.get(k) is True for k in ("is_cosmetics", "is_medical_exempt", "is_food"))
+    if tool:
+        return ""  # 내용물이 없는 도구·용기
+    if any(metal_can(x) for x in images):
+        return "이미지에서 금속 캔으로 보임"
+    w = next((w for w in HPG_WATCH_TYPE if wl_has(w, str(und.get("product_type") or ""))), "")
+    return f"뿌리는 제품('{w}')" if w else ""
+
+
+# ---- 용기 재질 글자 (수정 98): '용기: 알루미늄', 'PET 용기', '캔류' ----
+_M_METAL = r"(?:알루미늄|알미늄|스틸|스테인리스|양철|철제|금속|철(?![가-힣]))"
+_M_OTHER = r"(?:플라스틱|페트|유리|(?<![A-Za-z])(?:PET-?G?|HDPE|LDPE|PE|PP|ABS|PETE)(?![A-Za-z]))"
+_M_PART = r"(?:내용기|용기|본체|몸체|보틀|바디)"
+_M_NOT_BEFORE = re.compile(r"(뚜껑|마개|캡|펌프|노즐|덮개|커버|버튼|포장|상자|박스|파우치|비닐|스파우트)[^,/·\n]{0,6}$")
+_M_NOT_AFTER = r"(?!\s*(?:에|로|으로|에서|와|의|는|은|를|을|이|가)?\s*(?:옮|담아|담지|넣|보관|저장|닿|접촉|사용하지|아닌|아님|아니|보다|달리|부식|뚜껑|캡))"
+
+
+def _material_re(m):
+    return re.compile(rf"{_M_PART}\s*(?:의)?\s*(?:재질|소재)?\s*[:：(\[=-]?\s*(?:플라스틱\s*(?=[A-Z]))?{m}|{m}\s*[)\]]?\s*(?:재질|소재)?\s*(?:의)?\s*(?:{_M_PART}|캔(?!들)){_M_NOT_AFTER}", re.I)
+
+
+MATERIAL_RES = (("metal", _material_re(_M_METAL)), ("metal", re.compile(r"캔\s*류(?:\s*[(:]?\s*(?:알루미늄|알미늄|철|스틸))?")), ("plastic", _material_re(_M_OTHER)))
+
+
+def material_text(text):
+    """글자에서 찾은 용기 본체의 재질 {"metal": 찾은 말, "plastic": 찾은 말}. 유리는 plastic(캔 아님)과 같이 본다. 뚜껑·펌프·포장의 재질은 뺀다."""
+    out, t = {}, str(text or "")
+    for kind, rx in MATERIAL_RES:
+        for m in rx.finditer(t):
+            if kind not in out and not _M_NOT_BEFORE.search(t[max(0, m.start() - 12):m.start()]):
+                out[kind] = m.group(0).strip()
+    return out
+
+
+def container_material(images, text):
+    """분리배출 표시·재질 글자로 본 용기 본체의 재질 → (metal/plastic/both/'', 근거 설명). 사진 모양은 보지 않는다."""
+    found = {k: f"재질 글자 '{w}'" for k, w in material_text(text).items()}
+    for i, x in enumerate(images, 1):
+        k = {"metal": "metal", "plastic": "plastic", "glass": "plastic"}.get(str(x.get("container_mark") or "").strip().lower())
+        if k and k not in found:
+            found[k] = f"이미지 {i}번째의 분리배출 표시({'금속' if k == 'metal' else '플라스틱·유리'})"
+    if len(found) == 2:
+        return "both", f"{found['metal']}, {found['plastic']}"
+    return next(iter(found.items()), ("", ""))
+
+
+def wl_has(word, text):
+    return re.search(wl.flex(word), str(text or "")) is not None
+
+
+def hpg_container(images, text, attrs="", proof_text="", ghs_types=None):
+    """용기를 확인해야 하는 상품의 결정과 이유. 점수를 매기지 않고 확인된 사실의 조합으로만 정한다.
+
+    용기 재질은 분리배출 표시·재질 글자를 먼저 보고, 없을 때만 사진 모양으로 본다. 글자와 모양이 다르면 hold.
+    drop     금속 캔 + 가스 근거(성분·라벨 문구·가스 표기·그림문자·속성의 '캔 스프레이')
+    pass     펌프라는 눈에 보이는 증거(빨대·나사식 목·'펌프식/가스 미사용' 문구), 또는 플라스틱·투명 병. 가스 근거 없음
+    request  금속 캔인데 가스 근거도 펌프 증거도 없음 → 가스 충전 여부 확인 요청
+    hold     용기를 알 수 없거나 근거가 엇갈림 → 사람 확인
+    """
+    cans = [i for i, x in enumerate(images, 1) if metal_can(x)]
+    why = next((str(images[i - 1].get("container_why") or "").strip()[:30] for i in cans if str(images[i - 1].get("container_why") or "").strip()), "")
+    where = f"이미지 {', '.join(map(str, cans[:3]))}번째 모양{': ' + why if why else ''}" if cans else ""
+    shape_other = next((str(x.get("container_body")).lower() for x in images if str(x.get("container_body") or "").lower() in ("clear", "plastic")), "")
+    mat, mat_why = container_material(images, f"{text} {attrs} {proof_text}")
+    clash = ""
+    if mat == "both":
+        clash = f"용기 재질 표시가 서로 다름 ({mat_why})"
+    elif mat == "metal" and not cans and shape_other:
+        clash = f"{mat_why}에는 금속인데 사진은 {'속이 비치는 병' if shape_other == 'clear' else '플라스틱 병'}으로 보임"
+    elif mat == "plastic" and cans:
+        clash = f"{mat_why}에는 금속이 아닌데 사진은 금속 캔으로 보임({where})"
+    if mat == "metal" and not clash:
+        cans, where = cans or [0], mat_why
+    gas = gas_text(text) or next(iter(hpg_phrases(text)), "")
+    if not gas and any(x.get("gas_marking") is True and _device(x) != "none" for x in images):
+        gas = "이미지의 가스·가압 용기 표기"
+    if not gas and ghs_types and "gas_cylinder" in ghs_types:
+        gas = "가스실린더 그림문자"
+    m = CAN_WORD_RE.search(attrs or "")
+    if clash and (gas or m):
+        return "hold", f"{clash}. 가스 근거({gas or m.group(0)})도 있음"
+    if cans and (gas or m):
+        return "drop", f"금속 캔({where}) + 가스 근거({gas or m.group(0)}) → 고압가스 대상"
+    proof = next((x.get("pump_proof") for x in images if str(x.get("pump_proof") or "") in ("straw", "screw", "text")), "")
+    pt = PUMP_TEXT_RE.search(f"{text} {proof_text}")
+    proof = f"'{pt.group(0)}' 문구" if pt else {"straw": "병 속 빨대", "screw": "나사식 목", "text": "펌프식·가스 미사용 표기"}.get(proof, "")
+    body = shape_other
+    if gas:
+        return "hold", f"가스 근거({gas})가 있지만 금속 캔인지 이미지에서 확인되지 않음"
+    if proof:
+        return "pass", f"펌프식 증거({proof})가 있고 가스 근거 없음 → 고압가스 아님"
+    if clash:
+        return "hold", clash
+    if mat == "plastic" and not m:
+        return "pass", f"용기가 금속이 아니고({mat_why}) 가스 근거 없음 → 고압가스 아님"
+    if cans or m:
+        seen = f"금속 캔으로 보이는데({where})" if cans else f"속성에 '{m.group(0)}'(이)라고 돼 있는데"
+        return "request", f"{seen} 가스 표기도 펌프식 증거도 없음 → 가스 충전 여부 확인 요청"
+    if any(_device(x) == "dropper" for x in images) or DROPPER_RE.search(text):
+        return "pass", "스포이드 용기이고 가스 근거 없음 → 고압가스 아님"
+    if body:
+        return "pass", f"{'속이 비치는 병' if body == 'clear' else '플라스틱 병'}이고 가스 근거 없음 → 고압가스 아님"
+    return "hold", "뿌리는 제품인데 이미지에서 용기가 금속 캔인지 확인되지 않음"
 
 
 PLEDGE_BLOCK_WORDS = ["무니코틴", "착화탄", "착화제"]
@@ -926,6 +1095,56 @@ GRAIN_BANNER_RE = re.compile(r"보관\s*방법을\s*확인하세요[\s\S]{0,200}
 GRAIN_PROCESSED_RE = wl.grain_processed_re()
 
 
+# 배너 안의 문구. 한 줄(문장)이 통째로 이 문구일 때만 배너 글로 본다 ('직사광선을 피하고 서늘한 곳에 보관'은 상품 자체 문구)
+_BANNER_LINES = [re.compile(x) for x in (
+    r"보관\s*방법을?\s*(꼭\s*)?확인(하세요|해\s*주세요)?", r"신선\s*식품은\s*보관\s*방법에\s*따라.*",
+    r".*밀폐\s*가능한\s*용기.*", r"(통풍이\s*잘\s*되는\s*)?서늘한\s*곳에?\s*보관(하세요|해\s*주세요)?",
+    r"냉장\s*보관을?\s*권장(합니다)?", r"습기를?\s*피하세요", r"직사\s*광선을?\s*피하세요",
+    r".*(여름철|하절기|더운|장기).*(냉장|냉동).*", r"냉장\s*(또는|및|이나)\s*냉동\s*보관(하세요|을?\s*권장합니다|해\s*주세요)?")]
+
+
+def _banner_split(text):
+    return [x.strip(" '\"·-•※,:") for x in re.split(r"(?<=세요)|(?<=니다)|(?<=십시오)|[\n.!/|]", str(text or "")) if x.strip(" '\"·-•※,:")]
+
+
+def _banner_line(line):
+    return any(r.fullmatch(line) for r in _BANNER_LINES)
+
+
+def is_banner_text(text):
+    """공식 보관방법 배너의 글인지: 고정 문구가 있거나, 배너 문구가 서로 다른 것으로 3개 이상."""
+    if GRAIN_BANNER_RE.search(str(text or "")):
+        return True
+    lines = _banner_split(text)
+    return sum(any(r.fullmatch(x) for x in lines) for r in _BANNER_LINES) >= 3
+
+
+def own_storage(text):
+    """배너 문구를 뺀 나머지 글. 한 이미지에 배너와 상품 자체 표시가 같이 있어도 자체 문구는 남는다."""
+    return "\n".join(x for x in _banner_split(text) if not _banner_line(x))
+
+
+def strip_banner(parsed):
+    """이미지 분석 답에서 배너 문구를 뺀다 → (답, 배너가 있었는지).
+    '보관방법' 칸은 AI가 배너를 요약해 적기도 하므로, 실온·상온·온도처럼 배너에 없는 조건이 있거나
+    글자 목록에 자체 보관 문장이 있을 때만 남긴다."""
+    texts = parsed.get("texts") if isinstance(parsed.get("texts"), list) else [parsed.get("texts") or ""]
+    body, st = "\n".join(str(x) for x in texts), str(parsed.get("storage") or "")
+    if not (is_banner_text(body) or is_banner_text(st)):
+        return parsed, False
+    left = [y for y in (own_storage(x) for x in texts) if y]
+    own = " ".join(x for x in _banner_split(own_storage(st)) if re.search(r"실온|상온|\d\s*(℃|°|도)", x))
+    return dict(parsed, texts=left, storage=own or storage_sentence("\n".join(left))), True
+
+
+def banner_grain(name):
+    """공식 배너가 있어야 하는 쌀·잡곡·콩이면 상품명에서 찾은 말, 아니면 '' (rules/word_lists.json 'grain_banner')."""
+    s, t = wl.section("grain_banner"), str(name or "")
+    if grain_processed(t) or any(w in t for w in s.get("except") or []):
+        return ""
+    return next((w for w in sorted(s.get("words") or [], key=len, reverse=True) if w in t), "")
+
+
 def name_dg_item(name):
     """상품명으로 정하는 위험물 품목 → (품목, 찾은 글자) 또는 None (rules/word_lists.json 'name_dg_items')."""
     for item, rx, _ in NAME_DG_RULES:
@@ -1341,6 +1560,9 @@ class Legacy:
         self.verdict = imp("engine.judge.verdict")
         self.de = imp("engine.judge.decision_engine")
         self.config = imp("engine.config")
+        # AI 모델: rules/ai_model.json (수정 99). 기존 엔진 파일은 그대로 두고 실행 중에만 바꾼다
+        from . import ai_model
+        self.ai_model = ai_model.apply(self.config, (self.classify, self.vision, self.docp, self.storage))
         try:
             self.rule_table = imp("engine.judge.rule_table")
         except Exception:
@@ -1397,7 +1619,8 @@ class Legacy:
     def cost_summary(self):
         """기존 엔진이 호출마다 기록한 LLM 토큰과 비용. 기록 기능이 없으면 None."""
         try:
-            return importlib.import_module("engine.collect.cost_tracker").summary()
+            from . import ai_model
+            return ai_model.reprice(importlib.import_module("engine.collect.cost_tracker").summary(), self.ai_model)
         except Exception:
             return None
 
@@ -1764,6 +1987,18 @@ class Legacy:
                 if ans:
                     x.update({k: ans[k] for k in ("spray_device", "gas_marking", "spray_confidence") if k in ans})
 
+    def fill_body(self, pairs):
+        """용기 몸통 답이 없는 이미지(예전 분석분)에 답을 채운다. 용기를 확인해야 하는 상품의, 뿌리는 용기가 보일 수 있는 이미지에만 부른다."""
+        for v, x in pairs:
+            label = re.search(r"분리\s*배출|재질|캔\s*류|알루미늄|(?<![A-Za-z])(PET|HDPE|PP)(?![A-Za-z])", _texts(x))  # 용기가 안 보여도 표시사항이 있는 이미지
+            if "container_body" in x or (_device(x) in ("none", "dropper") and x.get("aerosol_can") is not True and not label):
+                continue
+            ans = self._side_ask(v, "body", BODY_ONLY_PROMPT, "container_body")
+            if ans:
+                for k in ("container_body", "pump_proof", "container_mark", "container_why", "spray_device", "gas_marking", "spray_confidence"):
+                    if k in ans and k not in x:
+                        x[k] = ans[k]
+
     def _image_cached(self, path):
         try:
             return (self.config.VISION_CACHE / f"{self.vision._cdn_hash(path)}.json").exists()
@@ -1868,6 +2103,10 @@ class Legacy:
             try:
                 env = self._collect(row, viid, out, fails)
                 self._facts(env, out, facts_spec)
+                try:  # 근거 문구의 위치 찾기. 실패해도 판정에는 영향 없음
+                    out["evidence"] = explain.collect(env, out)
+                except Exception as e:
+                    out["legacy"]["evidence_error"] = f"{type(e).__name__}: {e}"
             except Exception as e:
                 why = f"처리 중 오류: {type(e).__name__}: {e}"
                 out["failed_sources"]["all"] = why
@@ -1998,10 +2237,19 @@ class Legacy:
                 categories.remove(c)
             if drop:
                 notes["grain_note"] = f"'{processed}' 가공식품 → 곡물 단어가 있어도 쌀·잡곡으로 보지 않음"
+        # 공식 보관방법 배너는 상품 자체의 보관방법이 아니다 (업무 확인: 배너에만 있으면 반려). 배너 문구를 뺀 사본으로 보관방법을 찾는다
+        storage_vision, has_banner = [], False
+        for v in vision_data or []:
+            x = _parse_vision(v)
+            y, b = strip_banner(x) if x else (x, False)
+            has_banner |= b
+            storage_vision.append(dict(v, result=json.dumps(y, ensure_ascii=False)) if b else v)
+        if has_banner and understanding.get("is_food") and not any(c[0] == "냉장냉동" for c in categories):
+            categories.append(("냉장냉동", "storage_banner"))
         # 고시 보관 항목·이미지 보관 문구에 온도(15℃ 이하)나 '찬 곳'이 있으면 냉장냉동 검수 대상으로 넣는다
         temp_texts = [str(n.get("content") or "") for n in s3_data.get("notices") or []
                       if isinstance(n, dict) and "보관" in str(n.get("noticeCategoryDetailName") or "")]
-        temp_texts += [str(p.get("storage") or "") for p in (_parse_vision(v) for v in vision_data or []) if p]
+        temp_texts += [str(p.get("storage") or "") for p in (_parse_vision(v) for v in storage_vision) if p]
         temp_hit = next((w for w in (storage_temp_rule(x) for x in temp_texts) if w), "")
         if temp_hit:
             notes["storage_temp"] = temp_hit
@@ -2014,11 +2262,17 @@ class Legacy:
         cat_names = [c[0] for c in categories]
 
         # 4. 보관방법
-        storage_comparison = None
+        storage_comparison, doc_storage = None, False
         if "냉장냉동" in cat_names:
             mark = len(fails)
-            src = self.storage.extract_storage_sources(viid, s3_data, vision_data, self.doc_parse,
+            src = self.storage.extract_storage_sources(viid, s3_data, storage_vision, self.doc_parse,
                                                        understanding.get("product_type", ""))
+            if has_banner:  # 예전에 저장된 상세 보관방법 결과가 배너 글이면 그것도 뺀다
+                for k in ("label", "sdp"):
+                    t = str(((src or {}).get(k) or {}).get("text") or "")
+                    if t and not storage_sentence(own_storage(t)) and any(_banner_line(x) for x in _banner_split(t)):
+                        src[k] = None
+            doc_storage = ((src or {}).get("doc") or {}).get("class") == "APPROVE"
             # 실온과 냉장이 섞인 문장은 '피해야 할 온도'·'냉장 금지' 규칙으로 버리지 않고 AI 분류에 넘긴다
             # (예: '고온다습한 곳을 피해 실온 보관 … 냉장(5℃ 이하) 보관하면 더 좋음'이 온도 회피 문장으로 버려져 보관방법 확인 불가)
             mixed_dropped = []
@@ -2099,7 +2353,7 @@ class Legacy:
             sc = (storage_comparison or {}).get("final_class")
             # 이미지 글자에도 같은 방법을 쓴다: 기존 엔진은 이미지 분석 답의 '보관방법' 칸만 보므로, AI가 보관 문장을 글자 목록에는
             # 읽어 두고 보관방법 칸을 비우면(긴 표시사항 표 이미지에서 흔함) '확인 불가 → 서류 요청'이 됐다
-            vision_lines = "\n".join(str(x) for p in (_parse_vision(v) for v in vision_data or []) if p
+            vision_lines = "\n".join(str(x) for p in (_parse_vision(v) for v in storage_vision) if p
                                      for x in (p.get("texts") if isinstance(p.get("texts"), list) else [p.get("texts") or ""]))
             for body, label in ((plain, "SDP 상세 설명 글"), (vision_lines, "상세 이미지 글자")):
                 sc = (storage_comparison or {}).get("final_class")
@@ -2116,6 +2370,8 @@ class Legacy:
                     if cls in ("APPROVE", "DROP", "CONDITIONAL"):
                         storage_comparison = dict(storage_comparison, final_class=cls, final_text=txt, final_source=label)
                         notes["storage_sdp_text"] = f"{label}의 보관방법: {txt[:40]} → {cls}"
+            if has_banner and (storage_comparison or {}).get("final_class") in ("UNKNOWN", "REJECT", None) and understanding.get("is_food", True):
+                notes["storage_banner"] = "보관방법이 공식 보관방법 배너에만 있고 상품 자체의 상세·라벨·서류에는 없음 → 보관방법으로 인정하지 않음"
             if len(fails) > mark:
                 failed["storage"] = "보관방법 분류 중 외부 호출 실패"
             elif not (storage_comparison or {}).get("final_class"):
@@ -2139,10 +2395,13 @@ class Legacy:
         elif len(good) < max(len(docs), attached):
             failed.setdefault("docs", f"첨부 서류 {max(len(docs), attached)}건 중 {len(good)}건만 파싱됨")
         # 서류를 항목별로 다시 읽는다 (직인, 상품 번호, MSDS 15번·9번 등). 못 읽은 건수는 따로 센다
-        details, detail_missing = [], 0
+        details, detail_missing, doc_src = [], 0, []
         for no, d in enumerate(docs, 1):
             if isinstance(d, dict) and isinstance(d.get("parse"), dict) and not d["parse"].get("parse_error"):
                 x = self.doc_detail(d)
+                name_no = str(d.get("path") or "").replace("\\", "/").rsplit("/", 1)[-1]
+                doc_src.append((no, name_no if len(name_no) <= 24 else "…" + name_no[-23:],
+                                KIND_KO.get(x["kind"], "") if x else str(d["parse"].get("doc_type") or ""), d["parse"], x))
                 if x:
                     # 결과표에 '서류 2번 label.pdf'처럼 어느 서류인지 적기 위한 표시 (판정에는 쓰지 않음)
                     tail = str(d.get("path") or "").replace("\\", "/").rsplit("/", 1)[-1]
@@ -2201,21 +2460,26 @@ class Legacy:
             legacy["doc_kinds"] = [KIND_KO.get(d["kind"], d["kind"]) for d in details]
         legacy["ghs_types"] = "확인 못 함" if ghs_types is None else sorted(ghs_types)
         hpg_reasons = [c[1] for c in categories if c[0] == "고압가스"]
+        attrs_text = " ".join(f"{a.get('attributeName') or ''} {a.get('attributeValue') or ''}" for a in s3_data.get("attrs") or [] if isinstance(a, dict))
+        suspect = hpg_suspect(name, understanding, parsed, attrs_text) if all(r.startswith(HPG_WEAK) for r in hpg_reasons) else ""
+        if suspect:
+            self.fill_body(vision_pairs)
         if hpg_reasons and all(r.startswith(HPG_WEAK) for r in hpg_reasons):
             self.fill_spray(vision_pairs)
-        legacy["spray"] = [{k: x.get(k) for k in ("aerosol_can", "spray_device", "gas_marking", "spray_confidence") if k in x}
-                           for x in parsed] if hpg_reasons else []
+        legacy["spray"] = [{k: x.get(k) for k in ("aerosol_can", "spray_device", "gas_marking", "spray_confidence", "container_body", "pump_proof", "container_mark", "container_why") if k in x}
+                           for x in parsed] if hpg_reasons or suspect else []
         out["legacy"] = {**(out.get("legacy") or {}), **legacy}
 
         return {"name": name, "notices": notices, "tags": tags, "s3": s3_data, "ctx": ctx,
                 "categories": categories, "cats": cat_names, "vision": parsed, "vision_text": vision_text,
                 "docs": good, "n_sdp": len(_sdp_paths(s3_data)), "sdp_text": sdp_text, "attached": attached,
                 "details": details, "detail_missing": detail_missing, "ours": [x for x in ours if x], "doc_text": doc_text,
-                "vision_pairs": vision_pairs,
+                "vision_pairs": vision_pairs, "doc_src": doc_src, "hpg_suspect": suspect, "attrs_text": attrs_text,
                 "ptype": f"{understanding.get('product_type', '')} {understanding.get('summary', '')}", "rg_cat": rg_cat,
                 "product_type": str(understanding.get("product_type") or ""),
                 "ai_md": understanding.get("medical_device"), "ghs_types": ghs_types, "und": understanding,
-                "pet_edible": pet_edible, "pet_unsure": understanding.get("_pet_unsure", ""), "storage": storage_comparison}
+                "pet_edible": pet_edible, "pet_unsure": understanding.get("_pet_unsure", ""), "storage": storage_comparison,
+                "has_banner": has_banner, "doc_storage": doc_storage}
 
     # ---- fact 계산 ----
     def _facts(self, env, out, spec):
@@ -2256,6 +2520,9 @@ class Legacy:
             notes = out.setdefault("legacy", {}).setdefault("doc_note", [])
             if msg and msg not in notes:
                 notes.append(msg)
+            by = out["legacy"].setdefault("doc_note_by", {}).setdefault(gate, [])  # 유형별 판정 이유에 붙일 때 쓴다
+            if msg and msg not in by:
+                by.append(msg)
 
         def judge(words, meaning, text):
             """단어로 걸린 것을 AI가 문맥으로 다시 판단한다. 취소할 단어 집합을 돌려주고 결과표에 이유를 남긴다."""
@@ -2430,7 +2697,7 @@ class Legacy:
                      and words_clear(CF_RULEOUT_RE, "냉장·냉동으로 보관·배송해야 하는 상품인지"),
                      "냉장냉동 대상 아님: 식품이 아니고 읽은 글자에 냉장·냉동 보관 근거 없음")
             dropper = DROPPER_RE.search(seen) or any(str(x.get("spray_device") or "").lower() == "dropper" for x in env["vision"])
-            strong_gas = next((w for w in GAS_TEXT_WORDS if w in seen), "")
+            strong_gas = gas_text(seen)
             rule_out("gate_HPG", lambda: und.get("is_aerosol") is not True and not strong_gas
                      and (dropper or words_clear(GAS_WORD_RE, "가스가 충전된 분사 제품(에어로졸)인지")),
                      "고압가스 대상 아님: 스포이드 용기이고 가스·분사제 표기 없음" if dropper
@@ -2798,6 +3065,20 @@ class Legacy:
                 return "비제재국가", ""
             return ("확인불가", "") if vision_ok else (None, failed["vision"])
 
+        # 쌀·잡곡·콩은 공식 보관방법 배너가 상세에 있어야 한다 (업무 확인). 서류로 실온 보관이 확인되면 요청하지 않는다
+        grain = banner_grain(env["name"])
+        if not grain or env.get("has_banner") or env.get("doc_storage"):
+            put("EXC_CF_BANNER", False)
+        elif "understand" in failed:
+            put("EXC_CF_BANNER", None, failed["understand"])
+        elif not env["und"].get("is_food"):
+            put("EXC_CF_BANNER", False)
+        elif not vision_ok:
+            put("EXC_CF_BANNER", None, failed["vision"] + " (보관방법 배너를 놓쳤을 수 있음)")
+        else:
+            put("EXC_CF_BANNER", True)
+            out.setdefault("legacy", {})["banner_note"] = f"상품명 '{grain}' → 쌀·잡곡·콩인데 공식 보관방법 배너를 찾지 못함"
+
         def grain_variable_info():
             if ctx["has_variable_info"]:
                 return "날짜노출", ""
@@ -2948,6 +3229,17 @@ class Legacy:
                 unknown.pop(k, None)
             hpg_decision = "drop"
             out.setdefault("legacy", {})["hpg_note"] = "고압가스 라벨 문구 확인: " + ", ".join(phrases)
+        elif env.get("hpg_suspect"):
+            decision, why = hpg_container(env["vision"], f"{env['name']} {blob} {env['tags']} {re.sub(r'<[^>]+>', ' ', env.get('sdp_text', ''))}",
+                                          env.get("attrs_text", ""), env.get("doc_text", ""), env["ghs_types"])
+            if failed.get("vision") and decision == "hold":
+                why += f" ({failed['vision']})"
+            hpg_decision, hpg_why = decision, why
+            for k in ("hpg_status", "gate_HPG", "hpg_plain_container"):
+                unknown.pop(k, None)
+            facts["gate_HPG"], facts["hpg_plain_container"] = True, decision == "pass"
+            facts["hpg_status"] = {"drop": "에어로졸/라이터/가스", "request": "에어로졸_가스없음"}.get(decision, "비대상")
+            out.setdefault("legacy", {})["hpg_note"] = f"{why} [확인한 이유: {env['hpg_suspect']}]"
         elif "_hpg_no_gas" in cats and seen_can and facts.get("hpg_status") in (None, "비대상") and "hpg_status" not in unknown:
             # 에어로졸 캔 모양인데 AI가 '가스 없음'으로 읽음 → 통과시키지 않고 소명을 요청한다
             facts["hpg_status"], facts["gate_HPG"] = "에어로졸_가스없음", True
@@ -2994,7 +3286,7 @@ def _doc_count(s3_mod, s3_data):
 
 def _all_fact_keys(spec):
     keys = set(spec.get("present", {})) | set(spec.get("switch", {}))
-    return keys | set(spec.get("checks", {})) | set(spec.get("exceptions", {})) | set(GATES) | {"md_item_status", "EXC_MD_NOTICE_CHANGE"} \
+    return keys | set(spec.get("checks", {})) | set(spec.get("exceptions", {})) | set(GATES) | {"md_item_status", "EXC_MD_NOTICE_CHANGE", "EXC_CF_BANNER"} \
         | {oos_key(r) for r in load_out_of_scope()}
 
 

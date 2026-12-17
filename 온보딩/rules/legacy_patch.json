@@ -109,7 +109,7 @@
      "when": {
       "true": "facts.hpg_plain_container"
      },
-     "reason": "가스가 없는 일반 용기: 펌프·트리거식 분사 장치가 확인되고, 에어로졸 용기 모양·가스 표기·가스실린더 그림문자가 없음"
+     "reason": "가스가 없는 일반 용기: 펌프식으로 확인됐거나 용기가 금속 캔이 아니고, 가스 근거(표기·성분·그림문자)가 없음"
     }
    ]
   },
@@ -137,6 +137,20 @@
   },
   "CF_ROOT": {
    "name": "냉장냉동",
+   "replace": {
+    "each": [
+     "CF_FOOD_CHECK",
+     "CF_GRAIN"
+    ],
+    "exceptions": [
+     {
+      "id": "EXC_CF_BANNER",
+      "fact": "facts.EXC_CF_BANNER",
+      "verdict": "REJECT",
+      "message": "쌀·잡곡·콩인데 상세에 공식 보관방법 배너가 없음 → 배너 추가 요청"
+     }
+    ]
+   },
    "triggers": [
     {
      "label": "기존 엔진 냉장냉동 신호",
@@ -373,7 +387,7 @@
     "에어로졸_가스없음": {
      "verdict": "REJECT",
      "rule_id": "HPG-소명요청",
-     "message": "에어로졸 형태인데 가스 미사용으로 읽힘 → 에어로졸/분무기형 확인 요청"
+     "message": "금속 캔(에어로졸) 형태인데 가스가 들어 있는지 확인되지 않음 → 가스 충전 여부 확인 요청"
     }
    }
   },

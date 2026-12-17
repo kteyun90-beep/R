@@ -115,7 +115,7 @@ def check(path=None) -> list:
     except (OSError, ValueError, WordListError) as e:
         return [str(e)]
     for key in ("sanctioned", "origin_countries", "acid_words", "main_origin_items", "origin_noinfo", "gift_words",
-                "disinfect_words", "fragrance_items", "living_chem_marks", "grain_processed"):
+                "disinfect_words", "fragrance_items", "living_chem_marks", "grain_processed", "grain_banner"):
         try:
             ws = words(key, d)
             dup = sorted({w for w in ws if ws.count(w) > 1})

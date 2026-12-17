@@ -263,7 +263,8 @@ class VisionPlus:
         try:
             from engine.collect.cost_tracker import record
             um = resp.usage_metadata
-            record("vision", getattr(um, "prompt_token_count", 0) or 0, getattr(um, "candidates_token_count", 0) or 0)
+            record("vision", getattr(um, "prompt_token_count", 0) or 0,
+                   (getattr(um, "candidates_token_count", 0) or 0) + (getattr(um, "thoughts_token_count", 0) or 0))
         except Exception:
             pass
         return resp.text

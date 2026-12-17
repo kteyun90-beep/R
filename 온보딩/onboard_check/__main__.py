@@ -37,7 +37,7 @@ def _validate(a):
 
 
 def _run(a):
-    from . import report as rp
+    from . import explain
     eng = Engine.from_file(a.rules)
     counts, n = {}, 0
     with open(a.products, encoding="utf-8") as fin, open(a.out, "w", encoding="utf-8") as fout:
@@ -49,9 +49,8 @@ def _run(a):
                 res = eng.run(product)
             except CoverageError as e:
                 sys.exit(f"{lineno}행: 전수 검사 실패, 중단합니다: {e}")
-            # 판정 메모·못 읽은 자료를 결과에도 넣는다 (단건 화면·엑셀 등 결과만 읽는 도구에서 보이게)
-            res["notes"] = rp.product_notes(product)
-            res["missing"] = rp.missing_sources(product)
+            # 판정 메모·못 읽은 자료·판정 이유(근거 문구와 위치)를 결과에도 넣는다 (단건 화면·엑셀 등 결과만 읽는 도구에서 보이게)
+            explain.attach(res, product)
             fout.write(json.dumps(res, ensure_ascii=False) + "\n")
             counts[res["final"]] = counts.get(res["final"], 0) + 1
             n += 1
@@ -262,6 +261,25 @@ def _why(a):
             print(f"      {f['verdict']}: {f.get('message', '')}")
 
 
+def _aicheck(a):
+    """설정한 AI 모델이 이 컴퓨터의 계정으로 실제로 답하는지 글자 질문 한 번으로 확인한다."""
+    import time
+
+    from . import ai_model
+    from . import legacy_bridge as lb
+    leg = lb.Legacy(a.engine_root, a.cache, allow_api=True)
+    print(f"AI 모델: {leg.ai_model or '알 수 없음'} (위치 {ai_model.load()['location']})")
+    t = time.time()
+    try:
+        text = leg.md_ask("'확인'이라고만 답하세요.")
+    except Exception as e:
+        print(f"실패: {lb.short_error(e)}")
+        print("404면 이 프로젝트에서 쓸 수 없는 모델이거나 이름이 다름, 403이면 권한 문제입니다.")
+        print("rules/ai_model.json의 model을 비우면 기존 엔진 모델로 돌아갑니다.")
+        raise SystemExit(1)
+    print(f"답: {str(text).strip()[:40]} ({time.time() - t:.1f}초) → 사용 가능")
+
+
 def _legacy(a):
     from collections import Counter
 
@@ -273,6 +291,7 @@ def _legacy(a):
         rows = rows[:a.limit]
     print(f"입력 {len(rows)}건. 기존 엔진 불러오는 중...")
     leg = lb.Legacy(a.engine_root, a.cache, allow_api=not a.no_api, vision_plus=not a.vision_classic)
+    print(f"  AI 모델: {leg.ai_model or '알 수 없음'}")
     print(f"  외부 호출 감시: {', '.join(leg.watched) or '없음 (패키지 없음)'}")
     if not a.no_api:
         auth = leg.auth_status()
@@ -318,7 +337,7 @@ def _legacy(a):
               + (" → 원인은 <캐시>/image_fp/fail.jsonl" if st["실패"] else ""))
     cost = leg.cost_summary()
     if cost:
-        print("AI 호출 비용 (기존 엔진 기록, 이번 실행분): " + json.dumps(cost, ensure_ascii=False)[:300])
+        print("AI 호출 비용 (기존 엔진이 기록한 토큰 기준 어림값, 이번 실행분): " + json.dumps(cost, ensure_ascii=False)[:300])
     base = os.path.dirname(os.path.abspath(a.out))
     w = lb.write_workers(rows, os.path.join(base, "workers.csv"))
     if w:
@@ -413,6 +432,11 @@ def main(argv=None):
     g.add_argument("--vision-classic", action="store_true",
                    help="이미지 분석 보강(온도 0·JSON 답, 다시 시도, 긴 이미지 잘라 읽기, 비슷한 이미지 비교)을 끄고 기존 엔진 그대로")
     g.set_defaults(fn=_legacy)
+
+    g = sub.add_parser("aicheck", help="rules/ai_model.json의 AI 모델이 실제로 답하는지 확인한다 (글자 질문 1번)")
+    g.add_argument("engine_root", help="engine/ 폴더가 들어 있는 상위 폴더")
+    g.add_argument("--cache", default="local")
+    g.set_defaults(fn=_aicheck)
 
     g = sub.add_parser("imgcheck", help="실제 이미지 옆에 AI 판독 답을 나란히 보여주고 틀린 것을 표시하는 화면을 만든다 (AI 호출 없음)")
     g.add_argument("engine_root", help="engine/ 폴더가 들어 있는 상위 폴더 (이미지 분석 캐시 위치와 이미지 주소를 설정에서 읽음)")

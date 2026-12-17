@@ -1,0 +1,14 @@
+{
+ "_설명": "AI 모델 설정. model을 비우면 기존 엔진의 모델을 그대로 쓴다. 환경 변수 ONBOARD_AI_MODEL, ONBOARD_AI_LOCATION이 있으면 그것이 우선. prices는 100만 토큰당 달러(표준 요금, 비용 표시용)이고 from 날짜부터 적용",
+ "model": "gemini-3.8-flash",
+ "location": "global",
+ "prices": {
+  "gemini-3.8-flash": [
+   {"from": "2026-09-02", "in": 0.75, "out": 3.75},
+   {"from": "2027-01-01", "in": 1.5, "out": 7.5}
+  ],
+  "gemini-2.5-flash": [
+   {"from": "2025-06-17", "in": 0.3, "out": 2.5}
+  ]
+ }
+}

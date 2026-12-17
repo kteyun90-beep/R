@@ -20,7 +20,7 @@ from __future__ import annotations
 import re
 
 from .doc_rules import LICENSE_PHRASE_RE, find_license
-from .legacy_bridge import CF_RULEOUT_RE, FIRE_WORD_RE, foreign_phrases, foreign_described, NOTICE_MIN_HANGUL, storage_temp_rule, SDP_MIN_HANGUL, notice_hangul, DISINFECT_WORDS, FOREIGN_RE, NOT_DEVICE_RE, QUASI_DRUG_RE, FRAGRANCE_ITEMS, TARGET_GATES, dgtg_lookup, storage_not_rule, component_watch, always_device, grain_processed, md_item_hits, md_item_status, md_item_words, md_mislead_words, parse_md_answer, pet_status, watch_text
+from .legacy_bridge import CF_RULEOUT_RE, FIRE_WORD_RE, foreign_phrases, foreign_described, NOTICE_MIN_HANGUL, storage_temp_rule, SDP_MIN_HANGUL, notice_hangul, DISINFECT_WORDS, FOREIGN_RE, NOT_DEVICE_RE, QUASI_DRUG_RE, FRAGRANCE_ITEMS, TARGET_GATES, dgtg_lookup, storage_not_rule, banner_grain, is_banner_text, own_storage, component_watch, always_device, grain_processed, md_item_hits, md_item_status, md_item_words, md_mislead_words, parse_md_answer, pet_status, watch_text
 from .legacy_bridge import (CANCEL_RE, GIFT_WORDS, HANGUL_RE, HAZARD_RE, ORIGIN_RE,
                             PLEDGE_BLOCK_WORDS, SANCTIONED, load_out_of_scope, oos_key, oos_status)
 
@@ -155,7 +155,10 @@ def build(page: dict) -> dict:
 
     # 냉장냉동
     # 사용법·금지문·개봉 후 문장은 보관방법으로 보지 않는다 (문장 단위로 거름)
-    _sents = [x for x in re.split(r"[\n.!?/·]|(?<=요)\s", " ".join(v for k, v in notices.items() if "보관" in k) + "\n" + "\n".join(img_texts)) if x.strip()]
+    # 공식 보관방법 배너 문구는 상품 자체의 보관방법으로 세지 않는다
+    has_banner = any(is_banner_text(t) for t in img_texts) or is_banner_text("\n".join(img_texts))
+    own_texts = [own_storage(t) for t in img_texts] if has_banner else img_texts
+    _sents = [x for x in re.split(r"[\n.!?/·]|(?<=요)\s", " ".join(v for k, v in notices.items() if "보관" in k) + "\n" + "\n".join(own_texts)) if x.strip()]
     storage_text = " ".join(x for x in _sents if not storage_not_rule(x))
     temp_hit = next((w for w in (storage_temp_rule(x) for x in _sents) if w), "")
     cold, room = bool(COLD_RE.search(storage_text)) or bool(temp_hit), bool(ROOM_RE.search(storage_text))
@@ -181,6 +184,10 @@ def build(page: dict) -> dict:
     put("storage_class", cls, vision_why + " (냉장/냉동 표기를 놓쳤을 수 있음)")
     put("nonfood_storage_class", {"DROP": "등록불가", "CONDITIONAL": "조건부", "APPROVE": "등록가능",
                                   "UNKNOWN": "조건부" if pet_edible else "등록가능"}.get(cls), vision_why)
+    if not banner_grain(name) or has_banner or not is_food:
+        put("EXC_CF_BANNER", False)
+    else:
+        put("EXC_CF_BANNER", None if vision_why else True, vision_why)
     grain = any(w in name for w in GRAIN_WORDS) and not grain_processed(name)
     put("grain_variable_info", *neg("날짜노출", GRAIN_DATE_RE.search(img), "해당없음", vision_why if grain else ""))
 

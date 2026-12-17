@@ -2,6 +2,7 @@
 import csv
 import json
 import os
+import re
 import sys
 import tempfile
 
@@ -1180,6 +1181,140 @@ check("79 체외진단 자가검사 품목",
       lb.always_device("갱년기 테스트기 5회분") and lb.always_device("코로나 자가검사키트 2입") and lb.always_device("케톤 검사지 100매")
       and lb.always_device("폐경테스트기") and not lb.always_device("어항 수질 테스트기") and not lb.always_device("장난감 임신 테스트기 모양 볼펜")
       and len(_ivd) > 200 and any(x[0] == "J14030.01" for x in _ivd))
+
+# 80. 근거 문구 찾기: 띄어쓰기·기호가 달라도 찾고, 원문 그대로(빼기 기호 포함) 돌려준다. 못 찾으면 None
+from onboard_check import explain as ex  # noqa: E402
+_src80 = [("name", "상품명", "냉동 만두"), ("image", "상세 이미지 3번째", "보관방법: -18도 이하, 냉동 보관\n\n다른 칸")]
+_l80 = ex.locate("-18도이하 냉동보관", _src80)
+check("80 근거 문구 위치 찾기",
+      _l80 and _l80["q"] == "-18도 이하, 냉동 보관" and _l80["where"] == "상세 이미지 3번째" and "다른 칸" not in _l80["ctx"]
+      and ex.locate("실온 보관", _src80) is None and ex.locate("만두", _src80, only=("image",)) is None, _l80)
+
+# 81. 판정 이유 나누기: 이유·조치가 따로, 맞는 근거만, 노란색 문구에는 위치를 찾은 것만
+_ev81 = {"CF_ROOT": [dict(_l80, why="보관 문구", rules=["CF-보관"]), {"q": "도정일자", "where": "상세 이미지 1번째", "ctx": "도정일자", "why": "", "rules": ["CF-가변정보"]},
+                     {"q": "AI가 정리한 말", "where": ex.NOT_FOUND, "ctx": "AI가 정리한 말", "why": "", "rules": []}]}
+_r81 = {"id": "1", "final": "DROP", "checks": [
+    {"check": "CF_ROOT", "name": "냉장냉동", "verdict": "DROP", "findings": [{"rule_id": "CF-보관DROP", "verdict": "DROP", "message": "냉장/냉동 보관방법 → 등록불가"}]},
+    {"check": "ALL_ROOT", "name": "공통 검수", "verdict": "HOLD", "findings": [
+        {"rule_id": "ALL_ROOT:ALL_SDP_CHECK", "verdict": "HOLD", "message": "판단 불가(SDP 부족 or 외국어만?): facts.sdp_quality 이미지 2장 중 1장 분석 안 됨"}]}]}
+_x81 = ex.build(_r81, {"evidence": _ev81})
+check("81 판정 이유 나누기",
+      [i["type"] for i in _x81["items"]] == ["냉장냉동", "공통 검수"] and _x81["items"][0]["action"] == "등록불가"
+      and "→" not in _x81["items"][0]["reason"] and "facts." not in _x81["items"][1]["reason"] and "2장 중 1장" in _x81["items"][1]["reason"]
+      and _x81["marks"] == ["-18도 이하, 냉동 보관"] and ex.build(_r81)["items"][0]["quotes"] == [], _x81)
+check("81 이유 문장 파일", all(t.get("이유") and t.get("조치") for t in json.load(open(ex.TEXT_PATH, encoding="utf-8"))["rules"].values()))
+
+# 82. 엑셀 핵심 시트 한 줄: 판정은 한글, 이유가 여러 개면 번호로 맞추고, 같은 조치는 묶음. 승인은 조치 없이 통과 이유
+_k82 = rp.key_row(1, {"VIID": "1", "새엔진": "DROP", "_explain": _x81})
+_a82 = rp.key_row(2, {"VIID": "2", "새엔진": "APPROVE", "_explain": {"items": [], "passed": []}})
+check("82 엑셀 핵심 시트",
+      _k82["판정"] == "등록불가" and _k82["걸린 유형"].startswith("① 냉장냉동") and "② " in _k82["이유"]
+      and _k82["근거 문구"][0][2] == ["-18도 이하, 냉동 보관"] and "③" not in _k82["필요한 조치"]
+      and _a82["필요한 조치"] == "" and _a82["이유"] and "작업자" not in rp.key_fields([{"작업자": ""}]), _k82)
+try:
+    import openpyxl as _ox
+    import tempfile as _tf
+    import zipfile as _zf
+    with _tf.TemporaryDirectory() as _d:
+        _q = {"q": "통증", "where": "상세 이미지 1번째", "ctx": "무릎 통증 완화에", "why": "", "src": "image"}
+        _rx = dict(_r81, explain={"items": [dict(_x81["items"][0], quotes=[_q, dict(_q, q="완화")])], "passed": [], "marks": []})
+        rp.write_results(os.path.join(_d, "t.xlsx"), [_rx])
+        _xml = _zf.ZipFile(os.path.join(_d, "t.xlsx")).read("xl/worksheets/sheet1.xml").decode("utf-8")
+        _names = _ox.load_workbook(os.path.join(_d, "t.xlsx")).sheetnames
+    # 빈칸뿐인 조각이 있으면 엑셀이 '손상된 파일'로 보고 열지 못한다
+    check("82 엑셀 파일", _names == ["검수결과", "상세"] and not re.search(r"<t>\s+</t>", _xml), _names)
+except ImportError:
+    pass
+
+# 83. 뿌리는 제품은 용기로 고압가스를 가른다: 점수 없이 사실 조합. 손잡이 모양이나 '미스트·안개' 말에 속지 않는다
+_hc = lambda img, text="", attrs="", doc="": lb.hpg_container([img], text, attrs, doc)[0]
+_can83 = {"spray_device": "trigger", "container_body": "metal", "aerosol_can": False}
+_pl83 = {"spray_device": "finger_pump", "container_body": "unknown", "aerosol_can": False}
+check("83 금속 캔 + 가스 근거 → 등록불가", _hc(_can83, "정제수, 이소부탄, 프로판") == "drop" and _hc(_can83, "", "용기형태 캔 스프레이형") == "drop"
+      and _hc(dict(_can83, gas_marking=True)) == "drop")
+check("83 금속 캔인데 가스 근거도 펌프 증거도 없음 → 확인 요청 (안개 분사 문구는 증거 아님)",
+      _hc(_can83) == "request" and _hc(_can83, "미세 미스트 노즐 안개처럼 퍼집니다 부탄다이올 프로판올 프로판 FREE") == "request")
+check("83 펌프 증거·플라스틱 병 → 통과, 용기를 모르면 사람 확인",
+      _hc(dict(_can83, pump_proof="screw")) == "pass" and _hc(_can83, "펌프식 용기") == "pass" and _hc(_can83, "", "", "가스 미충전 제품임") == "pass"
+      and _hc(dict(_pl83, container_body="plastic")) == "pass" and _hc(_pl83) == "hold" and _hc(_pl83, "LPG") == "hold"
+      and _hc(_can83, "일반 펌프식과 달리 오래 분사") == "request")
+check("83 가스 이름 찾기", all(lb.gas_text(t) for t in ("부탄", "이소부탄, 정제수", "분사제: LPG", "디메틸에테르", "Isobutane"))
+      and not any(lb.gas_text(t) for t in ("1,3-부탄다이올", "프로판디올", "이소프로판올", "부탄 FREE", "가스 충전 없음", "논에어로졸", "butanediol")))
+check("83 용기를 확인할 상품 고르기",
+      lb.hpg_suspect("유아 버블클렌저 200ml", {}, []) and lb.hpg_suspect("구강스프레이 15ml", {"contains_hazardous": False}, [])
+      and lb.hpg_suspect("탈취제", {"product_type": "섬유탈취 스프레이"}, []) and lb.hpg_suspect("바디워시", {}, [_can83])
+      and not lb.hpg_suspect("스프레이 공병 100ml", {"product_type": "스프레이 용기"}, []) and not lb.hpg_suspect("스프레이 밀대", {"product_type": "스프레이 밀대", "contains_hazardous": False}, [])
+      and not lb.hpg_suspect("참치 통조림", {}, [{"aerosol_can": True, "spray_device": "none"}]) and not lb.hpg_suspect("면 티셔츠", {"product_type": "의류"}, []))
+check("83 이미지 질문에 용기 몸통 항목", '"container_body"' in _q2 and '"pump_proof"' in _q2)
+
+# 84. 용기 재질: 분리배출 표시·재질 글자가 먼저, 사진 모양은 그다음. 뚜껑·펌프·포장의 재질과 주의 문구는 세지 않는다
+_mt = lb.material_text
+check("84 재질 글자 찾기",
+      all(set(_mt(t)) == {"metal"} for t in ("용기: 알루미늄, 뚜껑: PP", "알루미늄 용기", "캔류(알루미늄)", "용기재질 알루미늄", "금속 캔"))
+      and all(set(_mt(t)) == {"plastic"} for t in ("용기 : PET / 펌프 : PP", "PET 용기", "본체(플라스틱 HDPE)", "유리 용기", "용기 재질: 플라스틱"))
+      and not any(_mt(t) for t in ("뚜껑: PP", "포장 상자 PP 용기", "금속 용기에 보관하지 마세요", "플라스틱 용기에 옮겨 담지 마세요", "알루미늄 호일", "PPURE 용기", "철저한 용기 관리")),
+      [(t, _mt(t)) for t in ("용기: 알루미늄, 뚜껑: PP", "캔류(알루미늄)", "용기 : PET / 펌프 : PP", "본체(플라스틱 HDPE)", "뚜껑: PP", "포장 상자 PP 용기", "금속 용기에 보관하지 마세요", "플라스틱 용기에 옮겨 담지 마세요", "철저한 용기 관리")])
+check("84 글자가 먼저: 모양을 몰라도 재질로 판정",
+      _hc(_pl83, "용기: 알루미늄") == "request" and _hc(_pl83, "용기: 알루미늄 성분 부탄") == "drop" and _hc(_pl83, "용기: PET") == "pass"
+      and _hc(dict(_pl83, container_mark="metal")) == "request" and _hc(dict(_pl83, container_mark="plastic")) == "pass" and _hc(_pl83, "", "용기재질 알루미늄") == "request")
+check("84 글자와 모양이 다르거나 표시가 서로 다르면 사람 확인",
+      _hc(_can83, "용기: PET") == "hold" and _hc(dict(_pl83, container_body="clear"), "용기: 알루미늄") == "hold"
+      and _hc(_pl83, "알루미늄 용기 PET 용기") == "hold" and _hc(_can83, "용기: PET, 부탄") == "hold" and _hc(_can83, "용기: PET 펌프식") == "pass")
+check("84 모양으로 봤으면 무엇을 봤는지 남김", "목의 금속 테" in lb.hpg_container([dict(_can83, container_why="목의 금속 테")], "")[1])
+
+# 85. AI 모델 설정: 기존 엔진 값을 실행 중에만 바꾸고, 글자 질문은 설정한 위치로 보낸다 (가짜 SDK로 확인)
+import types as _ty  # noqa: E402
+from onboard_check import ai_model as am  # noqa: E402
+_saved85 = {k: v for k, v in sys.modules.items() if k.split(".")[0] in ("google", "vertexai")}
+_env85 = {k: os.environ.pop(k, None) for k in ("ONBOARD_AI_MODEL", "ONBOARD_AI_LOCATION")}
+_calls85 = []
+
+
+class _Cli85:
+    def __init__(self, **k):
+        self.k = k
+        self.models = self
+
+    def generate_content(self, **k):
+        _calls85.append(dict(self.k, **k))
+        return _ty.SimpleNamespace(text="YES", usage_metadata=None)
+
+
+try:
+    for _k in _saved85:
+        sys.modules.pop(_k)
+    _g, _gg, _va, _vg = (_ty.ModuleType(x) for x in ("google", "google.genai", "vertexai", "vertexai.generative_models"))
+    _gg.Client, _g.genai, _va.generative_models, _vg.GenerativeModel = _Cli85, _gg, _vg, object
+    sys.modules.update({"google": _g, "google.genai": _gg, "vertexai": _va, "vertexai.generative_models": _vg})
+    _set85 = {"model": "new-model", "location": "global", "prices": {"new-model": [{"from": "2026-01-01", "in": 1, "out": 2}, {"from": "2027-01-01", "in": 2, "out": 4}]}}
+    _cfg = _ty.SimpleNamespace(GEMINI_MODEL="old-model", GCP_PROJECT="p")
+    _m1, _m2 = _ty.SimpleNamespace(GEMINI_MODEL="old-model"), _ty.SimpleNamespace()
+    check("85 설정이 비었거나 같으면 그대로", am.apply(_cfg, (_m1,), dict(_set85, model="")) == "old-model" and am.apply(_cfg, (_m1,), dict(_set85, model="old-model")) == "old-model"
+          and _m1.GEMINI_MODEL == "old-model" and _vg.GenerativeModel is object)
+    check("85 모델 바꾸기", am.apply(_cfg, (_m1, _m2), _set85) == "new-model" and _cfg.GEMINI_MODEL == _m1.GEMINI_MODEL == "new-model" and not hasattr(_m2, "GEMINI_MODEL"))
+    from vertexai.generative_models import GenerativeModel as _GM85
+    check("85 글자 질문은 설정한 위치로", _GM85(_cfg.GEMINI_MODEL).generate_content("q").text == "YES"
+          and _calls85 == [{"vertexai": True, "project": "p", "location": "global", "model": "new-model", "contents": "q"}], _calls85)
+    _sum85 = {"total_tokens_in": 1000000, "total_tokens_out": 1000000, "total_cost": 0.75}
+    check("85 비용 단가는 날짜별, 모르면 모름", am.reprice(_sum85, "new-model", _set85, "2026-12-31")["total_cost"] == 3 and am.reprice(_sum85, "new-model", _set85, "2027-01-01")["total_cost"] == 6
+          and am.reprice(_sum85, "x", _set85)["total_cost"] is None)
+    check("85 설정 파일", am.load()["model"] == "gemini-3.8-flash" and am.load()["location"] == "global" and bool(am.load()["prices"].get(am.load()["model"])))
+finally:
+    for _k in [k for k in sys.modules if k.split(".")[0] in ("google", "vertexai")]:
+        sys.modules.pop(_k)
+    sys.modules.update(_saved85)
+    os.environ.update({k: v for k, v in _env85.items() if v is not None})
+
+# 86. 공식 보관방법 배너: 상품 자체의 보관방법으로 세지 않고, 쌀·잡곡·콩에는 있어야 한다
+_bn = ["보관 방법을 확인하세요!", "신선식품은 보관 방법에 따라 신선도가 달라집니다.", "상품을 받은 즉시 개봉하여, 밀폐 가능한 용기에 옮겨 보관하세요.", "서늘한 곳에 보관하세요", "냉장 보관을 권장합니다", "습기를 피하세요", "직사광선을 피하세요"]
+_sb = lambda texts, st="": lb.strip_banner({"texts": texts, "storage": st})
+check("86 배너만 있으면 남는 보관방법 없음", _sb(_bn, "서늘한 곳에 보관, 냉장 보관 권장") == ({"texts": [], "storage": ""}, True) and _sb([" ".join(_bn)], "서늘한 곳에 보관하세요")[0]["storage"] == "", _sb([" ".join(_bn)]))
+check("86 같은 이미지의 상품 자체 문구는 남김", "서늘한" in _sb(_bn + ["보관방법: 직사광선을 피하고 서늘한 곳에 보관하세요"])[0]["storage"]
+      and "실온" in _sb(_bn + ["실온 보관"], "실온 보관")[0]["storage"], _sb(_bn + ["보관방법: 직사광선을 피하고 서늘한 곳에 보관하세요"]))
+_own86 = {"texts": ["직사광선을 피하고 서늘한 곳에 보관하세요"], "storage": "서늘한 곳에 보관하세요"}
+check("86 배너가 아닌 글은 그대로", lb.strip_banner(_own86) == (_own86, False) and not lb.is_banner_text("서늘한 곳에 보관하세요. 습기를 피하세요"))
+check("86 배너가 필요한 품목", all(lb.banner_grain(n) for n in ("국산 햇팥 1kg", "병아리콩 2kg", "햅쌀 10kg", "바스마티 라이스", "쥐눈이콩 500g", "현미 5kg", "떡쌀 4kg"))
+      and not any(lb.banner_grain(n) for n in ("볶음 땅콩", "국산 콩나물 300g", "현미 누룽지", "쌀과자", "찹쌀가루 1kg", "자른 미역", "구운 아몬드", "보리차", "콩국수", "쌀통 10kg")))
 
 print()
 print(f"{'실패 ' + str(len(fails)) + '건: ' + ', '.join(fails) if fails else '전부 통과'}")

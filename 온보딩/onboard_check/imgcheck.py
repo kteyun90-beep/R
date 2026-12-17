@@ -32,12 +32,13 @@ FIELDS = [
     ("aerosol", "에어로졸 캔", lambda x: x is True),
     ("is_aerosol", "에어로졸 캔", lambda x: x is True),
     ("spray_device", "분사 장치", lambda x: str(x or "") not in ("", "none", "unclear")),
+    ("container_body", "용기 몸통", lambda x: str(x or "") in ("metal", "clear", "plastic")),
     ("gas_text", "가스 표기", lambda x: bool(x)),
     ("lighter_type", "라이터 종류", lambda x: str(x or "") not in ("", "none")),
     ("kc_mark", "KC 표시", lambda x: bool(x)),
 ]
 NAMES = {k: n for k, n, _ in FIELDS}
-EXTRA = {"ghs": "ghs_types", "mdlabel": "md_label", "spray": "spray_device"}
+EXTRA = {"ghs": "ghs_types", "mdlabel": "md_label", "spray": "spray_device", "body": "container_body"}
 
 
 def parse_answer(rec):
