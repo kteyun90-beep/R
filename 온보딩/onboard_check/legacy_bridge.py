@@ -1684,7 +1684,13 @@ class Legacy:
         return clean_ghs_types(ans.get("ghs_types")) if ans else None
 
     def _md_ask_llm(self, prompt):
-        """기존 엔진과 같은 모델에 글자 질문 한 번. 실패하면 예외."""
+        """설정한 AI 모델에 글자 질문 한 번. 실패하면 예외."""
+        from . import ai_model
+        s = ai_model.load()
+        if s["model"]:  # 설정한 모델은 예전 SDK의 고정 지역(us-central1)에 없을 수 있어 설정한 위치로 직접 묻는다
+            from google import genai
+            client = genai.Client(vertexai=True, project=getattr(self.config, "GCP_PROJECT", None), location=s["location"])
+            return client.models.generate_content(model=s["model"], contents=prompt).text
         from vertexai.generative_models import GenerativeModel
         import vertexai
         vertexai.init(project=getattr(self.classify, "GCP_PROJECT", None) or getattr(self.config, "GCP_PROJECT"),

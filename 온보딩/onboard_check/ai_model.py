@@ -53,7 +53,7 @@ def text_model_class(project, location):
     return GenerativeModel
 
 
-def _route_text(project, location):
+def _route_text(project, location, modules=()):
     try:
         gm = importlib.import_module("vertexai.generative_models")
     except Exception:  # 예전 SDK가 없거나 이 기능이 빠진 버전
@@ -66,19 +66,31 @@ def _route_text(project, location):
                 top.init = lambda *a, **k: None
         gm = sys.modules["vertexai.generative_models"] = pytypes.ModuleType("vertexai.generative_models")
         top.generative_models = gm
-    gm.GenerativeModel = text_model_class(project, location)
+    cls = gm.GenerativeModel = text_model_class(project, location)
+    # 엔진 모듈이 파일 맨 위에서 미리 가져다 둔 것(from … import GenerativeModel)과 preview 경로도 같이 바꾼다
+    for m in modules:
+        if getattr(m, "GenerativeModel", None) is not None:
+            m.GenerativeModel = cls
+    pv = sys.modules.get("vertexai.preview.generative_models")
+    if pv is not None and getattr(pv, "GenerativeModel", None) is not None:
+        pv.GenerativeModel = cls
 
 
 def apply(config, modules, setting=None):
     """설정한 모델을 적용하고 실제로 쓰는 모델 이름을 돌려준다. 기존 엔진과 같은 모델이면 아무것도 바꾸지 않는다."""
     s = setting or load()
     old = getattr(config, "GEMINI_MODEL", None)
-    if not old or not s["model"] or s["model"] == old:
+    if not old or not s["model"]:
         return old or ""
+    if s["model"] == old:
+        # 기존 엔진 설정이 이미 같은 모델이어도, 글자 질문은 예전 SDK가 us-central1로 보내므로 설정한 위치로 돌린다
+        if s["location"] != "us-central1":
+            _route_text(getattr(config, "GCP_PROJECT", None), s["location"], modules)
+        return old
     for m in (config, *modules):
         if getattr(m, "GEMINI_MODEL", None):
             m.GEMINI_MODEL = s["model"]
-    _route_text(getattr(config, "GCP_PROJECT", None), s["location"])
+    _route_text(getattr(config, "GCP_PROJECT", None), s["location"], modules)
     return s["model"]
 
 

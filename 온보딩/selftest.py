@@ -1289,9 +1289,17 @@ try:
     _set85 = {"model": "new-model", "location": "global", "prices": {"new-model": [{"from": "2026-01-01", "in": 1, "out": 2}, {"from": "2027-01-01", "in": 2, "out": 4}]}}
     _cfg = _ty.SimpleNamespace(GEMINI_MODEL="old-model", GCP_PROJECT="p")
     _m1, _m2 = _ty.SimpleNamespace(GEMINI_MODEL="old-model"), _ty.SimpleNamespace()
-    check("85 설정이 비었거나 같으면 그대로", am.apply(_cfg, (_m1,), dict(_set85, model="")) == "old-model" and am.apply(_cfg, (_m1,), dict(_set85, model="old-model")) == "old-model"
+    check("85 설정이 비었거나 같으면 그대로", am.apply(_cfg, (_m1,), dict(_set85, model="")) == "old-model" and am.apply(_cfg, (_m1,), dict(_set85, model="old-model", location="us-central1")) == "old-model"
           and _m1.GEMINI_MODEL == "old-model" and _vg.GenerativeModel is object)
+    # 수정 103: 기존 엔진 설정이 이미 같은 모델이어도 글자 질문은 설정한 위치로 돌린다
+    check("85 같은 모델이어도 위치는 돌림", am.apply(_cfg, (_m1,), dict(_set85, model="old-model")) == "old-model"
+          and _m1.GEMINI_MODEL == "old-model" and _vg.GenerativeModel is not object)
+    _vg.GenerativeModel = object
     check("85 모델 바꾸기", am.apply(_cfg, (_m1, _m2), _set85) == "new-model" and _cfg.GEMINI_MODEL == _m1.GEMINI_MODEL == "new-model" and not hasattr(_m2, "GEMINI_MODEL"))
+    _m3 = _ty.SimpleNamespace(GEMINI_MODEL="old-model", GenerativeModel=object)
+    am.apply(_ty.SimpleNamespace(GEMINI_MODEL="old-model", GCP_PROJECT="p"), (_m3,), _set85)
+    check("85 모듈이 미리 가져다 둔 것도 바꿈", _m3.GenerativeModel is not object and _m3.GenerativeModel("new-model").generate_content("q").text == "YES")
+    _calls85.clear()
     from vertexai.generative_models import GenerativeModel as _GM85
     check("85 글자 질문은 설정한 위치로", _GM85(_cfg.GEMINI_MODEL).generate_content("q").text == "YES"
           and _calls85 == [{"vertexai": True, "project": "p", "location": "global", "model": "new-model", "contents": "q"}], _calls85)
