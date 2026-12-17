@@ -2191,6 +2191,12 @@ class Legacy:
         finally:
             self.ucache.forced = None
         if self.ucache.last_failed:
+            # 원인을 결과표에서 바로 보이게: 호출 오류가 기록됐으면 그 말을, 없으면 응답을 읽지 못한 것
+            why = sorted({f for f in fails[mark:] if f.startswith("LLM")})
+            if why:
+                self.ucache.last_failed += " (" + ", ".join(why)[:160] + ")"
+            elif self.ucache.last_failed == "상품 이해(LLM) 실패":
+                self.ucache.last_failed += " (호출 오류 기록 없음: 답을 JSON으로 읽지 못했거나 AI 패키지를 불러오지 못함)"
             failed["understand"] = self.ucache.last_failed
         graph = sorted({f for f in fails[mark:] if f.startswith("그래프DB")})
         if graph:
