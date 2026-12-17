@@ -1579,6 +1579,7 @@ class Legacy:
         self.md_dir = os.path.join(cache_dir, "md_item")
         self.md_ask = self._md_ask_llm  # 테스트에서 바꿔 끼울 수 있다
         self.detail_dir = os.path.join(cache_dir, "doc_detail")
+        self.doc_paths = {}  # {VIID: {서류 번호: 저장소 경로}}. 단건 화면이 서류 원본을 달라고 할 때 쓴다
         self.tf_dir = os.path.join(cache_dir, "tf")
         self.word_dir = os.path.join(cache_dir, "words")
         self.lang_dir = os.path.join(cache_dir, "lang")
@@ -1724,6 +1725,16 @@ class Legacy:
                                                         types.Part.from_bytes(data=data, mime_type=mime)])],
             config=types.GenerateContentConfig(temperature=0, response_mime_type="application/json"))
         return resp.text
+
+    def doc_file(self, viid, no):
+        """단건 화면에 보여 줄 서류 원본 → (내용, 파일 종류, 파일 이름).
+
+        이번 실행에서 판정한 상품의 서류만 내준다 (화면이 경로를 직접 넘기지 못하게 번호로만 받는다)."""
+        path = (self.doc_paths.get(str(viid)) or {}).get(int(no))
+        if not path:
+            raise KeyError(f"서류 없음: {viid} {no}번 (이 상품을 다시 판정한 뒤 열어야 함)")
+        data, mime = self._doc_bytes(path)
+        return data, mime, path.replace("\\", "/").rsplit("/", 1)[-1]
 
     def parse_docs(self, viid, s3_data, tries=3, wait=(2, 6)):
         """첨부 서류를 파싱한다. 실패한 서류만 잠시 뒤 다시 읽는다 (이미지와 같은 방식).
@@ -2420,6 +2431,9 @@ class Legacy:
                     details.append(dict(x, _no=no, _name=(tail if len(tail) <= 24 else "…" + tail[-23:])))
                 else:
                     detail_missing += 1
+        # 단건 화면에 서류 원본과 읽은 글자를 보여 주기 위한 목록 (판정에는 쓰지 않음)
+        out["doc_view"] = doc_view_rows(docs, _doc_path_list(s3_data), {r[0]: r[4] for r in doc_src})
+        self.doc_paths[viid] = {r["no"]: r["path"] for r in out["doc_view"] if r["path"]}
         ours = [viid, s3_data.get("vendor_id"), row.get("product_id"), row.get("seller_product_id"), s3_data.get("product_id")]
         # 상세페이지(상세 이미지 글자·상세 글)나 셀러 제출 서류에 '의약외품' 표시가 있어야 위험물에서 뺀다.
         # 고시·상품명만으로는 빼지 않는다 (업무 기준). 손소독제·소독제·살균제는 의약외품이어도 DG 검수.
@@ -3267,6 +3281,74 @@ class Legacy:
             unknown["is_food"] = "식품 여부 확인 필요: " + env["pet_unsure"]
         pairs = [(n.get("noticeCategoryDetailName"), n.get("content")) for n in env["s3"].get("notices") or [] if isinstance(n, dict)]
         out["holds"] = component_watch(env["name"], watch_text(pairs, env["vision_text"], env["tags"]), facts, judge=judge)
+
+
+_DOC_IMAGE_EXT = {"jpg", "jpeg", "png", "gif", "webp", "bmp"}
+_DOC_FILE_EXT = {"hwp", "hwpx", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "zip", "tif", "tiff", "heic", "txt", "csv"}
+_DOC_VALUE_KO = {"seal": {"stamp": "도장 있음", "signature": "자필 서명만 있음", "none": "없음", "unclear": "확인 못 함"},
+                 "pages_complete": {"yes": "전체 쪽 있음", "no": "일부 쪽만 있음"},
+                 "test_result": {"dangerous": "위험물", "non_dangerous": "비위험물"},
+                 "label_kind": {"real": "실물 라벨 사진", "design": "인쇄용 도안"}}
+_DOC_FIELD_KO = (("seal", "직인"), ("pages_complete", "페이지"), ("ids", "서류에 적힌 상품 번호"), ("product_names", "서류의 제품명"),
+                 ("maker", "제조·수입사"), ("seller", "판매자"), ("issuer", "발행처"),
+                 ("msds15_dg_text", "MSDS 15번 위험물안전관리법"), ("chem_law_text", "MSDS 15번 화학물질관리법"),
+                 ("flash_text", "MSDS 9번 인화점"), ("test_result", "위험물 판정 결과"), ("pressure_text", "상용압력"),
+                 ("gas_reason", "고압가스가 아닌 사유"), ("label_kind", "라벨 종류"), ("license_no", "허가·인증·신고 번호"),
+                 ("label_origin", "라벨의 원산지"), ("ext_maker", "소화기 업체명"), ("ext_type", "소화기 유형"),
+                 ("ext_approval_no", "형식승인번호"), ("ext_agent_weight", "소화약제 중량"),
+                 ("room_temp_quote", "실온 보관 문구"), ("not_medical_quote", "의료기기 아님 문구"))
+_DOC_PARSE_KO = (("summary", "요약"), ("product_name", "제품명"), ("key_findings", "주요 내용"), ("hazard_info", "유해·위험 정보"),
+                 ("storage", "보관방법"), ("text", "서류 글자"), ("raw_text", "서류 글자"), ("content", "서류 글자"))
+
+
+def doc_view_type(path):
+    """화면에서 어떻게 보여 줄지: "image"(그림으로) | "pdf"(PDF 보기로) | "file"(내려받기만)."""
+    ext = str(path).rsplit(".", 1)[-1].lower() if "." in str(path).replace("\\", "/").rsplit("/", 1)[-1] else ""
+    return "image" if ext in _DOC_IMAGE_EXT else "file" if ext in _DOC_FILE_EXT else "pdf"
+
+
+def doc_view_rows(docs, want, detail_by_no):
+    """단건 화면의 구비서류 칸에 쓸 목록. 서류 번호는 판정 이유의 '구비서류 N번'과 같다.
+
+    읽지 못한 서류도 원본은 볼 수 있게 넣는다 (read=False). fields: [[항목 이름, 읽은 글자]]."""
+    names = {str(p): str(label or "") for p, label in want}
+    rows, seen, last = [], set(), 0
+    for no, d in enumerate(docs or [], 1):
+        last = no
+        if not isinstance(d, dict):
+            continue
+        path = str(d.get("path") or "")
+        seen.add(path)
+        parse = d.get("parse") if isinstance(d.get("parse"), dict) else {}
+        read = bool(parse) and not parse.get("parse_error")
+        detail = detail_by_no.get(no) or {}
+        fields, used = [], set()
+        for key, label in _DOC_PARSE_KO if read else ():
+            v = parse.get(key)
+            v = "\n".join(f"- {x}" for x in v if str(x).strip()) if isinstance(v, list) else str(v or "").strip()
+            if v and v not in used:
+                used.add(v)
+                fields.append([label, v])
+        for key, label in _DOC_FIELD_KO:
+            v = detail.get(key)
+            v = ", ".join(str(x) for x in v) if isinstance(v, list) else _DOC_VALUE_KO.get(key, {}).get(v, "") if key in _DOC_VALUE_KO else str(v or "")
+            if key == "seal" and v == "확인 못 함" and detail.get("kind") not in ("chem_pledge", "same_pledge", "letter", "explain"):
+                continue  # 직인을 보지 않는 서류(MSDS·라벨 등)에는 적지 않는다
+            if v:
+                fields.append([label, v])
+        kind = KIND_KO.get(detail.get("kind"), "") or str(parse.get("doc_type") or "")
+        note = ("" if read else "서류를 읽지 못함" + (f": {str(parse.get('parse_error'))[:80]}" if parse.get("parse_error") else "")) \
+            or ("" if detail else "항목별(직인·상품 번호 등) 판독은 하지 못함") \
+            or ("파일을 직접 읽지 못해 추출된 글자로만 판독 (직인·페이지는 확인 못 함)" if detail.get("_from_text") else "")
+        rows.append({"no": no, "path": path, "name": path.replace("\\", "/").rsplit("/", 1)[-1], "label": names.get(path, ""),
+                     "kind": kind, "type": doc_view_type(path), "read": read, "note": note, "fields": fields})
+    for path, label in want:
+        if str(path) not in seen:
+            last += 1
+            seen.add(str(path))
+            rows.append({"no": last, "path": str(path), "name": str(path).replace("\\", "/").rsplit("/", 1)[-1], "label": str(label or ""),
+                         "kind": "", "type": doc_view_type(path), "read": False, "note": "서류를 읽지 못함 (판독 결과 없음)", "fields": []})
+    return rows
 
 
 def _doc_path_list(s3_data):

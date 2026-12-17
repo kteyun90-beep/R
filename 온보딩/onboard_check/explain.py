@@ -346,6 +346,8 @@ def attach(result, product):
     result["notes"] = rp.product_notes(product)
     result["missing"] = rp.missing_sources(product)
     result["explain"] = build(result, product)
+    # 구비서류 원본·읽은 글자 (화면용). 저장소 경로는 화면에 넘기지 않는다
+    result["docs_view"] = [{k: v for k, v in r.items() if k != "path"} for r in (product or {}).get("doc_view") or []]
     return result
 
 

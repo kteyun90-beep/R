@@ -112,7 +112,8 @@ def pledge_problems(d, kind, ours):
     if st == "none":
         miss.append("상품목록(등록상품 ID·옵션 ID)")
     elif st == "other":
-        unsure.append("확약서의 상품 번호에 이 상품의 옵션 ID가 없음 (등록상품 ID로만 적혔는지 확인)")
+        # 확약서(화학물질첨부·동일제품)에 이 상품 번호가 없으면 보류하지 않고 보완 요청으로 반려한다 (업무 기준)
+        miss.append("이 상품의 번호(옵션 ID·등록상품 ID)가 확약서 상품목록에 없음")
     if d["seal"] in ("signature", "none"):
         miss.append("직인(자필 서명은 안 됨, 도장 필요)")
     elif d["seal"] == "unclear":

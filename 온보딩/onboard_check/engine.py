@@ -313,7 +313,7 @@ class Engine:
             {"check": r.check, "name": r.name, **asdict(f)}
             for r in results for f in r.findings if f.verdict in ("REJECT", "DROP", "HOLD")
         ]
-        return {
+        result = {
             "id": product.get("id"),
             "final": final,
             "violations": violations,
@@ -322,6 +322,13 @@ class Engine:
             "degraded": any(r.degraded for r in results),
             "rules_version": self.rules.get("version", ""),
         }
+        # 판정 이유(근거 문구와 위치)를 결과에 항상 넣는다: 화면·엑셀이 따로 부르지 않아도 보이게. 판정은 바꾸지 않는다
+        try:
+            from . import explain
+            explain.attach(result, product)
+        except Exception as e:  # 이유를 못 만들어도 판정은 그대로 내보낸다
+            result["explain_error"] = f"{type(e).__name__}: {e}"[:200]
+        return result
 
 
 # ---- 규칙 검증 ----

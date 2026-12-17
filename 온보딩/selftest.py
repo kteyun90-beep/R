@@ -678,9 +678,13 @@ _pl = _d(kind="chem_pledge", seal="stamp", ids=["111", "222"], maker="가나화�
 _lb = _d(kind="label", maker="가나화학")
 check("34 화학물질첨부확약서: 도장+상품번호+제조사+라벨이면 완전", dr.chem_pledge_state([_pl, _lb], ["222"])[0] == "완전")
 check("34 확약서: 자필 서명만 있으면 불완전", dr.chem_pledge_state([_d(kind="chem_pledge", seal="signature", ids=["222"], maker="가"), _lb], ["222"])[0] == "불완전")
-check("34 확약서: 상품 번호가 없으면 불완전, 다른 번호만 있으면 확인 불가",
+check("34 확약서: 상품 번호가 없으면 불완전, 다른 번호만 있어도 불완전(보완 요청)",
       "상품목록" in dr.chem_pledge_state([_d(kind="chem_pledge", seal="stamp", maker="가"), _lb], ["222"])[1]
-      and dr.chem_pledge_state([_d(kind="chem_pledge", seal="stamp", maker="가", ids=["999"]), _lb], ["222"])[0] is None)
+      and dr.chem_pledge_state([_d(kind="chem_pledge", seal="stamp", maker="가", ids=["999"]), _lb], ["222"])[0] == "불완전"
+      and "상품목록에 없음" in dr.chem_pledge_state([_d(kind="chem_pledge", seal="stamp", maker="가", ids=["999"]), _lb], ["222"])[1])
+check("34 동일제품확약서: 다른 번호만 있으면 누락(보완 요청), 직인 불명은 확인 불가",
+      dr.same_pledge_state([_d(kind="same_pledge", seal="stamp", ids=["999"], product_names=["가"], seller="나")], ["222"])[0] == "bad"
+      and dr.same_pledge_state([_d(kind="same_pledge", seal="unclear", ids=["222"], product_names=["가"], seller="나")], ["222"])[0] == "unsure")
 check("34 확약서: 일부 쪽만·제조사 없음·라벨 없음은 불완전",
       dr.chem_pledge_state([_d(kind="chem_pledge", seal="stamp", ids=["222"], maker="가", pages_complete="no"), _lb], ["222"])[0] == "불완전"
       and dr.chem_pledge_state([_d(kind="chem_pledge", seal="stamp", ids=["222"]), _lb], ["222"])[0] == "불완전"
@@ -1323,6 +1327,29 @@ _own86 = {"texts": ["직사광선을 피하고 서늘한 곳에 보관하세요"
 check("86 배너가 아닌 글은 그대로", lb.strip_banner(_own86) == (_own86, False) and not lb.is_banner_text("서늘한 곳에 보관하세요. 습기를 피하세요"))
 check("86 배너가 필요한 품목", all(lb.banner_grain(n) for n in ("국산 햇팥 1kg", "병아리콩 2kg", "햅쌀 10kg", "바스마티 라이스", "쥐눈이콩 500g", "현미 5kg", "떡쌀 4kg"))
       and not any(lb.banner_grain(n) for n in ("볶음 땅콩", "국산 콩나물 300g", "현미 누룽지", "쌀과자", "찹쌀가루 1kg", "자른 미역", "구운 아몬드", "보리차", "콩국수", "쌀통 10kg")))
+
+# 87. 단건 화면의 구비서류 칸: 번호는 판정 이유의 '구비서류 N번'과 같고, 못 읽은 서류도 원본은 보이게, 저장소 경로는 화면에 안 넘김
+_docs87 = [{"path": "a/b/msds.pdf", "parse": {"doc_type": "MSDS", "summary": "세정제 MSDS", "key_findings": ["인화점 23도"]}},
+           {"path": "a/b/label.JPG", "parse": {"parse_error": "시간 초과"}}]
+_want87 = [("a/b/msds.pdf", "물질안전보건자료"), ("a/b/label.JPG", "라벨"), ("a/b/pledge.hwp", "확약서")]
+_v87 = lb.doc_view_rows(_docs87, _want87, {1: dr.clean_detail({"kind": "msds", "seal": "stamp", "ids": ["222"], "flash_text": "23℃"})})
+check("87 직인을 보지 않는 서류에는 '직인 확인 못 함'을 적지 않음",
+      not any(f[0] == "직인" for f in lb.doc_view_rows(_docs87[:1], _want87[:1], {1: dr.clean_detail({"kind": "msds"})})[0]["fields"])
+      and ["직인", "확인 못 함"] in lb.doc_view_rows(_docs87[:1], _want87[:1], {1: dr.clean_detail({"kind": "chem_pledge"})})[0]["fields"])
+check("87 서류 보기 목록",
+      [(r["no"], r["type"], r["read"]) for r in _v87] == [(1, "pdf", True), (2, "image", False), (3, "file", False)]
+      and _v87[0]["kind"] == "MSDS" and ["요약", "세정제 MSDS"] in _v87[0]["fields"] and ["주요 내용", "- 인화점 23도"] in _v87[0]["fields"]
+      and ["직인", "도장 있음"] in _v87[0]["fields"] and ["서류에 적힌 상품 번호", "222"] in _v87[0]["fields"] and ["MSDS 9번 인화점", "23℃"] in _v87[0]["fields"]
+      and "시간 초과" in _v87[1]["note"] and _v87[2]["label"] == "확약서" and not _v87[2]["fields"], _v87)
+_r87 = ex.attach({"id": "1", "final": "APPROVE", "checks": []}, {"doc_view": _v87})
+check("87 결과에는 경로 없이", len(_r87["docs_view"]) == 3 and all("path" not in r and r["name"] for r in _r87["docs_view"])
+      and ex.attach({"id": "1", "final": "APPROVE", "checks": []}, {})["docs_view"] == [])
+check("87 화면 부품에 서류 카드와 확대 보기", "function obDocs(" in ex.view_js() and "obZoomInstall" in ex.view_js())
+
+# 88. 판정 결과에 판정 이유가 항상 들어가고(따로 부르지 않아도), 화면 부품이 스스로 붙는다
+_r88 = ENG.run(CLEAN)
+check("88 판정 결과에 판정 이유가 자동으로 들어감", isinstance(_r88.get("explain"), dict) and "items" in _r88["explain"] and "explain_error" not in _r88, _r88.get("explain_error"))
+check("88 화면 부품이 스스로 붙음", "obAutoInstall" in ex.view_js() and "data-ob-reason" in ex.view_js())
 
 print()
 print(f"{'실패 ' + str(len(fails)) + '건: ' + ', '.join(fails) if fails else '전부 통과'}")
