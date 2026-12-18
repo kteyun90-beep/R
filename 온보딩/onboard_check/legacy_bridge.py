@@ -1011,6 +1011,8 @@ def _mislead_clean(text):
     t = re.sub(r"의료용\s*(등급\s*)?(실리콘|스테인리스|스텐|플라스틱|소재|원료|재질|TPE|TPR|ABS|PP|PE)", " ", str(text or ""), flags=re.I)
     # '보정'은 체형·자세 보정만 효능 문구. 기기의 '온도 보정·자동 보정·색 보정·보정값'은 뺀다
     t = re.sub(r"(온도|습도|자동|색|색상|영점|수평|오차|화면|사진|이미지|음향|측정값?)\s*보정|보정\s*(값|기능|모드|계수)", " ", t)
+    # '재활용'은 분리배출 표시라 '재활'(의료 효능)이 아니다. '재활용 밴드'처럼 재활에 쓴다는 뜻이면 그대로 둔다
+    t = re.sub(r"재활용(?!\s*(밴드|보호대|운동|기구|기기|치료|의료|훈련|보조|용품))", " ", t)
     return t
 
 
@@ -3660,6 +3662,19 @@ class Legacy:
                 return "고시아님", ""
             return v, why
 
+        def has_md_docs():
+            """의료기기 서류가 있는가. 기존 엔진은 라벨·인증서가 있고 서류 판정이 나왔으면 무슨 서류든 '있음'으로 봤다
+            (세정제의 확약서·일반 라벨도 의료기기 서류로 쳐서 오인광고 검수를 통과). 의료기기 표시나 허가번호가 있는 서류만 인정한다."""
+            v, why = old("ML_REAL_MD_CHECK")
+            if v != "의료기기 서류 있음":
+                return v, why
+            if any(d["label_md_mark"] or d["kind"] == "md_license" or find_license(d["license_no"]) for d in details) \
+                    or find_license(env.get("doc_text", "")):
+                return v, ""
+            if missing_why and facts.get("md_item_status") != "품목아님":  # 품목이 아니면 서류와 상관없이 통과라 보류할 까닭이 없다
+                return None, missing_why
+            return "서류 없음", ""
+
         def has_mfr_report():
             v, why = old("CF_FOOD_REPORT")
             if not of_kind(details, "letter", "explain", "mfg_report"):
@@ -3843,7 +3858,7 @@ class Legacy:
             "tf_status": tf_status, "cate5_origin": cate5_origin, "grain_variable_info": grain_variable_info,
             "cas_tg_result": cas_tg_result, "hpg_cert_pressure": hpg_cert_pressure,
             "hazard_test_result": hazard_test_result, "msds_section15": msds_section15, "msds_section9": msds_section9,
-            "pledge_check": pledge_check, "permit_number": permit_number, "has_mfr_report": has_mfr_report,
+            "pledge_check": pledge_check, "permit_number": permit_number, "has_mfr_report": has_mfr_report, "has_md_docs": has_md_docs,
             "kfi_result": kfi_result,
         }
 
