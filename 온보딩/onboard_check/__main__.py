@@ -185,6 +185,22 @@ def _words(a):
             print(f"  {k}: {n}개 — {str(v.get('_설명', ''))[:60]}")
 
 
+def _chem(args):
+    from . import chem_lookup as cl
+    d = cl.build_from_xlsx(args.xlsx, args.out)
+    kinds = {}
+    for it in d["items"].values():
+        for k, _, _ in it["l"]:
+            kinds[k] = kinds.get(k, 0) + 1
+        for m in it["m"]:
+            kinds[m] = kinds.get(m, 0) + 1
+    print(f"{args.out}: 표시 있는 물질 {len(d['items'])}개, 기존화학물질 여부만 있는 번호 {len(d['existing_Y']) + len(d['existing_N'])}개, "
+          f"CAS 번호가 없어 뺀 줄 {d['skipped_no_cas']}개")
+    for k, v in kinds.items():
+        print(f"  {k}: {v}개")
+    return 0
+
+
 def _write(path, text):
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
     with open(path, "w", encoding="utf-8") as f:
@@ -398,6 +414,10 @@ def main(argv=None):
     c.set_defaults(fn=_score)
     c = sub.add_parser("words", help="단어 목록 파일(rules/word_lists.json)을 검사하고 목록별 개수를 보여준다")
     c.set_defaults(fn=_words)
+    c = sub.add_parser("chem", help="화학물질 목록 엑셀을 CAS 번호 조회용 파일(rules/chem_substances.json)로 바꾼다")
+    c.add_argument("xlsx")
+    c.add_argument("-o", "--out", default=os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "rules", "chem_substances.json"))
+    c.set_defaults(fn=_chem)
     k = sub.add_parser("convert", help="사이퍼 트리를 규칙 JSON으로 변환하고 구멍을 찾는다")
     k.add_argument("cypher")
     k.add_argument("-o", "--out", default="local/rules.json")

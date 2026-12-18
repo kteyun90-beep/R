@@ -31,12 +31,12 @@ NO_QUOTE_HOLD = "근거 문구 없음: 자료를 확인하지 못해 보류한 �
 NOTE_BY_CHECK = {
     "ALL_ROOT": ("sdp_note",),
     "ML_ROOT": ("md_note", "md_dropped", "ml_where", "md_hint"),
-    "MD_ROOT": ("md_scope", "md_note"),
+    "MD_ROOT": ("md_parts", "md_scope", "md_note"),
     "DG_ROOT": ("dg_name", "cosmetic_fragrance", "cosmetic_label", "quasi_drug", "dgtg", "ghs_where", "dg_doc_first"),
     "TG_ROOT": ("dgtg",),
     "HPG_ROOT": ("hpg_note",),
     "CF_ROOT": ("storage_nonfood", "storage_lowtemp", "storage_ai", "storage_alt", "storage_season", "storage_recommend", "storage_temp", "storage_sdp_text",
-                "storage_after_open", "storage_ignored", "grain_note", "storage_banner", "banner_note"),
+                "storage_after_open", "storage_ignored", "storage_scope", "grain_note", "storage_banner", "banner_note"),
     "TF_ROOT": ("tf_note",),
     "SC_ROOT": ("sc_note", "sc_origin_ing"),
 }

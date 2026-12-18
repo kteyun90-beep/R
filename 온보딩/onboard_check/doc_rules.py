@@ -3,6 +3,7 @@
 이 파일은 AI를 부르지 않는다. AI에게 물을 질문(DOC_PROMPT)과, 그 답을 받아 기준에 맞는지 따지는 함수만 있다.
 함수는 값을 확정할 수 없으면 None과 이유를 돌려준다 (통과로 가정하지 않음).
 """
+import difflib
 import re
 
 from . import word_lists as wl
@@ -23,6 +24,7 @@ DOC_PROMPT = '''첨부한 서류(또는 라벨 사진)를 읽고 아래 JSON 하
  "msds15_dg_text": 그 줄의 원문 그대로,
  "chem_law_toxic": (MSDS만) 15번 '화학물질관리법' 줄에 유독물질·제한물질·금지물질·사고대비물질에 해당한다고 적혀 있으면 "yes", 해당없음이면 "no", 줄이 없거나 모르면 "unknown",
  "chem_law_text": 그 줄의 원문,
+ "components": (MSDS만) 3번 구성성분 표의 줄마다 {"cas": CAS 번호 원문, "percent": 함유량 칸 원문 그대로("5~10%", "<1", "영업비밀" 등)} 목록,
  "flash_c": (MSDS만) 9번 항목 인화점 숫자(℃). 숫자가 없으면 null, "flash_text": 인화점 칸 원문,
  "test_result": (위험물판정시험결과서만) "dangerous" | "non_dangerous" | "unclear",
  "gas_type": (고압가스확인서만) "compressed" | "liquefied" | "none" | "unknown", "pressure_mpa": 상용압력 숫자(MPa) 또는 null, "pressure_text": 상용압력 칸 원문, "gas_reason": 고압가스가 아닌 상세 사유 원문,
@@ -77,6 +79,9 @@ def clean_detail(raw):
         v = raw.get(k)
         v = v if isinstance(v, list) else [v] if v not in (None, "") else []
         d[k] = [str(x).strip() for x in v if str(x).strip() and str(x).strip().lower() not in _EMPTY]
+    comps = raw.get("components")
+    d["components"] = [{"cas": str(c.get("cas") or "").strip(), "percent": str(c.get("percent") or "").strip()}
+                       for c in (comps if isinstance(comps, list) else []) if isinstance(c, dict) and str(c.get("cas") or "").strip()]
     for k in _NUMS:
         v = raw.get(k)
         if isinstance(v, str):
@@ -105,8 +110,63 @@ def ids_state(d, ours):
     return "ok" if theirs & mine else "other"
 
 
-def pledge_problems(d, kind, ours):
-    """확약서 필수요소 → (빠진 것 목록, 확인하지 못한 것 목록)."""
+# ---- 확약서에 적힌 이름을 상품 정보(판매자명·제조사·상품명)와 대조 ----
+_CORP_RE = re.compile(r"\(주\)|㈜|주식회사|\(유\)|유한회사|유한책임회사|co\.?,?\s*ltd\.?|corp(oration)?\.?|inc\.?|ltd\.?", re.I)
+_INFO_JUNK_RE = re.compile(r"상세\s*페이지|상품\s*상세|참조|해당\s*없|없음|기타|협력\s*(사|업체)|^\s*[-.]*\s*$")
+
+
+def name_keys(s):
+    """이름을 비교용으로 다듬은 후보들. '한빛무역상사(HANBIT TRADE)' → 전체, 한글 부분, 영문 부분."""
+    t = _CORP_RE.sub(" ", str(s or ""))
+    n = lambda x: re.sub(r"[^0-9A-Za-z가-힣]", "", x).lower()
+    keys = [n(t)] + [n(x) for x in re.split(r"[()\[\]/,;|·]", t)]
+    return list(dict.fromkeys(k for k in keys if len(k) >= 2))
+
+
+def name_match(a, b):
+    """두 이름 → "same" | "diff"(확실히 다름) | "unsure"(비슷하지만 같다고 못 함) | ""(비교할 값이 없음)."""
+    if _INFO_JUNK_RE.search(str(a or "")) or _INFO_JUNK_RE.search(str(b or "")):
+        return ""
+    ka, kb = name_keys(a), name_keys(b)
+    if not ka or not kb:
+        return ""
+    if any(x in y or y in x for x in ka for y in kb):
+        return "same"
+    r = max(difflib.SequenceMatcher(None, x, y).ratio() for x in ka for y in kb)
+    return "unsure" if r >= 0.5 else "diff"
+
+
+def _name_problem(what, theirs, mine, miss, unsure, soft=False):
+    """확약서의 이름(theirs)과 상품 정보의 이름(mine) 대조 결과를 miss·unsure에 넣는다. soft면 다르더라도 사람 확인."""
+    st = name_match(theirs, mine)
+    pair = f"(확약서 '{str(theirs)[:30]}', 상품 정보 '{str(mine)[:30]}')"
+    if st == "diff" and not soft:
+        miss.append(f"{what}이 상품 정보와 다름 {pair}")
+    elif st in ("diff", "unsure"):
+        unsure.append(f"{what}이 상품 정보와 같은지 확인 필요 {pair}")
+
+
+def pledge_name_notes(details, info):
+    """판정에 쓰지 않는 메모: 확약서 상품명이 등록 상품명과 다름, 동일제품확약서에 MSDS 제품명이 없음."""
+    info, out = info or {}, []
+    mine = [x for x in info.get("names") or [] if x]
+    msds_names = [x for d in of_kind(details, "msds", "dg_test") for x in d.get("product_names") or []]
+    for d in of_kind(details, "same_pledge", "chem_pledge"):
+        names = d.get("product_names") or []
+        if not names:
+            continue
+        ko = KIND_KO[d["kind"]]
+        if mine and not any(name_match(x, y) in ("same", "unsure") for x in names for y in mine):
+            out.append(f"{ko}의 상품명이 등록 상품명과 다름 (확약서 '{names[0][:30]}', 등록 '{mine[0][:30]}') → 번호로 확인해 반려하지 않음{where(d)}")
+        if d["kind"] == "same_pledge" and msds_names and not any(name_match(x, y) in ("same", "unsure") for x in names for y in msds_names):
+            out.append(f"동일제품확약서에 MSDS·시험결과서의 제품명('{msds_names[0][:30]}')이 보이지 않음 (확약서 '{names[0][:30]}'){where(d)}")
+    return list(dict.fromkeys(out))
+
+
+def pledge_problems(d, kind, ours, info=None):
+    """확약서 필수요소 → (빠진 것 목록, 확인하지 못한 것 목록).
+    info(상품 정보: maker·seller)가 있으면 확약서에 적힌 제조사·판매자명과 대조한다. 확실히 다르면 누락(보완 요청), 애매하면 확인하지 못한 것."""
+    info = info or {}
     miss, unsure = [], []
     st = ids_state(d, ours)
     if st == "none":
@@ -123,11 +183,18 @@ def pledge_problems(d, kind, ours):
     if kind == "chem_pledge":
         if not d["maker"]:
             miss.append("제조사(수입사)명")
+        elif info.get("maker"):
+            _name_problem("제조사(수입사)명", d["maker"], info["maker"], miss, unsure)
+        if d["seller"] and info.get("seller"):
+            _name_problem("판매자명", d["seller"], info["seller"], miss, unsure)
     else:
         if not d["product_names"]:
             miss.append("서류 내 제품명")
         if not (d["seller"] or d["issuer"]):
             miss.append("판매자명")
+        elif info.get("seller"):
+            # 판매자 칸을 못 읽고 발행처만 읽었으면 다르더라도 사람 확인 (발행처가 제조사로 읽혔을 수 있다)
+            _name_problem("판매자명", d["seller"] or d["issuer"], info["seller"], miss, unsure, soft=not d["seller"])
     return miss, unsure
 
 
@@ -227,12 +294,12 @@ def label_issue(details, need_maker, has_msds):
     return ""
 
 
-def same_pledge_state(details, ours):
+def same_pledge_state(details, ours, info=None):
     """동일제품확약서 → ("ok" | "missing" | "bad" | "unsure", 설명)."""
     same = of_kind(details, "same_pledge")
     if not same:
         return "missing", "동일제품확약서 없음"
-    best, bd = min(((pledge_problems(d, "same_pledge", ours), d) for d in same), key=lambda x: (len(x[0][0]), len(x[0][1])))
+    best, bd = min(((pledge_problems(d, "same_pledge", ours, info), d) for d in same), key=lambda x: (len(x[0][0]), len(x[0][1])))
     if best[0]:
         return "bad", "동일제품확약서 누락: " + ", ".join(best[0]) + where(bd)
     if best[1]:
@@ -240,12 +307,12 @@ def same_pledge_state(details, ours):
     return "ok", ""
 
 
-def chem_pledge_state(details, ours):
+def chem_pledge_state(details, ours, info=None):
     """화학물질첨부확약서 + 라벨 → ("완전" | "불완전" | "MSDS요청" | None, 설명)."""
     chem = of_kind(details, "chem_pledge")
     if not chem:
         return "불완전", "화학물질첨부확약서 없음"
-    (miss, unsure), cd = min(((pledge_problems(d, "chem_pledge", ours), d) for d in chem), key=lambda x: (len(x[0][0]), len(x[0][1])))
+    (miss, unsure), cd = min(((pledge_problems(d, "chem_pledge", ours, info), d) for d in chem), key=lambda x: (len(x[0][0]), len(x[0][1])))
     if miss:
         return "불완전", "화학물질첨부확약서 누락: " + ", ".join(miss) + where(cd)
     issue = label_issue(details, need_maker=True, has_msds=bool(of_kind(details, "msds")))

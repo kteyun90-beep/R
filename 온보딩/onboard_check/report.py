@@ -115,7 +115,7 @@ def legacy_reasons(product):
 # 판정 메모: 왜 그렇게 판단했는지 엔진이 남긴 설명 (예: '상세 한글 230자로 한글 설명이 충분함 → 통과').
 # 결과 파일(results.jsonl)의 'notes', 결과표의 '판정 메모' 열, why 명령에 나온다
 NOTE_KEYS = ("sdp_note", "md_note", "md_dropped", "hpg_note", "tf_note", "sc_note", "ml_quote", "storage_alt", "storage_season", "storage_recommend",
-             "storage_ai", "storage_temp", "storage_nonfood", "storage_lowtemp", "storage_ignored", "storage_sdp_text", "md_scope", "ml_where", "grain_note", "storage_banner", "banner_note", "cosmetic_label",
+             "storage_ai", "storage_temp", "storage_nonfood", "storage_lowtemp", "storage_ignored", "storage_scope", "storage_sdp_text", "md_scope", "ml_where", "grain_note", "storage_banner", "banner_note", "md_parts", "cosmetic_label",
              "cosmetic_fragrance", "quasi_drug", "dg_name", "dgtg", "sc_origin_ing", "doc_note", "gate_note", "word_note", "md_hint",
              "ghs_where")
 

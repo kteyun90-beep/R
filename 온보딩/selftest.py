@@ -1527,6 +1527,110 @@ check("99 결과에 실림", _res99.get("images_view") == _iv99 and "images_view
 _js99 = ex.view_js()
 check("99 화면 함수", "function obImages(" in _js99 and "data-ob-images" in _js99)
 
+# 100. 그 자체가 의료기기인 구성품(부항기·채혈기·랜싯)은 구성품마다 허가·인증·신고번호를 따로 찾는다
+_cfg100 = {"수동식 부항기": ["부항기", "부항컵"], "채혈기": ["란셋 디바이스", "채혈기", "사혈기"], "랜싯·채혈침": ["일회용수동랜싯", "랜싯", "란셋", "사혈침", "채혈침"]}
+_n100 = "부항기 12컵+사혈기+사혈침100개+알콜솜100매"
+_nt100 = [("품명 및 모델명", "부항기 12컵, 일회용수동랜싯, 알콜솜, 채혈기"), ("인증/허가 사항", "일회용수동랜싯:수인14-2455호, 알콜솜:의약외품 그 외 공산품")]
+_im100 = ["스마트 한방 부항컵 본 제품은 의료기기가 아닙니다.", "란셋 디바이스 플라스틱 채혈기 본 제품은 의료기기가 아닌 공산품 입니다.",
+          "제품명 일회용수동랜싯 품목허가번호 수인 14-2455호", "의약외품 알콜스왑 100매"]
+_m100, _f100 = lb.md_parts_check(_n100, _nt100, _im100, "", _cfg100)
+check("100 구성품마다 따로", _m100 == ["수동식 부항기", "채혈기"] and list(_f100) == ["랜싯·채혈침"] and "14-2455" in _f100["랜싯·채혈침"], (_m100, _f100))
+check("100 다른 구성품의 번호를 빌리지 않는다",
+      lb.md_parts_check(_n100, [], ["부항컵 12개 구성 채혈기 포함 일회용수동랜싯 품목허가번호 수인 14-2455호"], "", _cfg100)[0] == ["수동식 부항기", "채혈기"]
+      and lb.md_parts_check(_n100, [], ["부항컵 인증번호 제인 20-1234호", "채혈기 신고번호 수신 21-55호", "랜싯 수인 14-2455호"], "", _cfg100)[0] == [])
+check("100 구성품이 하나면 상품 어디에 있든 그 번호",
+      lb.md_parts_check("수동식 부항기 12컵", [("인증/허가 사항", "제인 20-1234호")], [], "", _cfg100) == ([], {"수동식 부항기": "제인 20-1234"})
+      and lb.md_parts_check("수동식 부항기 12컵", [], ["본 제품은 의료기기가 아닙니다"], "", _cfg100)[0] == ["수동식 부항기"])
+check("100 해당 구성품이 없으면 보지 않는다",
+      lb.md_parts_check("온열 찜질기 저주파 마사지기", [], ["의료기기가 아닙니다"], "", _cfg100) == ([], {})
+      and lb.md_parts_check("부항기 모양 지우개", [], [], "", _cfg100) == ([], {})
+      and lb.md_parts_check("란셋 디바이스 채혈기", [], [], "", _cfg100)[0] == ["채혈기"])
+check("100 보완 파일에 목록과 예외", "부항기" in lb.load_md_parts().get("수동식 부항기", [])
+      and "온열" not in json.dumps(lb.load_md_parts(), ensure_ascii=False) and "저주파" not in json.dumps(lb.load_md_parts(), ensure_ascii=False))
+
+# 101. 냉장·냉동·저온 문장이 상품 보관에 대한 말인지 AI가 먼저 가른다 (원료·제조 관리 설명은 보관방법 판단에서 뺀다)
+_p101 = "생산되는 대부분의 식품들은 원료 특성에 따라 일반창고와 저온창고에 보관하여 꼼꼼히 관리 후 상품으로 제조합니다"
+_c101 = lb.scope_candidates(["고소한 맛", _p101, "보관방법  냉동보관(-18℃ 이하)", _p101, "서늘한 곳에 보관"])
+check("101 냉장·냉동·저온 문장만 묻는다", _c101 == [_p101, "보관방법 냉동보관(-18℃ 이하)"], _c101)
+_s101 = lb.scope_strip({"texts": ["고소한 맛", _p101, "서늘한 곳에 보관"], "storage": "저온창고에 보관하여 꼼꼼히 관리"}, [_p101])
+check("101 설명 문장만 뺀다", _s101["texts"] == ["고소한 맛", "서늘한 곳에 보관"] and _s101["storage"] == "", _s101)
+
+
+class _L101:
+    allow_api = True
+    storage_ai_dir = tempfile.mkdtemp()
+    asked = 0
+
+    def md_ask(self, prompt):
+        _L101.asked += 1
+        return _L101.reply
+
+
+_L101.reply = '{"answers": [{"n": 1, "label": "process"}, {"n": 2, "label": "product"}, {"n": 9, "label": "process"}]}'
+_l101 = _L101()
+check("101 AI가 설명이라고 한 문장만", lb.Legacy.storage_scope_ai(_l101, _c101, "조미김") == [_p101]
+      and lb.Legacy.storage_scope_ai(_l101, _c101, "조미김") == [_p101] and _L101.asked == 1, _L101.asked)
+_L101.reply = "UNSURE"
+check("101 답을 못 받으면 그대로 둔다", lb.Legacy.storage_scope_ai(_l101, ["냉장 보관하세요"], "") == [] and lb.Legacy.storage_scope_ai(_l101, [], "") == [])
+
+# 102. 확약서의 제조사·판매자명·상품명을 상품 정보와 대조 (확실히 다르면 보완 요청, 애매하면 사람 확인, 상품명은 메모만)
+check("102 이름 비교", dr.name_match("(주)한빛무역상사", "한빛무역상사(HANBIT TRADE)") == "same"
+      and dr.name_match("Hanbit Trade Co., Ltd.", "한빛무역상사(HANBIT TRADE)") == "same"
+      and dr.name_match("가나화학", "다라마바산업") == "diff" and dr.name_match("한빛무역상사", "한빛무억상사") == "unsure"
+      and dr.name_match("가나화학", "상품 상세페이지 참조") == "" and dr.name_match("", "가나화학") == "")
+_d102 = lambda **k: dr.clean_detail(dict({"kind": "other"}, **k))
+_lb102 = _d102(kind="label", maker="가나화학")
+_i102 = {"names": ["가나 다목적 세정제 500ml"], "maker": "가나화학", "seller": "한빛무역상사(HANBIT TRADE)"}
+_c102 = lambda **k: [_d102(**dict(dict(kind="chem_pledge", seal="stamp", ids=["222"], maker="(주)가나화학"), **k)), _lb102]
+check("102 화학물질첨부확약서: 제조사 같으면 그대로, 다르면 보완, 비슷하면 사람 확인",
+      dr.chem_pledge_state(_c102(), ["222"], _i102)[0] == "완전"
+      and dr.chem_pledge_state(_c102(maker="다라마바산업"), ["222"], _i102)[0] == "불완전"
+      and "제조사(수입사)명이 상품 정보와 다름" in dr.chem_pledge_state(_c102(maker="다라마바산업"), ["222"], _i102)[1]
+      and dr.chem_pledge_state(_c102(maker="가니화학"), ["222"], _i102)[0] is None
+      and dr.chem_pledge_state(_c102(maker="다라마바산업"), ["222"])[0] == "완전"
+      and dr.chem_pledge_state(_c102(maker="다라마바산업"), ["222"], dict(_i102, maker="상세페이지 참조"))[0] == "완전",
+      dr.chem_pledge_state(_c102(maker="가니화학"), ["222"], _i102))
+_s102 = lambda **k: [_d102(**dict(dict(kind="same_pledge", seal="stamp", ids=["222"], product_names=["가나 세정제"], seller="한빛무역상사"), **k))]
+check("102 동일제품확약서: 판매자명 대조",
+      dr.same_pledge_state(_s102(), ["222"], _i102)[0] == "ok"
+      and dr.same_pledge_state(_s102(seller="전혀다른상사"), ["222"], _i102)[0] == "bad"
+      and dr.same_pledge_state(_s102(seller="", issuer="전혀다른상사"), ["222"], _i102)[0] == "unsure"
+      and dr.same_pledge_state(_s102(seller="전혀다른상사"), ["222"])[0] == "ok")
+_n102 = dr.pledge_name_notes(_s102(product_names=["전혀 다른 윤활유"]) + [_d102(kind="msds", product_names=["GN-500 Cleaner"])], _i102)
+check("102 상품명은 메모만", len(_n102) == 2 and "반려하지 않음" in _n102[0] and "GN-500" in _n102[1]
+      and dr.same_pledge_state(_s102(product_names=["전혀 다른 윤활유"]), ["222"], _i102)[0] == "ok"
+      and dr.pledge_name_notes(_s102(product_names=["가나 다목적 세정제", "GN-500 Cleaner"]) + [_d102(kind="msds", product_names=["GN-500 Cleaner"])], _i102) == [], _n102)
+
+# 103. 화학물질 목록에서 CAS 번호로 물질 표시와 물질별 함량기준을 찾는다 (1% 고정이 아님)
+from onboard_check import chem_lookup as cl  # noqa: E402
+check("103 번호 다듬기", cl.norm_cas("CAS No. 64 - 17 - 5") == "64-17-5" and cl.norm_cas("7439‑92‑1") == "7439-92-1" and cl.norm_cas("영업비밀") == "")
+check("103 함량기준 읽기",
+      cl.parse_limits("유독물질 : 인체급성유해성 : 25%, 인체만성유해성 : 0.1%, 생태유해성 : 25% / 제한물질 : 납[Lead; 7439-92-1] 및 이 를0.009% 초과 함유한 혼합물")
+      == [("유독물질", 0.1, "이상"), ("제한물질", 0.009, "초과")]
+      and cl.parse_limits("사고대비물질 : 염화 메틸 및 이를 1% 이상 함유한 혼합물") == [("사고대비물질", 1.0, "이상")] and cl.parse_limits("") == [])
+_x103 = cl.build([["NO", "CAS번호", "영문명", "국문명", "기존", "급성·만성·생태", "사고대비", "제한/금지/허가", "중점", "잔류",
+                   "유해특성분류 및 혼합물 함량기준(%)", "등록대상기존화학물질", "기존물질여부"],
+                  ["1", "11-11-1", "A", "가", "KE-1", "", "", "", "별표-1", "", "유독물질 : 인체만성유해성 : 0.1%", "", "Y"],
+                  ["2", "22-22-2", "B", "", "KE-2", "", "", "", "", "", "", "", "Y"],
+                  ["3", "-", "C", "", "", "", "", "", "", "", "유독물질 : 생태유해성 : 25%", "", "N"],
+                  ["4", "33-33-3", "D", "", "", "", "", "", "", "", "", "", ""]], "시험")
+check("103 목록 변환", _x103["items"] == {"11-11-1": {"n": "가", "k": "Y", "l": [["유독물질", 0.1, "이상"]], "m": ["중점관리물질"]}}
+      and _x103["existing_Y"] == ["22-22-2"] and _x103["skipped_no_cas"] == 1, _x103)
+_i103 = cl.lookup("7646-79-9")
+check("103 실제 목록 조회", _i103 and _i103["existing"] == "Y" and ("유독물질", 0.1, "이상") in _i103["limits"] and cl.lookup("999-99-9") is None
+      and cl.describe(cl.lookup("64-17-5")) == "64-17-5: 기존화학물질" and cl.describe(None) == "", _i103)
+check("103 기준 비교", cl.over_limit(0.5, ("유독물질", 0.1, "이상")) is True and cl.over_limit(0.05, ("유독물질", 0.1, "이상")) is False
+      and cl.over_limit(0.009, ("제한물질", 0.009, "초과")) is False and cl.over_limit(None, ("유독물질", 0.1, "이상")) is None
+      and lb._percent_of("100 ppm") == 0.01 and lb._percent_of("5~10%") == 10 and lb._percent_of("영업비밀") is None)
+_lim103 = ("유독물질", 25.0, "이상")
+check("103 미만과 이하", cl.over_limit(lb._percent_of("25% 미만"), _lim103) is False and cl.over_limit(lb._percent_of("25% 이하"), _lim103) is True
+      and cl.over_limit(lb._percent_of("< 25 %"), _lim103) is False and cl.over_limit(lb._percent_of("≤25%"), _lim103) is True
+      and cl.over_limit(lb._percent_of("<=25%"), _lim103) is True and cl.over_limit(lb._percent_of("10% 이상 25% 미만"), _lim103) is False
+      and cl.over_limit(lb._percent_of("0.009% 이하"), ("제한물질", 0.009, "초과")) is False
+      and cl.over_limit(lb._percent_of("0.1% 미만"), ("유독물질", 0.1, "이상")) is False)
+check("103 서류 질문에 성분 함량", '"components"' in dr.DOC_PROMPT
+      and dr.clean_detail({"kind": "msds", "components": [{"cas": "64-17-5", "percent": "10%"}, {"percent": "x"}, "y"]})["components"] == [{"cas": "64-17-5", "percent": "10%"}])
+
 print()
 print(f"{'실패 ' + str(len(fails)) + '건: ' + ', '.join(fails) if fails else '전부 통과'}")
 sys.exit(1 if fails else 0)
