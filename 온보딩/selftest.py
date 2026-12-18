@@ -468,7 +468,7 @@ check("25 결과표: 이유는 짧은 문장, 근거는 기존 엔진 분류", _
 _f, _rows = rp.build_rows({"1": _res1}, {}, {"1": {"verdict": "APPROVE", "reason": "대상아님"}})
 _f2, _rows2 = rp.build_rows({"1": _res1}, {"1": {"legacy": {"verdict": ["APPROVE", "비대상", "PASS"]}}}, {"1": {"verdict": "APPROVE"}})
 check("25 결과표: 기존 엔진 판정과 일치", _rows2[0]["기존 엔진"] == "APPROVE" and _rows2[0]["기존 일치"] == "O" and _f2[-3:] == ["기존 엔진", "기존 엔진 사유", "기존 일치"], _rows2)
-check("25 결과표: 열 구성과 일치 표시", _f[:7] == ["VIID", "상품명", "새엔진", "판정 이유", "판정 메모", "못 읽은 자료", "대상 근거"] and _rows[0]["일치"] == "X"
+check("25 결과표: 열 구성과 일치 표시", _f[:8] == ["VIID", "상품명", "새엔진", "판정 이유", "근거 문구", "판정 메모", "못 읽은 자료", "대상 근거"] and _rows[0]["일치"] == "X"
       and _rows[0]["TG_ROOT"] == "HOLD", _rows)
 
 # 25-4. 의료기기 품목: 후보 찾기, 세 갈래 판단, 불일치 원인 집계
@@ -1350,6 +1350,127 @@ check("87 화면 부품에 서류 카드와 확대 보기", "function obDocs(" i
 _r88 = ENG.run(CLEAN)
 check("88 판정 결과에 판정 이유가 자동으로 들어감", isinstance(_r88.get("explain"), dict) and "items" in _r88["explain"] and "explain_error" not in _r88, _r88.get("explain_error"))
 check("88 화면 부품이 스스로 붙음", "obAutoInstall" in ex.view_js() and "data-ob-reason" in ex.view_js())
+
+# 89. 서류를 못 읽었을 때 어떤 파일인지와 오류의 핵심 말을 남긴다
+class _CE89(Exception):
+    pass
+check("89 API 오류는 message 값만 뽑음", lb.short_error(_CE89("400 INVALID_ARGUMENT. {'error': {'code': 400, 'message': 'Request contains an invalid argument.', 'status': 'INVALID_ARGUMENT'}}")) == "_CE89 (400 INVALID_ARGUMENT: Request contains an invalid argument.)")
+check("89 서류 실제 형식", lb.doc_kind(b"%PDF-1.4 x", "pdf")[1] is True and lb.doc_kind(b"\xd0\xcf\x11\xe0 x", "pdf")[1] is False and "열 수 없는" in lb.doc_kind(b"PK\x03\x04", "xlsx")[2]
+      and lb.doc_kind(b"", "pdf")[0] == "빈 파일" and lb.doc_kind(b"RIFF0000WEBPxx", "webp")[1] is True)
+
+# 90. 품목표 단어가 걸리면 사진으로 실제 그 물건인지 확인하고, 컴프레션 의류는 의료기기 품목이 아니다
+_h90 = ["MTS(의약품 흡수 유도 피부 자극기)", "인바디(임피던스 체지방 측정기)"]
+check("90 걸린 단어의 모양은 참고로만", len(lb.md_hit_hints(_h90, "컴프레션 MTS1008 디자인 바디를")) == 2
+      and lb.md_hit_hints(_h90, "MTS 롤러와 인바디 체중계") == [] and lb.md_item_hits("컴프레션 반팔 MTS1008"), lb.md_hit_hints(_h90, "컴프레션 MTS1008 디자인 바디를"))
+check("90 사진 확인 답 읽기", lb.parse_md_word_answer('```json\n{"words": {"MTS": "NO"}, "device": "other", "why": "티셔츠"}\n```', _h90)
+      == ({"MTS": "no", "인바디": "unsure"}, "OTHER", "티셔츠") and lb.parse_md_word_answer("모르겠음", _h90) is None
+      and lb.parse_md_word_answer({"words": {"MTS": "아마"}, "device": "?"}, _h90[:1]) == ({"MTS": "unsure"}, None, ""))
+check("90 컴프레션 의류만 품목 아님", lb.not_device_wear("남성용 스포츠 컴프레션 기능성 베이직 반팔 언더레이어") == "컴프레션 의류"
+      and lb.not_device_wear("남성 컴프레션 타이즈") and not lb.not_device_wear("컴프레션 압박스타킹") and not lb.not_device_wear("컴프레션 종아리 슬리브")
+      and not lb.not_device_wear("무릎 보호대 컴프레션 타이즈") and not lb.not_device_wear("여성 니트 가디건") and not lb.not_device_wear("컴프레션 삭스"))
+import tempfile as _tf90
+_L90 = lb.Legacy.__new__(lb.Legacy)
+_L90.md_dir, _L90.allow_api, _calls90 = _tf90.mkdtemp(), True, []
+_L90.md_img_ask = lambda cdn, q: (_calls90.append(cdn), '{"words": {"MTS": "no"}, "device": "OTHER", "why": "반팔 티셔츠"}')[1]
+_s90 = {"images": [{"cdnPath": "a/main.jpg"}], "contents": [{"contentDetails": [{"detailType": "IMAGE", "content": "a/d1.jpg"}]}]}
+_a90 = _L90.md_item_confirm("컴프레션 반팔 MTS1008", "", _h90[:1], _s90, "컴프레션 반팔 MTS1008")
+check("90 대표 이미지로 한 번만 묻고 저장", _a90 == ({"MTS": "no"}, "OTHER", "반팔 티셔츠") and _calls90 == ["a/main.jpg"]
+      and _L90.md_item_confirm("컴프레션 반팔 MTS1008", "", _h90[:1], _s90) == _a90 and len(_calls90) == 1, (_a90, _calls90))
+_L90.md_img_ask = lambda cdn, q: (_ for _ in ()).throw(RuntimeError("x"))
+_L90.allow_api = False
+check("90 물을 수 없으면 None, 실패하면 fail(→보류)", _L90.md_item_confirm("다른 상품 MTS", "", _h90[:1], _s90) is None
+      and setattr(_L90, "allow_api", True) is None and _L90.md_item_confirm("다른 상품 MTS", "", _h90[:1], _s90) == "fail"
+      and _L90.md_item_confirm("다른 상품 MTS", "", _h90[:1], {}) == "fail")
+
+# 91. 압박 양말은 압박스타킹처럼 품목 후보로 보되, 운동용 양말은 의료기기 품목이 아니다
+check("91 압박 양말은 품목 후보", lb.md_item_hits("하지정맥류 압박 양말 2켤레") and lb.md_item_hits("부종 압박양말") and lb.md_item_hits("스포츠양말 두꺼운양말 러닝양말") == [])
+check("91 운동용 양말만 품목 아님", lb.not_device_wear("스포츠양말 두꺼운양말 러닝양말 운동양말") == "운동용 양말"
+      and lb.not_device_wear("컴프레션 러닝 삭스 압박 스포츠 양말", covers=True) == ("운동용 양말", ["압박양말", "압박 양말"])
+      and not lb.not_device_wear("하지정맥류 압박 양말") and not lb.not_device_wear("스포츠 무지외반 교정 양말") and not lb.not_device_wear("여성 수면 양말")
+      and not lb.not_device_wear("스포츠 압박스타킹") and lb.not_device_wear("여성 니트 가디건", covers=True) == ("", []))
+
+# 92. 보완 파일의 새 규칙이 판정 규칙에 빠져 있으면(convert를 다시 안 돌림) 결과마다 알린다
+from onboard_check import engine as _eg92
+import copy as _cp92
+import tempfile as _tf92
+_p92 = os.path.join(_tf92.mkdtemp(), "patch.json")
+with open(_p92, "w", encoding="utf-8") as _f92:
+    json.dump({"x": [{"id": "EXC_NEW_92", "fact": "facts.EXC_NEW_92"}, {"rule_id": "CF-새규칙"}]}, _f92, ensure_ascii=False)
+_new92 = dict(ENG.rules, version="from-cypher", data={"k": ["EXM_EXC_NEW_92", "CF-새규칙"]})
+_old92 = dict(ENG.rules, version="from-cypher")
+check("92 규칙이 최신이면 조용함", _eg92.stale_rules(_new92, _p92) == [] and _eg92.stale_rules(ENG.rules, _p92) == []
+      and "rules_warning" not in ENG.run(CLEAN) and _eg92.stale_rules(_old92, os.path.join(_tf92.mkdtemp(), "none.json")) == [])
+_e92 = Engine(_old92)
+_e92.stale = _eg92.stale_rules(_old92, _p92)
+_r92 = _e92.run(CLEAN)
+check("92 빠진 규칙을 결과마다 알림", _e92.stale == ["CF-새규칙", "EXC_NEW_92"] and "EXC_NEW_92" in _r92.get("rules_warning", "")
+      and _r92["notes"][0] == _r92["rules_warning"] and _r92["final"] == ENG.run(CLEAN)["final"], (_e92.stale, _r92.get("notes")))
+
+# 93. 근거 문구를 엑셀·화면에 읽기 쉽게: 칸 안에서 줄을 나누고, 문구마다 위치·까닭을 붙이고, 문구가 없으면 그 까닭을 적는다
+_t93 = _x81["text"].split("\n")
+check("93 판정 이유 글자(줄 나눔)", _t93[0].startswith("1. [등록불가] 냉장냉동:") and any('근거 "-18도 이하, 냉동 보관" ←' in x and "보관 문구" in x for x in _t93)
+      and any(x.strip() == ex.NO_QUOTE_HOLD for x in _t93) and any(x.strip().startswith("조치 ") for x in _t93), _t93)
+check("93 칠할 문구와 까닭", _x81["mark_info"] == [{"q": "-18도 이하, 냉동 보관", "why": "보관 문구", "type": "냉장냉동", "verdict": "DROP", "where": _l80["where"]}]
+      and _x81["items"][1]["no_quote"] == ex.NO_QUOTE_HOLD and _x81["items"][0]["no_quote"] == "", _x81["mark_info"])
+_p93 = ex.build({"id": "2", "final": "APPROVE", "checks": [{"check": "CF_ROOT", "name": "냉장냉동", "verdict": "APPROVE", "findings": [
+    {"rule_id": "CF-보관OK", "verdict": "APPROVE", "message": "실온/상온 보관방법 확인 → 등록가능"}]}]},
+    {"evidence": {"CF_ROOT": [{"q": "실온 보관", "where": "상세 이미지 1번째", "ctx": "실온 보관", "why": "판정에 쓴 보관 문구", "rules": ["CF-보관"]}]}})
+check("93 통과 근거도 칠한다", _p93["marks"] == [] and [m["verdict"] for m in _p93["mark_info"]] == ["APPROVE"] and "실온 보관" in _p93["text"], _p93)
+check("93 여러 항목은 줄마다", rp._bullets(["가", "나", "가"]) == "• 가\n• 나" and rp._bullets(["가"]) == "가" and rp._bullets([]) == ""
+      and rp._bullets(["가" * 30, "나" * 30, "다" * 30], 70).endswith("… 외 1개"))
+_f93, _rows93 = rp.build_rows({"1": dict(_r81, explain=_x81, notes=["메모 하나", "메모 둘"])})
+check("93 결과표 근거 문구 열", _rows93[0]["근거 문구"].split("\n")[0] == '[냉장냉동] "-18도 이하, 냉동 보관" ← ' + _l80["where"] + " · 보관 문구"
+      and "[공통 검수] " + ex.NO_QUOTE_HOLD in _rows93[0]["근거 문구"] and _rows93[0]["판정 메모"] == "• 메모 하나\n• 메모 둘"
+      and "\n" in _rows93[0]["판정 이유"], _rows93[0])
+_k93 = rp.key_row(1, {"VIID": "1", "새엔진": "DROP", "_explain": _x81})["근거 문구"]
+check("93 핵심 시트 근거 칸", _k93[0][3] == " ← 보관 문구" and _k93[-1][2] == [] and ex.NO_QUOTE_HOLD in _k93[-1][3]
+      and rp._quote_plain(_k93).count("\n") == 2, _k93)
+_js93 = ex.view_js()
+check("93 화면: 칠한 글자에 까닭", all(w in _js93 for w in ("data-ob-why", "mark_info", "data-ob-status", "obNoQuote", "{0,12}")))
+
+# 94. 오인 문구는 단어만이 아니라 그 문장째 보여 주고, 무엇 때문에 걸렸는지 한 줄로 모아 적는다
+_s94 = [("image", "상세 이미지 1번째", "편안한 착용감\n무릎 통증 완화에 도움을 주는 보호대 입니다\n사이즈 안내")]
+_q94 = [dict(ex.locate(w, _s94, line=True), why=y) for w, y in (("보호대", "의료기기 품목표의 단어 (의료기기 품목: 부목)"), ("통증", ex.WHY_MISLEAD), ("완화", ex.WHY_MISLEAD))]
+check("94 문장째 보여 주기", all(q["ctx"] == "무릎 통증 완화에 도움을 주는 보호대 입니다" for q in _q94) and "편안한 착용감" in ex.locate("통증", _s94)["ctx"], _q94)
+_m94 = ex.merged(_q94)
+check("94 같은 문장은 한 줄", len(_m94) == 1 and _m94[0]["qs"] == ["보호대", "통증", "완화"] and len(_m94[0]["whys"]) == 2
+      and ex.quote_line(_m94[0]).startswith('"무릎 통증 완화에 도움을 주는 보호대 입니다" 에서 \'보호대\', \'통증\', \'완화\' ← 상세 이미지 1번째'), _m94)
+check("94 걸린 문구 한 줄", ex.point_of(_q94) == "의료기기 품목표의 단어 (의료기기 품목: 부목): '보호대' + " + ex.WHY_MISLEAD + ": '통증', '완화'", ex.point_of(_q94))
+_x94 = ex.build({"id": "3", "final": "REJECT", "checks": [{"check": "ML_ROOT", "name": "의료기기 오인광고", "verdict": "REJECT", "findings": [
+    {"rule_id": "MD-오인문구증빙", "verdict": "REJECT", "message": "오인 문구 → 증빙 요청"}]}]}, {"evidence": {"ML_ROOT": [dict(q, rules=[]) for q in _q94]}})
+_k94 = rp.key_row(1, {"VIID": "3", "새엔진": "REJECT", "_explain": _x94})
+check("94 엑셀·글자에 걸린 문구", "걸린 문구 " in _x94["text"] and "'통증', '완화'" in _k94["이유"] and len(_k94["근거 문구"]) == 1
+      and _k94["근거 문구"][0][2] == ["보호대", "통증", "완화"] and all(w in ex.view_js() for w in ("obMerge", "it.point")), (_x94["text"], _k94))
+
+# 95. 비식품 보관방법은 가이드 기준(0~30℃ 범위, 냉장·냉동·냉소·냉암, 권장·개봉 후·사용방법, 함께 적힌 경우, 저온보관)으로 본다
+_c95 = {"-5℃ ~ 20℃ 보관": "DROP", "20℃ ~ 40℃ 보관": "DROP", "냉소에 보관": "DROP", "냉암소에 보관": "DROP", "냉장 보관": "DROP",
+        "2~8℃에서 보관": "DROP", "25℃ 이하 보관": "DROP", "35℃ 이상 보관": "DROP",
+        "5℃ ~ 30℃ 보관": "APPROVE", "-10℃ ~ 50℃ 보관": "APPROVE", "실온 보관": "APPROVE", "30℃ 이하 보관": "APPROVE",
+        "5℃ 이상 30℃ 이하 보관": "APPROVE", "개봉 후 냉장보관": "APPROVE", "냉장보관 권장": "APPROVE",
+        "냉동실에 최소 2시간 이상 보관 후 팩에 넣어 사용하세요": "APPROVE",
+        "보관 환경 -10~70℃, 10~80% RH(No Condensation), 50~106kPa": "APPROVE",
+        "냉장보관 또는 실온보관": "CONDITIONAL", "냉암소 또는 서늘한 곳에 보관": "CONDITIONAL",
+        "-5℃ ~ 20℃ 보관 혹은 실온(상온)보관": "CONDITIONAL", "저온창고에서 보관한 상품입니다": "CONDITIONAL"}
+_g95 = {t: (lb.nonfood_storage_line(t) or ("",))[0] for t in _c95}
+check("95 비식품 보관 문장 분류", _g95 == _c95, {t: v for t, v in _g95.items() if v != _c95[t]})
+check("95 보관 문장이 아니면 안 본다", all(lb.nonfood_storage_line(t) is None for t in (
+    "동작 환경 10~40℃", "고온(30℃ 이상)·저온(0℃ 이하)을 피하여 보관", "냉장 보관하지 마세요", "편안하게 쓰는 생활용품"))
+      and lb.nonfood_storage_line("2~8℃", True)[0] == "DROP" and lb.nonfood_storage_line("냉동실에 넣으면 더 재미있게 놀 수 있어요", True)[0] == "APPROVE")
+check("95 온도 표", lb.temp_in_room(5, 30) and lb.temp_in_room(-10, 50) and lb.temp_in_room(0, 30)
+      and not lb.temp_in_room(-5, 20) and not lb.temp_in_room(20, 40))
+_n95 = lb.nonfood_storage(["실온 보관", "냉암소에 보관"])
+check("95 여러 문장은 무거운 쪽", _n95[0] == "DROP" and _n95[1] == "냉암소에 보관" and lb.nonfood_storage(["사이즈 안내"]) is None, _n95)
+check("95 소명이 있으면 조건부가 풀린다",
+      lb.nonfood_storage(["냉장보관 또는 실온보관", "판매상품은 실온보관 가능한 제품입니다"])[0] == "APPROVE"
+      and lb.nonfood_storage(["냉암소 또는 서늘한 곳에 보관", "판매상품은 -10 ~ 40 ℃ 에 보관 가능한 제품입니다."])[0] == "APPROVE"
+      and lb.nonfood_storage(["저온창고에서 보관한 상품입니다"], doc_ok=True)[0] == "APPROVE"
+      and lb.nonfood_storage(["냉장보관 또는 실온보관"])[0] == "CONDITIONAL"
+      and lb.nonfood_storage(["냉장보관", "판매상품은 실온보관 가능한 제품입니다"], doc_ok=True)[0] == "DROP")
+
+# 96. '의료 기기가 아닙니다'처럼 띄어 읽힌 글자도 의료기기가 아니라는 설명으로 본다
+check("96 띄어 읽힌 의료기기 아님", all(lb.NOT_DEVICE_RE.search(t) for t in (
+    "본 제품은 의료 기기가 아닙니다", "본 제품은 의료기기가 아닙니다", "본제품은의료기기가아닙니다", "의료기기 아님"))
+      and not lb.NOT_DEVICE_RE.search("의료기기 1등급 신고 제품") and not lb.NOT_DEVICE_RE.search("의료 서비스가 아닌 운동 프로그램"))
 
 print()
 print(f"{'실패 ' + str(len(fails)) + '건: ' + ', '.join(fails) if fails else '전부 통과'}")

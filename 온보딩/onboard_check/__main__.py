@@ -55,6 +55,9 @@ def _run(a):
             counts[res["final"]] = counts.get(res["final"], 0) + 1
             n += 1
     print(f"{n}건 판정 → {a.out}")
+    if eng.stale:
+        print("경고: 판정 규칙이 오래됨. 새 규칙이 빠진 채 판정했습니다:", ", ".join(eng.stale))
+        print("      convert로 local/rules.json을 다시 만든 뒤 다시 돌리세요.")
     print("최종 판정:", ", ".join(f"{k} {v}" for k, v in sorted(counts.items())))
 
 

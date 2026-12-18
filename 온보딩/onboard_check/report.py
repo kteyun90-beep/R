@@ -30,6 +30,19 @@ def _cut(text, n):
     return text if len(text) <= n else text[: n - 1] + "…"
 
 
+def _bullets(parts, n=0, each=0):
+    """여러 항목을 한 칸에 줄을 나눠 적는다: 하나면 그대로, 둘 이상이면 줄마다 '• '. n: 전체 길이 제한, each: 한 줄 길이 제한."""
+    parts = [_cut(p, each) if each else re.sub(r"\s+", " ", str(p)).strip() for p in dict.fromkeys(parts) if str(p or "").strip()]
+    out = []
+    for p in parts:
+        line = ("• " + p) if len(parts) > 1 else p
+        if n and sum(len(x) + 1 for x in out) + len(line) > n and out:
+            out.append(f"… 외 {len(parts) - len(out)}개")
+            break
+        out.append(line)
+    return "\n".join(out)
+
+
 # '보완 필요'처럼 뭉뚱그린 판정에는 무엇이 빠졌는지 한 줄을 붙인다 (제출된 서류 종류와 빠진 서류).
 # 각 항목: (빠졌을 때 쓸 이름, 이 중 하나만 있으면 됨)
 # 위험물 서류 세트 (가이드 'DG 서류리뷰': 3세트 중 1세트, 번호가 낮을수록 우선)
@@ -101,8 +114,8 @@ def legacy_reasons(product):
 
 # 판정 메모: 왜 그렇게 판단했는지 엔진이 남긴 설명 (예: '상세 한글 230자로 한글 설명이 충분함 → 통과').
 # 결과 파일(results.jsonl)의 'notes', 결과표의 '판정 메모' 열, why 명령에 나온다
-NOTE_KEYS = ("sdp_note", "md_note", "hpg_note", "tf_note", "sc_note", "ml_quote", "storage_alt", "storage_season", "storage_recommend",
-             "storage_ai", "storage_temp", "storage_ignored", "storage_sdp_text", "md_scope", "ml_where", "grain_note", "storage_banner", "banner_note", "cosmetic_label",
+NOTE_KEYS = ("sdp_note", "md_note", "md_dropped", "hpg_note", "tf_note", "sc_note", "ml_quote", "storage_alt", "storage_season", "storage_recommend",
+             "storage_ai", "storage_temp", "storage_nonfood", "storage_lowtemp", "storage_ignored", "storage_sdp_text", "md_scope", "ml_where", "grain_note", "storage_banner", "banner_note", "cosmetic_label",
              "cosmetic_fragrance", "quasi_drug", "dg_name", "dgtg", "sc_origin_ing", "doc_note", "gate_note", "word_note", "md_hint",
              "ghs_where")
 
@@ -145,7 +158,7 @@ def summarize(result, product=None):
                   for c in result.get("checks") or [] if c.get("exempt")]
         on = [c.get("name") for c in result.get("checks") or [] if c.get("verdict") not in ("NA", None)]
         parts = exempt or ["대상 유형 모두 통과: " + ", ".join(on) if on else "대상 유형 없음"]
-    reason = _cut(" / ".join(dict.fromkeys(parts)), MAX_ALL)
+    reason = _bullets(parts, MAX_ALL * 2)
 
     leg = legacy_reasons(product or {})
     basis = []
@@ -155,7 +168,7 @@ def summarize(result, product=None):
         why = leg.get(c.get("check")) or c.get("signals") or []
         if why:
             basis.append(f"{c.get('name')}: {', '.join(dict.fromkeys(str(w) for w in why))}")
-    return reason, _cut(" / ".join(basis), MAX_ALL)
+    return reason, _bullets(basis, MAX_ALL * 2)
 
 
 def load_jsonl(path):
@@ -194,9 +207,10 @@ def build_rows(results, products=None, workers=None):
         wv = str(w.get("verdict") or "").upper()
         notes = r.get("notes") if isinstance(r.get("notes"), list) else product_notes(p)
         row = {"VIID": pid, "상품명": (p.get("text") or {}).get("name", ""), "새엔진": r.get("final", ""),
-               "판정 이유": reason, "판정 메모": _cut(" / ".join(notes), MAX_ALL),
+               "판정 이유": reason, "판정 메모": _bullets(notes, MAX_ALL * 3, 220),
                "못 읽은 자료": _cut(r.get("missing") or missing_sources(p), 300), "대상 근거": basis}
         row["_explain"] = r.get("explain") or ex.build(r, p)  # '검수결과' 시트용. CSV·상세 시트에는 안 나감
+        row["근거 문구"] = quote_text(row["_explain"])
         row.update({cid: by.get(cid, "") for cid in check_ids})
         lv = (p.get("legacy") or {}).get("verdict")
         lverdict, lreason = (str(lv[0]).upper(), _cut(lv[1] if len(lv) > 1 else "", 120)) if isinstance(lv, list) and lv else ("", str(lv or ""))
@@ -205,7 +219,7 @@ def build_rows(results, products=None, workers=None):
                     "기존 엔진": lverdict, "기존 엔진 사유": lreason,
                     "기존 일치": ("O" if wv == lverdict else "X") if wv and lverdict else ""})
         rows.append(row)
-    fields = (["VIID", "상품명", "새엔진", "판정 이유", "판정 메모", "못 읽은 자료", "대상 근거"] + check_ids
+    fields = (["VIID", "상품명", "새엔진", "판정 이유", "근거 문구", "판정 메모", "못 읽은 자료", "대상 근거"] + check_ids
               + ["작업자", "작업자 사유", "일치", "기존 엔진", "기존 엔진 사유", "기존 일치"])
     return fields, rows
 
@@ -271,16 +285,30 @@ KEY_WIDTHS = {"번호": 8, "VIID": 15, "상품명": 34, "판정": 11, "걸린 �
 
 
 def _quote_lines(quotes):
-    """근거 문구들 → [(앞뒤를 포함한 글자, [그 안의 근거 문구], 위치)]. 같은 문장에서 나온 것은 한 줄로 합친다."""
+    """근거 문구들 → [[앞뒤를 포함한 글자, [그 안의 근거 문구], 위치, [왜 근거인지]]]. 같은 문장에서 나온 것은 한 줄로 합친다."""
     out = []
     for q in quotes:
         body = q.get("ctx") or q["q"]
         same = next((o for o in out if o[2] == q["where"] and q["q"] in o[0]), None)
         if same:
             same[1].append(q["q"])
+            if q.get("why") and q["why"] not in same[3]:
+                same[3].append(q["why"])
         else:
-            out.append((body, [q["q"]], q["where"]))
+            out.append([body, [q["q"]], q["where"], [q["why"]] if q.get("why") else []])
     return out
+
+
+def quote_text(x):
+    """판정 이유 → 근거 문구 칸에 넣을 글자 (CSV·상세 시트용): 한 줄에 하나씩 [유형] "문구" ← 위치 · 까닭."""
+    items = x.get("items") or x.get("passed") or []
+    out = []
+    for it in items[:MAX_ITEMS]:
+        qs = it.get("quotes") or []
+        out += [f"[{it['type']}] {ex.quote_line(q)}" for q in ex.merged(qs)]
+        if not qs and x.get("items") and it.get("no_quote"):
+            out.append(f"[{it['type']}] {it['no_quote']}")
+    return "\n".join(dict.fromkeys(out))
 
 
 def key_row(no, row):
@@ -293,13 +321,16 @@ def key_row(no, row):
         n = "①②③④⑤"[i] + " " if many else ""
         same = all(y["verdict"] == items[0]["verdict"] for y in items)
         types.append(n + it["type"] + ("" if same else f" [{ex.VERDICT_KO.get(it['verdict'], '')}]"))
-        reasons.append(n + it["reason"])
+        reasons.append(n + it["reason"] + (f"\n   → {it['point']}" if it.get("point") and x.get("items") else ""))
         if it.get("action"):
             actions[it["action"]] = actions.get(it["action"], "") + n.strip()  # 같은 조치는 '②③ 사람이 직접 확인'으로 묶는다
-        for body, qs, where in _quote_lines(it.get("quotes") or []):
-            quotes.append((n, body, qs))
+        lines = _quote_lines(it.get("quotes") or [])
+        for body, qs, where, whys in lines:
+            quotes.append((n, body, qs, " ← " + ", ".join(whys) if whys else ""))
             wheres.append(n + where)
-        notes += [n + _cut(d, 160) for d in it.get("detail") or []]
+        if not lines and x.get("items") and it.get("no_quote"):
+            quotes.append((n, "", [], "(" + it["no_quote"] + ")"))
+        notes += [n + "· " + _cut(d, 160) for d in it.get("detail") or []]
     if not x.get("items"):  # 승인: 조치 칸은 비우고, 왜 통과했는지만 적는다
         actions = {}
         reasons = reasons or ["검수 대상 유형에 해당하지 않음"]
@@ -333,7 +364,7 @@ def _safe(text):
 
 def _rich(quotes):
     """근거 문구 칸: 판정 이유가 된 글자를 굵은 빨간색으로. 엑셀 도구 판이 낮으면 그냥 글자로."""
-    plain = "\n".join(f'{n}"{_safe(body)}"' for n, body, _ in quotes)
+    plain = _quote_plain(quotes)
     try:
         from openpyxl.cell.rich_text import CellRichText, TextBlock
         from openpyxl.cell.text import InlineFont
@@ -342,7 +373,10 @@ def _rich(quotes):
     if not quotes:
         return ""
     hot, base, parts = InlineFont(b=True, color="C00000", sz=10), InlineFont(sz=10), []
-    for i, (n, body, qs) in enumerate(quotes):
+    for i, (n, body, qs, tail) in enumerate(quotes):
+        if not qs:  # 근거 문구가 없는 항목: 까닭만 회색 글자로
+            parts.append(TextBlock(InlineFont(sz=9, color="808080"), ("\n" if i else "") + n + _safe(tail)))
+            continue
         buf = ("\n" if i else "") + n + '"'
         body = _safe(body)
         rx = re.compile("|".join(re.escape(_safe(q)) for q in sorted(qs, key=len, reverse=True)))
@@ -357,7 +391,13 @@ def _rich(quotes):
             buf, at = "", m.end()
         buf += body[at:] + '"'
         parts.append(TextBlock(base, buf))
+        if tail:
+            parts.append(TextBlock(InlineFont(sz=9, color="808080"), _safe(tail)))
     return CellRichText(*parts)
+
+
+def _quote_plain(quotes):
+    return "\n".join((f'{n}"{_safe(body)}"' if qs else n) + _safe(tail) for n, body, qs, tail in quotes)
 
 
 def _lines_needed(text, width):
@@ -393,7 +433,7 @@ def _key_sheet(ws, rows, openpyxl):
         for i, k in enumerate(fields, 1):
             v = key.get(k, "")
             if k == "근거 문구":
-                need = max(need, _lines_needed("\n".join(f'{n}"{b}"' for n, b, _ in v), KEY_WIDTHS[k]))
+                need = max(need, _lines_needed(_quote_plain(v), KEY_WIDTHS[k]))
                 v = _rich(v)
             elif k != "번호":
                 v = _safe(v)
@@ -464,12 +504,16 @@ def write(path, fields, rows, extra=None):
             color = fill.get(str(cell.value or ""))
             if color:
                 cell.fill = PatternFill("solid", fgColor=color)
-    widths = {"VIID": 14, "상품명": 40, "새엔진": 10, "판정 이유": 70, "대상 근거": 45, "작업자 사유": 30, "기존 엔진 사유": 45}
+    widths = {"VIID": 14, "상품명": 40, "새엔진": 10, "판정 이유": 60, "근거 문구": 60, "판정 메모": 60, "못 읽은 자료": 30,
+              "대상 근거": 45, "작업자 사유": 30, "기존 엔진 사유": 45}
+    wrap = ("상품명", "판정 이유", "근거 문구", "판정 메모", "못 읽은 자료", "대상 근거", "작업자 사유", "기존 엔진 사유")
     for i, k in enumerate(fields, 1):
         ws.column_dimensions[openpyxl.utils.get_column_letter(i)].width = widths.get(k, 11)
-        if k in ("판정 이유", "대상 근거", "작업자 사유", "기존 엔진 사유"):
-            for row in ws.iter_rows(min_row=2, min_col=i, max_col=i):
-                row[0].alignment = Alignment(wrap_text=True, vertical="top")
+        for row in ws.iter_rows(min_row=2, min_col=i, max_col=i):  # 모든 칸을 위쪽에 맞추고, 글이 긴 칸은 칸 안에서 줄을 바꾼다
+            row[0].alignment = Alignment(wrap_text=k in wrap, vertical="top")
+    for no, r in enumerate(rows, 2):  # 줄 높이를 내용에 맞춘다 (자동 높이는 줄을 나눈 칸에서 잘 안 맞음)
+        need = max([1] + [_lines_needed(r.get(k, ""), widths[k]) for k in wrap if k in fields and r.get(k)])
+        ws.row_dimensions[no].height = min(300, 15 * need + 4)
     ws.freeze_panes = "D2"
     ws.auto_filter.ref = ws.dimensions
     for title, lines, xfields, xrows in extra or []:

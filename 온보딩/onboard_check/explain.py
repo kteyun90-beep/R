@@ -21,17 +21,21 @@ VIEW_PATH = os.path.join(HERE, "explain_view.js")
 VERDICT_KO = {"APPROVE": "승인", "REJECT": "반려", "DROP": "등록불가", "HOLD": "보류", "NA": "대상 아님"}
 SEV = {"NA": 0, "APPROVE": 1, "HOLD": 2, "REJECT": 3, "DROP": 4}
 NOT_FOUND = "원문에서 위치를 찾지 못함"
-MAX_QUOTES = 4
+MAX_QUOTES = 6
+WHY_MISLEAD = "질병·증상에 효과가 있는 것처럼 읽히는 말"
+# 근거 문구가 없는 판정에 그 까닭을 적는다 (화면에 노란 표시가 없는 이유)
+NO_QUOTE = "근거 문구 없음: 특정 문구가 아니라 서류·정보가 없거나 맞지 않아 나온 판정"
+NO_QUOTE_HOLD = "근거 문구 없음: 자료를 확인하지 못해 보류한 것"
 
 # 검수 유형 → 그 유형을 설명하는 판정 메모 (legacy의 키)
 NOTE_BY_CHECK = {
     "ALL_ROOT": ("sdp_note",),
-    "ML_ROOT": ("md_note", "ml_where", "md_hint"),
+    "ML_ROOT": ("md_note", "md_dropped", "ml_where", "md_hint"),
     "MD_ROOT": ("md_scope", "md_note"),
     "DG_ROOT": ("dg_name", "cosmetic_fragrance", "cosmetic_label", "quasi_drug", "dgtg", "ghs_where", "dg_doc_first"),
     "TG_ROOT": ("dgtg",),
     "HPG_ROOT": ("hpg_note",),
-    "CF_ROOT": ("storage_ai", "storage_alt", "storage_season", "storage_recommend", "storage_temp", "storage_sdp_text",
+    "CF_ROOT": ("storage_nonfood", "storage_lowtemp", "storage_ai", "storage_alt", "storage_season", "storage_recommend", "storage_temp", "storage_sdp_text",
                 "storage_after_open", "storage_ignored", "grain_note", "storage_banner", "banner_note"),
     "TF_ROOT": ("tf_note",),
     "SC_ROOT": ("sc_note", "sc_origin_ing"),
@@ -54,10 +58,14 @@ def _squash(text):
     return "".join(c[0] for c in chars), pos
 
 
-def locate(quote, sources, only=None):
+LINE_MAX = 110  # 문장째 보여 줄 때의 최대 길이
+
+
+def locate(quote, sources, only=None, line=False):
     """근거 문구를 원문에서 찾는다 → {"q": 원문에 적힌 그대로, "where": 위치, "ctx": 앞뒤 글자} 또는 None.
 
-    sources: [(종류, 위치 이름, 글자)]. 띄어쓰기·문장부호 차이는 무시한다. only: 이 종류의 자료에서만 찾는다."""
+    sources: [(종류, 위치 이름, 글자)]. 띄어쓰기·문장부호 차이는 무시한다. only: 이 종류의 자료에서만 찾는다.
+    line: 앞뒤 20자 대신 그 문구가 든 줄(문장)을 통째로 보여 준다 (단어 하나만으로는 무슨 말인지 알 수 없는 오인 문구용)."""
     key = _squash(str(quote or ""))[0]
     if len(key) < 2:
         return None
@@ -77,7 +85,14 @@ def locate(quote, sources, only=None):
         lo, hi = max(0, a - 20), min(len(text), b + 20)
         lo = max(lo, text.rfind("\n\n", 0, a) + 2 if "\n\n" in text[:a] else 0)  # 다른 칸의 글자가 이어져 보이지 않게
         hi = min(hi, text.find("\n\n", b) if "\n\n" in text[b:] else hi)
-        ctx = ("…" if lo else "") + re.sub(r"\s+", " ", text[lo:hi]).strip() + ("…" if hi < len(text) else "")
+        if line:  # 그 줄 전체. 너무 길면 문구 앞뒤로 자른다
+            l0, l1 = text.rfind("\n", 0, a) + 1, (text.find("\n", b) if "\n" in text[b:] else len(text))
+            if l1 - l0 > LINE_MAX:
+                l0, l1 = max(l0, a - LINE_MAX // 2), min(l1, b + LINE_MAX // 2)
+            lo, hi = l0, l1
+        cut_l = lo and not (line and text[lo - 1] == "\n")
+        cut_r = hi < len(text) and not (line and text[hi] == "\n")
+        ctx = ("…" if cut_l else "") + re.sub(r"\s+", " ", text[lo:hi]).strip() + ("…" if cut_r else "")
         return {"q": re.sub(r"\s+", " ", text[a:b]), "where": label, "ctx": ctx, "src": kind}
     return None
 
@@ -118,9 +133,9 @@ def collect(env, out):
     leg = out.get("legacy") or {}
     ev = {}
 
-    def add(check, quote, why, rules=(), only=None, must=True):
+    def add(check, quote, why, rules=(), only=None, must=True, line=False):
         quote = str(quote or "").strip()
-        hit = locate(quote, src, only)
+        hit = locate(quote, src, only, line)
         if not hit:
             if must or len(quote) < 2:
                 return
@@ -128,6 +143,14 @@ def collect(env, out):
         rows = ev.setdefault(check, [])
         if not any(r["q"] == hit["q"] and r["rules"] == list(rules) for r in rows):
             rows.append(dict(hit, why=why, rules=list(rules)))
+
+    # 상품명의 입점취소 표시
+    m = lb.CANCEL_RE.search(str(env.get("name") or ""))
+    add("ALL_ROOT", m.group(0) if m else "", "입점취소 표시", ("ALL-입점취소",), ("name",))
+    # 의료기기 품목표에 걸린 단어 (사진 확인으로 빠진 단어는 넣지 않는다)
+    for h in (leg.get("md_item") or {}).get("hits") or []:
+        device = str(h).split("(", 1)[1].rstrip(")").strip("() ") if "(" in str(h) else ""
+        add("ML_ROOT", lb.md_hit_word(h), "의료기기 품목표의 단어" + (f" (의료기기 품목: {device})" if device else ""), line=True)
 
     # 정보부족: 외국어 설명 문장
     if str(leg.get("sdp_note") or "").startswith("정보부족"):
@@ -139,19 +162,28 @@ def collect(env, out):
     for kind, label, body in src:
         if kind in ("name", "image", "page", "notice"):
             for w in lb.md_mislead_words(body, extra=extra):
-                hit = locate(w, [(kind, label, body)])
+                hit = locate(w, [(kind, label, body)], line=True)
                 if hit and not any(r["q"] == hit["q"] for r in ev.get("ML_ROOT", [])):
-                    ev.setdefault("ML_ROOT", []).append(dict(hit, why="의료 효능으로 읽히는 문구", rules=[]))
+                    ev.setdefault("ML_ROOT", []).append(dict(hit, why=WHY_MISLEAD, rules=[]))
     for c in env.get("categories") or []:
         why = str(c[1]) if len(c) > 1 else ""
         if c[0] == "_md_misleading" and why.startswith(("vision_오인광고:", "sdp_오인광고:")):
-            add("ML_ROOT", why.split(":", 1)[1], "AI가 효능 문구로 본 문장")
+            add("ML_ROOT", why.split(":", 1)[1], "AI가 효능 문구로 본 문장", line=True)
         elif c[0] == "_가변정보" and why.startswith("grain_date:"):
             add("CF_ROOT", why.split(":", 1)[1], "도정일자·포장일자 노출", ("CF-가변정보",))
     full = " ".join(b for _, _, b in src)
     for check in ("ML_ROOT", "MD_ROOT"):
         lic = lb.find_license(full) or (lb.LICENSE_PHRASE_RE.search(full) or [""])[0]
-        add(check, lic, "의료기기 허가·신고번호 문구", ("MD-허가", "MD-고시변경", "MD-대상", "MD-확인"))
+        add(check, lic, "의료기기 허가·신고번호 문구", ("MD-허가", "MD-고시변경", "MD-대상", "MD-확인", "EXC_MD_NOTICE"))
+    # 의약외품 표시, '의료기기 아님' 소명
+    scope = str(leg.get("md_scope") or "")
+    if "의약외품" in scope or leg.get("quasi_drug"):
+        for check in (("ML_ROOT", "MD_ROOT") if "의약외품" in scope else ()) + (("DG_ROOT", "TG_ROOT") if leg.get("quasi_drug") else ()):
+            add(check, "의약외품", "의약외품 표시", only=("image", "notice", "doc", "page"))
+    if "소명" in scope:
+        m = lb.NOT_DEVICE_RE.search(full)
+        for check in ("ML_ROOT", "MD_ROOT"):
+            add(check, m.group(0) if m else "", "의료기기가 아니라는 설명")
     # 의료기기
     add("MD_ROOT", lb.always_device(env.get("name") or ""), "그 자체가 의료기기인 품목", only=("name",))
     if (out.get("facts") or {}).get("label_medical") in ("의료기기 표시 있음", "도안 라벨만"):
@@ -221,6 +253,19 @@ def collect(env, out):
             if h:
                 ev.setdefault("SC_ROOT", []).append(dict(h, why=f"원산지 표기 ({bad})" if bad else "원산지 표기",
                                                          rules=["SC-제재국가"] if bad else ["SC-비", "SC-대상"]))
+    # 판정 메모에 따옴표로 적힌 문구('…')도 원문에서 찾아 근거로 붙인다. 원문에 그대로 있는 것만 (없으면 붙이지 않는다)
+    for check, keys in NOTE_BY_CHECK.items():
+        for k in keys:
+            v = leg.get(k)
+            for note in (v if isinstance(v, list) else [v]):
+                for q in re.findall(r"'([^']{2,40})'", str(note or "")):
+                    if not any(q in r["q"] or r["q"] in q for r in ev.get(check, [])):
+                        add(check, q, "판정 메모에 나온 문구")
+    # 구성품 확인 요청: 이유 문장에 적힌 구성품 단어
+    for check, why in (out.get("holds") or {}).items():
+        for q in re.findall(r"'([^']{2,30})'", str(why or "")):
+            if q != "세트":
+                add(check, q, "구성품 설명의 단어", ("WATCH:",))
     ev["_seen"] = {"image": sum(k == "image" for k, _, _ in src), "doc": sum(k == "doc" for k, _, _ in src),
                    "notice": sum(k == "notice" for k, _, _ in src), "page": any(k == "page" and b.strip() for k, _, b in src)}
     return ev
@@ -309,13 +354,15 @@ def _item(check, f, product, ev):
     quotes.sort(key=lambda q: not q.get("rules"))  # 그 규칙에 딱 맞는 근거부터
     quotes = [q for q in quotes if not any(q is not o and q["q"] in o["q"] and q["q"] != o["q"] and q["where"] == o["where"] for o in quotes)]
     if verdict == "HOLD" and m:
-        quotes = []  # 값을 못 구해 보류된 것이라 근거로 보일 문구가 없음
+        quotes = [q for q in quotes if not q.get("rules")]  # 값을 못 구해 보류된 것: 이 유형을 보게 만든 문구만 보여 준다
     if not quotes and text.get("못찾음") and ev.get("_seen"):
         detail.append(f"{text['못찾음']} (확인한 자료: {_searched(ev)})")
     if quotes:
         detail = [d for d in detail if not d.startswith("오인 문구:")]  # 근거 문구에 같은 내용이 나온다
-    return {"check": cid, "type": name, "verdict": verdict, "rule": rid, "reason": reason, "detail": detail,
-            "quotes": [{k: q.get(k, "") for k in ("q", "where", "ctx", "why", "src")} for q in quotes[:MAX_QUOTES]], "action": action}
+    quotes = quotes[:MAX_QUOTES]
+    return {"check": cid, "type": name, "verdict": verdict, "rule": rid, "reason": reason, "detail": detail, "point": point_of(quotes),
+            "quotes": [{k: q.get(k, "") for k in ("q", "where", "ctx", "why", "src")} for q in quotes], "action": action,
+            "no_quote": "" if quotes else NO_QUOTE_HOLD if verdict == "HOLD" else NO_QUOTE}
 
 
 def build(result, product=None):
@@ -337,13 +384,81 @@ def build(result, product=None):
     items.sort(key=lambda x: -SEV.get(x["verdict"], 0))
     final = result.get("final", "")
     marks = list(dict.fromkeys(q["q"] for x in items for q in x["quotes"] if q["where"] != NOT_FOUND))
-    return {"verdict": final, "verdict_ko": VERDICT_KO.get(final, final), "items": items, "passed": passed, "marks": marks}
+    # 화면에서 칠할 문구와 그 까닭: 걸린 이유의 문구 먼저, 그다음 통과 근거. 같은 문구는 먼저 나온 것 하나만
+    info, seen = [], set()
+    for x in items + passed:
+        for q in x["quotes"]:
+            if q["where"] != NOT_FOUND and q["q"] not in seen:
+                seen.add(q["q"])
+                info.append({"q": q["q"], "why": q.get("why", ""), "type": x["type"], "verdict": x["verdict"], "where": q["where"]})
+    out = {"verdict": final, "verdict_ko": VERDICT_KO.get(final, final), "items": items, "passed": passed, "marks": marks, "mark_info": info}
+    out["text"] = plain_text(out)
+    return out
+
+
+def point_of(quotes):
+    """무엇 때문에 걸렸는지 한 줄: 까닭별로 걸린 문구를 모아 적는다.
+    예: 의료기기 품목표의 단어 (의료기기 품목: 부목): '보호대' + 질병·증상에 효과가 있는 것처럼 읽히는 말: '통증', '완화'"""
+    by = {}
+    for q in quotes:
+        if q.get("where") != NOT_FOUND or q.get("why"):
+            by.setdefault(q.get("why") or "근거 문구", []).append(q["q"])
+    return " + ".join(f"{why}: " + ", ".join(f"'{w}'" for w in dict.fromkeys(ws)) for why, ws in by.items())
+
+
+def merged(quotes):
+    """같은 자리의 같은 문장에서 나온 근거를 한 줄로 묶는다 → [{"ctx", "where", "qs": [문구], "whys": [까닭]}]."""
+    out = []
+    for q in quotes or []:
+        body = q.get("ctx") or q.get("q", "")
+        same = next((o for o in out if o["where"] == q.get("where") and (o["ctx"] == body or q["q"] in o["ctx"] and len(body) <= len(o["ctx"]))), None)
+        if same:
+            same["qs"] += [q["q"]] if q["q"] not in same["qs"] else []
+            same["whys"] += [q["why"]] if q.get("why") and q["why"] not in same["whys"] else []
+        else:
+            out.append({"ctx": body, "where": q.get("where", ""), "qs": [q["q"]], "whys": [q["why"]] if q.get("why") else []})
+    return out
+
+
+def quote_line(q):
+    """근거 문구 한 줄. 문장 안의 단어가 근거면: "문장" 에서 '단어', '단어' ← 위치 · 까닭. 문구 자체가 근거면: "문구" ← 위치 · 까닭."""
+    qs = q.get("qs") or [q.get("q", "")]
+    ctx = q.get("ctx") or qs[0]
+    tail = " · ".join(x for x in [q.get("where")] + list(q.get("whys") or ([q["why"]] if q.get("why") else [])) if x)
+    whole = len(qs) == 1 and len(qs[0]) >= 0.6 * len(ctx.strip("…"))  # 문구가 문장의 대부분이면 문구만 적는다
+    head = f'"{qs[0]}"' if whole else f'"{ctx}" 에서 ' + ", ".join(f"'{w}'" for w in qs)
+    return head + (f" ← {tail}" if tail else "")
+
+
+def plain_text(x, passed=None):
+    """판정 이유를 줄을 나눈 글자로 (엑셀 칸·메신저·기록에 그대로 붙여 넣는 용도).
+
+    passed: 통과한 유형의 이유도 넣을지 (기본: 걸린 항목이 없을 때만)."""
+    items = x.get("items") or []
+    rows = items or (x.get("passed") or [])
+    if passed and items:
+        rows = items + (x.get("passed") or [])
+    out = []
+    for i, it in enumerate(rows, 1):
+        head = f"{i}. " if len(rows) > 1 else ""
+        out.append(f"{head}[{VERDICT_KO.get(it['verdict'], it['verdict'])}] {it['type']}: {it['reason']}")
+        if it.get("point"):
+            out.append(f"   걸린 문구 {it['point']}")
+        out += [f"   근거 {quote_line(q)}" for q in merged(it.get("quotes"))]
+        if not it.get("quotes") and it.get("no_quote") and it["verdict"] != "APPROVE":
+            out.append(f"   {it['no_quote']}")
+        if it.get("action") and it["verdict"] != "APPROVE":
+            out.append(f"   조치 {it['action']}")
+        out += [f"   참고 {d}" for d in it.get("detail") or []]
+    return "\n".join(out) if out else "검수 대상 유형에 해당하지 않음"
 
 
 def attach(result, product):
     """결과에 판정 메모·못 읽은 자료·판정 이유를 채운다 (화면과 엑셀이 같은 내용을 쓰게)."""
     from . import report as rp
     result["notes"] = rp.product_notes(product)
+    if result.get("rules_warning") and isinstance(result["notes"], list):
+        result["notes"].insert(0, result["rules_warning"])
     result["missing"] = rp.missing_sources(product)
     result["explain"] = build(result, product)
     # 구비서류 원본·읽은 글자 (화면용). 저장소 경로는 화면에 넘기지 않는다

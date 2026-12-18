@@ -16,7 +16,8 @@ function obEsc(s) {
 
 // 띄어쓰기·쉼표·줄바꿈이 달라도 찾도록, 글자와 숫자 사이의 기호를 건너뛰는 정규식을 만든다
 function obRegex(marks) {
-  const gap = "[^\\p{L}\\p{N}]{0,4}";
+  // 화면이 이미지 글자를 목록·JSON 모양으로 보여 주면 줄 사이에 따옴표·쉼표·줄바꿈·들여쓰기가 낀다 → 넉넉히 건너뛴다
+  const gap = "[^\\p{L}\\p{N}]{0,12}";
   const parts = [...new Set(marks || [])].sort((a, b) => b.length - a.length).map(m => {
     const chars = [...String(m)].filter(c => /[\p{L}\p{N}]/u.test(c));
     if (chars.length < 2) return "";
@@ -25,7 +26,21 @@ function obRegex(marks) {
   return parts.length ? new RegExp(parts.join("|"), "giu") : null;
 }
 
-function obMarksOf(result) { return ((result || {}).explain || {}).marks || []; }
+function obMarksOf(result) {
+  const x = (result || {}).explain || {};
+  return x.mark_info && x.mark_info.length ? x.mark_info.map(m => m.q) : (x.marks || []);
+}
+
+// 칠한 글자가 어느 근거 문구인지 찾는다 (글자·숫자만 놓고 비교)
+function obKey(s) { return [...String(s ?? "")].filter(c => /[\p{L}\p{N}]/u.test(c)).join("").toLowerCase(); }
+function obInfoOf(result) {
+  const map = new Map();
+  for (const m of ((result || {}).explain || {}).mark_info || []) if (!map.has(obKey(m.q))) map.set(obKey(m.q), m);
+  return map;
+}
+// 통과 근거는 연두색, 걸린 이유는 노란색
+const OB_MARK_OK = "background:#d9f2d0;padding:0 2px;border-radius:2px";
+function obWhy(m) { return m ? [m.type, m.why].filter(Boolean).join(" · ") : ""; }
 
 function obPaint(text, marks) {
   const s = String(text ?? ""), rx = obRegex(marks);
@@ -46,9 +61,28 @@ function obHas(text, result) {
 }
 
 function obQuote(q) {
+  const qs = q.qs || [q.q], whys = q.whys || (q.why ? [q.why] : []);
   return `<div style="margin:3px 0"><span style="color:#64748b">${obEsc(q.where)}</span>`
-    + (q.why ? ` <span style="color:#94a3b8">(${obEsc(q.why)})</span>` : "")
-    + `<br>“${obPaint(q.ctx || q.q, [q.q])}”</div>`;
+    + (whys.length ? ` <span style="color:#94a3b8">(${obEsc(whys.join(", "))})</span>` : "")
+    + `<br>“${obPaint(q.ctx || q.q, qs)}”</div>`;
+}
+
+// 같은 자리의 같은 문장에서 나온 근거는 한 줄로 묶어, 그 문장 안의 단어를 모두 칠한다
+function obMerge(quotes) {
+  const out = [];
+  for (const q of quotes || []) {
+    const body = q.ctx || q.q;
+    const same = out.find(o => o.where === q.where && (o.ctx === body || (o.ctx.includes(q.q) && body.length <= o.ctx.length)));
+    if (same) {
+      if (!same.qs.includes(q.q)) same.qs.push(q.q);
+      if (q.why && !same.whys.includes(q.why)) same.whys.push(q.why);
+    } else out.push({ctx: body, where: q.where, q: q.q, qs: [q.q], whys: q.why ? [q.why] : []});
+  }
+  return out;
+}
+
+function obNoQuote(it) {
+  return it.no_quote && it.verdict !== "APPROVE" ? `<span style="color:#94a3b8">${obEsc(it.no_quote)}</span>` : "";
 }
 
 function obFound(result, place) {
@@ -63,7 +97,8 @@ function obItem(it, ok) {
   const color = OB_COLOR[it.verdict] || "#64748b";
   return `<div style="border-left:4px solid ${color};padding:2px 0 2px 10px;margin:.6rem 0">
     <div style="font-weight:700"><span style="color:${color}">${OB_KO[it.verdict] || obEsc(it.verdict)}</span> · ${obEsc(it.type)}</div>
-    <table>${row("이유", obEsc(it.reason))}${row("근거 문구", (it.quotes || []).map(obQuote).join(""))}
+    <table>${row("이유", obEsc(it.reason))}${row("걸린 문구", it.point ? `<b style="color:${ok ? "#3f6212" : "#b91c1c"}">${obEsc(it.point)}</b>` : "")}
+    ${row("근거 문구", obMerge(it.quotes).map(obQuote).join("") || obNoQuote(it))}
     ${ok ? "" : row("필요한 조치", `<b>${obEsc(it.action)}</b>`)}${row("참고", (it.detail || []).map(d => `<div style="color:#64748b">${obEsc(d)}</div>`).join(""))}</table></div>`;
 }
 
@@ -317,6 +352,37 @@ function obDocs(result, urlOf) {
     const top = document.querySelector("main,#result,#content,.container") || document.body;
     return {el: top, where: "first"};
   }
+  function style() {   // 칠한 글자 뒤에 까닭을 작은 글자로 붙인다 (글자 자체는 바꾸지 않아 복사·지우기에 영향 없음)
+    if (document.getElementById("ob-mark-style")) return;
+    const st = document.createElement("style");
+    st.id = "ob-mark-style";
+    st.textContent = `mark[data-ob-why]::after{content:" ← " attr(data-ob-why);font-size:.82em;font-weight:600;font-family:sans-serif;color:#b45309;`
+      + `background:#fff7ed;border:1px solid #fed7aa;border-radius:3px;padding:0 3px;margin:0 2px;white-space:normal}`
+      + `mark[data-ob-ok][data-ob-why]::after{color:#3f6212;background:#f7fee7;border-color:#d9f99d}`
+      + `[data-ob-status]{font-size:.8rem;color:#64748b;margin-top:.5rem;border-top:1px dashed #cbd5e1;padding-top:.35rem}`;
+    document.head.appendChild(st);
+  }
+  function status(card, result, found) {   // 카드 아래에: 화면에 몇 곳을 칠했는지, 못 칠했으면 왜인지
+    if (!card) return;
+    let box = card.querySelector("[data-ob-status]");
+    if (!box) { box = document.createElement("div"); box.setAttribute("data-ob-status", ""); card.appendChild(box); }
+    const x = (result || {}).explain || {}, info = x.mark_info || [];
+    let text;
+    if (!info.length) {
+      text = (x.items || []).length
+        ? "화면에 색칠한 글자가 없습니다: 이 판정은 특정 문구가 아니라 서류·정보가 없거나 확인하지 못해 나온 것입니다."
+        : "화면에 색칠한 글자가 없습니다: 걸린 문구가 없습니다.";
+    } else {
+      const miss = info.filter(m => !found.has(obKey(m.q)));
+      const n = [...found.values()].reduce((a, b) => a + b, 0);
+      text = `화면에 색칠한 곳 ${n}곳 (노랑: 걸린 이유, 연두: 통과 근거. 색칠한 글자 뒤의 작은 글자가 까닭)`;
+      if (miss.length) {
+        text += ` · 화면 글자에서 찾지 못한 근거 ${miss.length}개: ` + miss.slice(0, 4).map(m => `“${m.q}” (${m.where})`).join(", ")
+          + " → 이 화면이 그 자료의 글자를 보여 주지 않거나 접혀 있음. 위 '근거 문구'의 위치를 보세요.";
+      }
+    }
+    if (box.textContent !== text) box.textContent = text;
+  }
   function unpaint() {
     for (const m of document.querySelectorAll("mark[data-ob-auto]")) {
       const p = m.parentNode;
@@ -325,11 +391,16 @@ function obDocs(result, urlOf) {
       p.normalize();
     }
   }
-  function paint(rx) {
+  function paint(rx, info, found) {
+    info = info || new Map();
     const skip = "script,style,textarea,input,select,option,mark,[data-ob-reason],#ob-zoom,[contenteditable]";
+    for (const m of document.querySelectorAll("mark[data-ob-auto]")) {   // 이미 칠한 곳도 센다
+      const k = m.getAttribute("data-ob-key") || "";
+      if (found) found.set(k, (found.get(k) || 0) + 1);
+    }
     const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, {
       acceptNode: n => (n.nodeValue.length < 2 || !n.parentElement || n.parentElement.closest(skip)) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT});
-    const nodes = [];
+    const nodes = [], labeled = new Set();
     for (let n = walker.nextNode(); n; n = walker.nextNode()) nodes.push(n);
     for (const n of nodes) {
       const s = n.nodeValue;
@@ -342,7 +413,18 @@ function obDocs(result, urlOf) {
         if (m.index > at) frag.appendChild(document.createTextNode(s.slice(at, m.index)));
         const mk = document.createElement("mark");
         mk.setAttribute("data-ob-auto", "");
-        mk.setAttribute("style", OB_MARK);
+        const key = obKey(m[0]), it = info.get(key), why = obWhy(it);
+        mk.setAttribute("data-ob-key", key);
+        mk.setAttribute("style", it && it.verdict === "APPROVE" ? OB_MARK_OK : OB_MARK);
+        if (it && it.verdict === "APPROVE") mk.setAttribute("data-ob-ok", "");
+        if (why) {
+          mk.title = why + (it.where ? " (" + it.where + ")" : "");
+          if (!document.querySelector(`mark[data-ob-why][data-ob-key="${CSS.escape(key)}"]`) && !labeled.has(key)) {
+            mk.setAttribute("data-ob-why", why);   // 까닭 글자는 문구마다 처음 한 곳에만. 나머지는 마우스를 올리면 보인다
+            labeled.add(key);
+          }
+        }
+        if (found) found.set(key, (found.get(key) || 0) + 1);
         mk.textContent = m[0];
         frag.appendChild(mk);
         at = m.index + m[0].length;
@@ -380,7 +462,10 @@ function obDocs(result, urlOf) {
       const rx = obRegex(obMarksOf(cur));
       if (document.querySelector("mark[data-ob-auto]") && document.body.__obPainted !== cur) unpaint();
       document.body.__obPainted = cur;
-      if (rx) paint(rx);
+      const found = new Map();
+      style();
+      if (rx) paint(rx, obInfoOf(cur), found);
+      status(document.querySelector("[data-ob-reason][data-ob-auto]"), cur, found);
     } catch (e) {
       console.warn("판정 이유 자동 표시 실패:", e);
     } finally {

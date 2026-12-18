@@ -577,6 +577,12 @@ MON = _Monitor()
 def short_error(e):
     """예외를 결과표에 적을 짧은 말로: 종류 + 앞부분 (주소·긴 식별자는 지움)."""
     msg = re.sub(r"https?://\S+|projects/\S+|[A-Za-z0-9_-]{30,}", "…", str(e or ""))
+    # API 오류는 앞부분이 다 같은 틀이라 잘리면 원인이 안 보인다 → 상태와 message 값만 뽑는다
+    inner = re.search(r"['\"]message['\"]:\s*['\"](.+?)['\"]\s*[,}]", msg)
+    if inner:
+        head = re.match(r"\s*(\d{3}\s+[A-Z_]+)", msg)
+        msg = (head.group(1) + ": " if head else "") + inner.group(1)
+        return f"{type(e).__name__} ({' '.join(msg.split())[:150]})"
     msg = " ".join(msg.split())[:70]
     return f"{type(e).__name__}" + (f" ({msg})" if msg else "")
 
@@ -711,6 +717,84 @@ MD_ITEM_PROMPT = """상품이 '의료기기 품목'에 해당하는지 판단하
 - UNSURE: 위 정보만으로 어느 쪽인지 알 수 없다.
 
 MEDICAL, OTHER, UNSURE 중 하나만 답하세요."""
+
+
+# 품목표 단어가 걸린 상품을 사진으로 확인하는 질문 (수정 108).
+# 글자만으로는 'MTS1008'의 MTS가 모델 번호인지 마이크로니들인지, '디자인 바디'의 '인바디'가 체지방 측정기인지 알 수 없다.
+MD_WORD_PROMPT = """상품 사진과 상품명을 보고 두 가지를 판단하세요.
+
+상품명: {name}
+상품 정보: {text}
+걸린 단어 → 의료기기 품목: {items}
+참고: {hints}
+
+1. words: 걸린 단어마다, 그 단어가 이 상품의 종류를 가리키는 말인지.
+- yes: 사진의 상품이 실제로 그 단어가 뜻하는 물건이다. 의료용인지 일반용인지는 따지지 않는다.
+  예: 'MTS' → 피부에 굴리거나 찍는 마이크로니들 롤러·스탬프, '인바디' → 체지방을 재는 체중계·측정기, '보호대' → 무릎·손목 보호대
+- no: 그 단어는 모델 번호·상표·다른 말의 일부이거나, 사진의 상품이 그 물건이 아니다.
+  예: 모델명이 'MTS1008'인 티셔츠, '디자인 바디'에 들어 있는 '인바디'
+- unsure: 사진과 이름만으로는 알 수 없다. 사진에 상품이 안 보이면 unsure.
+
+2. device: 이 상품이 의료기기 품목에 해당하는지.
+- MEDICAL: 질병·부상의 진단, 치료, 경감, 처치, 교정이나 신체 기능 보조에 쓰는 물건이다.
+- OTHER: 용도가 다르다 (운동·스포츠용 일반 보호대, 의류, 패션·지압 양말, 미용 기기, 장난감 등).
+- UNSURE: 알 수 없다.
+
+JSON만 답하세요: {{"words": {{"단어": "yes|no|unsure"}}, "device": "MEDICAL|OTHER|UNSURE", "why": "근거 한 문장"}}"""
+
+
+def md_hit_word(hit):
+    """'MTS(의약품 흡수 유도 피부 자극기)' → 'MTS'."""
+    return str(hit).split("(", 1)[0].strip()
+
+
+def md_hit_hints(hits, blob):
+    """걸린 단어가 글자에 어떻게 들어 있는지 (판정에는 쓰지 않고 질문과 메모에만 쓴다)."""
+    blob, out = str(blob or ""), []
+    for h in hits or []:
+        w = md_hit_word(h)
+        if not w:
+            continue
+        if w not in blob:
+            out.append(f"'{w}'는 띄어쓰기를 지워야 일치함 (다른 말이 붙은 것일 수 있음)")
+        elif re.fullmatch(r"[A-Za-z0-9]+", w) and not re.search(rf"(?<![A-Za-z0-9]){re.escape(w)}(?![A-Za-z0-9])", blob):
+            out.append(f"'{w}'의 앞뒤에 영문·숫자가 붙어 있음 (모델 번호일 수 있음)")
+    return out
+
+
+def parse_md_word_answer(raw, hits):
+    """이미지 확인 답 → ({단어: yes|no|unsure}, MEDICAL|OTHER|UNSURE|None, 근거). 형식이 틀리면 None."""
+    d = _parse_vision({"result": raw or ""}) if not isinstance(raw, dict) else raw
+    if not isinstance(d, dict) or not isinstance(d.get("words"), dict):
+        return None
+    got = {str(k).strip(): str(v).strip().lower() for k, v in d["words"].items()}
+    words = {}
+    for h in hits or []:
+        w = md_hit_word(h)
+        v = got.get(w)
+        if v is None:  # 단어를 조금 다르게 적어 준 경우
+            v = next((x for k, x in got.items() if k and (k in w or w in k)), "unsure")
+        words[w] = v if v in ("yes", "no", "unsure") else "unsure"
+    return words, parse_md_answer(d.get("device")), str(d.get("why") or "")[:80]
+
+
+def not_device_wear(name, path=None, covers=False):
+    """상품명이 '의료기기 품목이 아닌 것' 목록(패치 파일 md_items.not_device)에 해당하면 그 묶음 이름.
+    covers=True면 (묶음 이름, 그 묶음이 품목표에서 빼는 단어들)."""
+    try:
+        with open(path or OOS_PATH, encoding="utf-8") as f:
+            groups = json.load(f).get("md_items", {}).get("not_device", []) or []
+    except (OSError, ValueError):
+        groups = []
+    name = str(name or "")
+    for g in groups:
+        if not isinstance(g, dict):
+            continue
+        if any(w in name for w in g.get("words") or []) and (not g.get("need") or any(w in name for w in g["need"])) \
+                and not any(w in name for w in g.get("unless") or []):
+            grp = str(g.get("group") or "의료기기 품목 아님")
+            return (grp, list(g.get("covers") or [])) if covers else grp
+    return ("", []) if covers else ""
 
 
 def load_md_items(path=None, patch_path=None):
@@ -1071,7 +1155,7 @@ def korean_dominant(hangul, phrases):
 FOREIGN_RE = re.compile(r"[A-Za-z]{2,}(?:[^A-Za-z]*[A-Za-z]){6,}|[\u3040-\u30ff\u4e00-\u9fff](?:[^\u3040-\u30ff\u4e00-\u9fff]*[\u3040-\u30ff\u4e00-\u9fff]){3,}")
 # '의료기기가 아니다/아닙니다/아님/아닌', '의료용이 아닌' 등 의료기기 아님 소명 표현
 NOT_DEVICE_RE = re.compile(
-    r"(체외진단)?의료(기기|용품|용)\s*(로|으로)?\s*(허가|인증|신고|등록)?\s*(를|을)?\s*(받은|받지|된|되지)?\s*(제품|상품)?\s*(이|가|은|는)?\s*(절대\s*)?(아니|아님|아닌|아닙|아니에요|아니예요|않)"
+    r"(체외진단)?의료\s*(기기|용품|용)\s*(로|으로)?\s*(허가|인증|신고|등록)?\s*(를|을)?\s*(받은|받지|된|되지)?\s*(제품|상품)?\s*(이|가|은|는)?\s*(절대\s*)?(아니|아님|아닌|아닙|아니에요|아니예요|않)"
     r"|(본\s*)?(제품|상품)\s*(은|는)\s*공산품"
     r"|(질병|치료|의료|의학)[^.\n]{0,12}(목적|용도)[^.\n]{0,6}(이|가|으로|로)?\s*(사용하지|하지|만들어지지)?\s*(아니|아닌|아닙|않)"
     r"|의학적\s*(효능|효과)[^.\n]{0,15}(않|없)")
@@ -1270,6 +1354,100 @@ def storage_temp_rule(text, is_food=True):
     return ""
 
 
+# ---- 비식품 보관방법 (가이드 'Non-Food 등록불가 / 등록가능 / 조건부', 'Food, Non-Food 저온보관') ----
+# 등록불가: 0~30℃를 벗어나는 온도(-5~20℃, 20~40℃), '냉장·냉동·냉소·냉암' 단어
+# 등록가능: 0~30℃ 안(5~30℃), 0~30℃를 포함하고 더 넓은 범위(-10~50℃), 실온·상온, 등록불가 문구가 '개봉 후'·'추천/권장'·사용방법과 함께인 경우
+# 조건부(반려, 소명 요청): 등록가능과 등록불가가 함께 있는 경우('냉장 또는 실온', '냉암소 또는 서늘한 곳', '-5~20℃ 혹은 실온'), 저온보관 문구
+NF_ROOM = (0.0, 30.0)
+NF_BAD_RE = re.compile(r"냉장|냉동|냉소|냉암")
+NF_GOOD_RE = re.compile(r"실온|상온|서늘")
+NF_SOFT_RE = re.compile(r"권장|추천|좋습니다|좋아요|좋음|하시면")
+NF_USE_RE = re.compile(r"후\s*(에\s*)?(팩|사용|이용|착용)|넣(어|고)\s*사용|사용\s*(하세요|하십시오|해\s*주세요|전)|(분|시간)\s*(이상\s*|정도\s*)?(보관\s*)?(후|뒤)|얼려|얼린|굳혀|굳힌")
+LOW_TEMP_RE = re.compile(r"저온\s*(창고|저장|보관|유통)")
+_TEMP_LOWER = re.compile(_NUM + _DEG + r"\s*(이상|초과)")
+_TEMP_BOTH = re.compile(_NUM + _DEG + r"\s*(이상|초과)\s*(?:에서|부터|[,~∼～\-])?\s*" + _NUM + _DEG + r"\s*(이하|미만)")
+_NF_CLAUSE_RE = re.compile(r"[,\n;/()]|(?<!\d)\.(?!\d)|\s{2,}")
+
+
+def temp_in_room(lo, hi):
+    """보관 온도 범위가 등록가능인가: 0~30℃ 안이거나, 0~30℃를 포함하고 더 넓으면 True (가이드의 온도 표)."""
+    return (lo >= NF_ROOM[0] and hi <= NF_ROOM[1]) or (lo <= NF_ROOM[0] and hi >= NF_ROOM[1])
+
+
+def nonfood_storage_line(line, field=False):
+    """보관 문장 하나 → (분류, 이유) 또는 None(보관 조건이 없는 문장). 분류: DROP | CONDITIONAL | APPROVE.
+
+    field: AI가 '보관방법' 칸에 따로 적은 값이면 '보관' 글자가 없어도 보관 문장으로 본다."""
+    t = str(line or "").strip()
+    if not t or (not field and not STORAGE_WORD_RE.search(t)):
+        return None
+    if LOW_TEMP_RE.search(t):
+        return "CONDITIONAL", f"저온보관 문구 '{LOW_TEMP_RE.search(t).group(0)}'"
+    skip = storage_not_rule(t)
+    if skip in ("배송 안내 문구", "피해야 할 온도 문구", "냉장·냉동 금지 문구"):
+        return None
+    bad, good, soft = [], [], []
+    for c in _NF_CLAUSE_RE.split(t):
+        if not c.strip():
+            continue
+        words = NF_BAD_RE.findall(c)
+        temps = [(_deg(m.group(1), m.group(2)), _deg(m.group(3), m.group(4)), m.group(0).strip()) for m in _TEMP_RANGE.finditer(c)]
+        # '5℃ 이상 30℃ 이하'는 5~30℃ 범위로 읽는다
+        temps += [(_deg(m.group(1), m.group(2)), _deg(m.group(4), m.group(5)), m.group(0).strip()) for m in _TEMP_BOTH.finditer(c)]
+        ranged = _TEMP_BOTH.sub(" ", _TEMP_RANGE.sub(" ", c))
+        # 한쪽만 적힌 온도는 반대쪽이 열린 범위로 본다: '25℃ 이하' = 25℃까지 전부(0℃ 아래 포함), '5℃ 이상' = 5℃부터 전부
+        inf = float("inf")
+        ups = [(-inf, _deg(m.group(1), m.group(2)), m.group(0).strip()) for m in _TEMP_UPPER.finditer(ranged)]
+        ups += [(_deg(m.group(1), m.group(2)), inf, m.group(0).strip()) for m in _TEMP_LOWER.finditer(ranged)]
+        if (words or temps or ups) and (AFTER_OPEN_RE.search(c) or NF_USE_RE.search(c) or (words and NF_SOFT_RE.search(c))
+                                         or (USAGE_RE.search(c) and not STORAGE_WORD_RE.search(c))):
+            soft.append(c.strip())  # '개봉 후'·'권장'·사용방법과 함께인 등록불가 문구 → 등록가능
+            continue
+        bad += [f"'{w}'" for w in dict.fromkeys(words)]
+        for lo, hi, raw in temps:
+            lo, hi = min(lo, hi), max(lo, hi)
+            if hi <= FOOD_TEMP_UPPER:  # 0~30℃ 안이어도 상한이 15℃ 이하면 냉장 온도 (기존 기준 유지: '0~10℃', '2~8℃')
+                bad.append(f"'{raw}' (상한 {hi:g}℃ ≤ {FOOD_TEMP_UPPER:g}℃, 냉장 온도)")
+                continue
+            (good if temp_in_room(lo, hi) else bad).append(f"'{raw}'" + ("" if temp_in_room(lo, hi) else " (0~30℃를 벗어남)"))
+        for lo, hi, raw in ups:
+            # 업무 확인: '25℃ 이하 보관'은 0~30℃를 벗어나는 구간이 있어 등록불가. 0~30℃를 다 포함하면('30℃ 이하', '0℃ 이상') 등록가능
+            (good if temp_in_room(lo, hi) else bad).append(f"'{raw}'" + ("" if temp_in_room(lo, hi) else " (0~30℃를 벗어나는 구간이 있음)"))
+        good += [f"'{w}'" for w in dict.fromkeys(NF_GOOD_RE.findall(c))]
+    if bad and good:
+        return "CONDITIONAL", f"등록불가 보관방법({', '.join(bad)})과 등록가능 보관방법({', '.join(good)})이 함께 있음"
+    if bad:
+        return "DROP", f"등록불가 보관방법 {', '.join(bad)}"
+    if good:
+        return "APPROVE", f"등록가능 보관방법 {', '.join(good)}"
+    if soft:
+        return "APPROVE", "등록불가 문구가 '개봉 후'·'권장'·사용방법과 함께 있어 등록가능"
+    return None
+
+
+NF_EXPLAIN_RE = re.compile(r"보관\s*(이|도)?\s*가능")
+
+
+def nonfood_storage(lines, fields=(), doc_ok=False):
+    """비식품의 보관 문장들 → (분류, 근거 문장, 이유) 또는 None. 여러 문장이면 무거운 쪽(등록불가 > 조건부 > 등록가능)을 따른다
+    (가이드 Q&A: 라벨과 상세가 다르면 등록불가 쪽).
+
+    조건부는 판매자 소명이 있으면 등록가능: 상세의 '실온(상온) 보관 가능'·'-10~40℃에 보관 가능한 제품' 문구, 또는 실온 보관이 확인된 서류(doc_ok).
+    소명이 상세에 있으면 원래 보관 문구는 그대로여도 된다 (가이드). 등록불가만 적힌 경우는 소명으로 풀리지 않는다."""
+    best, explain = None, ""
+    order = {"DROP": 3, "CONDITIONAL": 2, "APPROVE": 1}
+    for text, field in [(x, True) for x in fields] + [(x, False) for x in lines]:
+        r = nonfood_storage_line(text, field)
+        if r and r[0] == "APPROVE" and NF_EXPLAIN_RE.search(str(text)) and not explain:
+            explain = str(text).strip()[:60]
+        if r and (best is None or order[r[0]] > order[best[0]]):
+            best = (r[0], str(text).strip()[:120], r[1])
+    if best and best[0] == "CONDITIONAL" and (explain or doc_ok):
+        how = f"상세의 소명 문구 '{explain}'" if explain else "실온 보관이 확인된 서류"
+        return "APPROVE", best[1], f"{best[2]} → {how}로 실온 보관 가능 확인"
+    return best
+
+
 # 구성품을 적는 표시: 이 표시 가까이에 나온 단어만 구성품으로 본다 (상품 기능 설명의 '접착력', '연료 없이' 등은 제외)
 COMPONENT_MARK_RE = re.compile(r"구성\s*품?|증정|사은품|동봉|포함|함께\s*(드려|드립|제공)|\+|＋|SET|set|세트")
 COMPONENT_WINDOW = (25, 60)  # 표시 앞 25자, 뒤 60자
@@ -1412,6 +1590,34 @@ class UnderstandCache:
             return fix_pet_food(out, product_name)
         understand._orig = orig
         return understand
+
+
+# AI가 파일째로 읽을 수 있는 서류 형식은 PDF와 PNG·JPEG·WEBP 그림뿐이다. 파일 앞머리로 실제 형식을 본다
+_DOC_HEADS = ((b"%PDF-", "PDF", True), (b"\x89PNG", "PNG 그림", True), (b"\xff\xd8", "JPEG 그림", True),
+              (b"GIF8", "GIF 그림", False), (b"BM", "BMP 그림", False), (b"II*\x00", "TIFF 그림", False), (b"MM\x00*", "TIFF 그림", False),
+              (b"PK\x03\x04", "압축 형식(워드·엑셀·한글 hwpx 또는 zip)", False),
+              (b"\xd0\xcf\x11\xe0", "옛 오피스 형식(한글 hwp·워드 doc·엑셀 xls)", False))
+
+
+def doc_kind(data, ext=""):
+    """(형식 이름, AI가 파일째로 읽을 수 있는가, 설명). 판독 실패 원인을 사람이 알 수 있게 하는 용도."""
+    data = data or b""
+    size = f"{len(data) / 1048576:.1f}MB" if len(data) >= 1048576 else f"{max(1, len(data) // 1024)}KB"
+    if not data:
+        return "빈 파일", False, f".{ext} 0KB, 내용이 없는 파일"
+    name, ok = next(((n, o) for h, n, o in _DOC_HEADS if data.startswith(h)), ("", None))
+    if not name and data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        name, ok = "WEBP 그림", True
+    if not name and data[4:12] in (b"ftypheic", b"ftypheix", b"ftypmif1", b"ftyphevc"):
+        name, ok = "HEIC 그림", False
+    if not name:
+        name, ok = "알 수 없는 형식", False
+    note = f".{ext} {size}, 실제 형식 {name}"
+    if not ok:
+        note += " → AI가 열 수 없는 형식"
+    elif len(data) > 20 * 1048576:
+        note += " → 20MB를 넘어 한 번에 보내지 못할 수 있음"
+    return name, bool(ok), note
 
 
 def _detail_from(raw):
@@ -1578,6 +1784,7 @@ class Legacy:
         self.extra_dir = os.path.join(cache_dir, "image_extra")
         self.md_dir = os.path.join(cache_dir, "md_item")
         self.md_ask = self._md_ask_llm  # 테스트에서 바꿔 끼울 수 있다
+        self.md_img_ask = self._md_img_ask_llm
         self.detail_dir = os.path.join(cache_dir, "doc_detail")
         self.doc_paths = {}  # {VIID: {서류 번호: 저장소 경로}}. 단건 화면이 서류 원본을 달라고 할 때 쓴다
         self.tf_dir = os.path.join(cache_dir, "tf")
@@ -1585,6 +1792,7 @@ class Legacy:
         self.lang_dir = os.path.join(cache_dir, "lang")
         self.storage_ai_dir = os.path.join(cache_dir, "storage_ai")
         self.doc_ask = self._doc_ask_llm  # 테스트에서 바꿔 끼울 수 있다
+        self._doc_fail_note = {}  # viid → 끝내 못 읽은 서류가 어떤 파일인지
         self._s3_memo = {}
         self.timing = {}
         self.ucache = UnderstandCache(os.path.join(cache_dir, "understand"), allow_api)
@@ -1777,6 +1985,17 @@ class Legacy:
                     ok_detail = False
             if ok_parse and ok_detail:
                 return True
+        # 끝내 못 읽은 서류가 어떤 파일인지 적어 둔다 (AI 호출 없음, 파일만 다시 받아 앞머리와 크기를 본다)
+        notes = []
+        for i, (path, _label) in enumerate(want, 1):
+            if path in have and one is not None:
+                continue
+            try:
+                data, _mime = self._doc_bytes(path)
+                notes.append(f"구비서류 {i}번({doc_kind(data, path.rsplit('.', 1)[-1].lower() if '.' in path else '')[2]})")
+            except Exception as e:
+                notes.append(f"구비서류 {i}번(파일을 받지 못함: {short_error(e)})")
+        self._doc_fail_note[viid] = "; ".join(notes[:4])
         return False
 
     def doc_detail(self, doc):
@@ -1994,6 +2213,58 @@ class Legacy:
             os.makedirs(self.md_dir, exist_ok=True)
             with open(p, "w", encoding="utf-8") as f:
                 json.dump({"answer": ans, "hits": hits}, f, ensure_ascii=False)
+        return ans
+
+    def _first_image(self, s3_data):
+        """상품이 보이는 사진 한 장의 경로: 대표 이미지 → 없으면 상세 이미지 첫 장."""
+        paths = _image_paths(s3_data or {})
+        return paths[0] if paths else ""
+
+    def _md_img_ask_llm(self, cdn, prompt):
+        """사진 한 장과 질문을 보낸다. 실패하면 예외."""
+        load, ask = getattr(self.vision, "_download_cdn_image", None), getattr(self.vision, "_analyze_image_with_prompt", None)
+        if not (load and ask):
+            raise RuntimeError("이미지 질문 기능이 없음")
+        data = load(cdn)
+        if not data:
+            raise RuntimeError("이미지를 받지 못함")
+        raw = ask(data, prompt, "image/png" if data[:4] == b"\x89PNG" else "image/jpeg")
+        if not raw:
+            raise RuntimeError("이미지 질문에 답이 없음")
+        return raw
+
+    def md_item_confirm(self, name, text, hits, s3_data, blob=""):
+        """품목표에 걸린 단어가 실제로 이 상품의 종류인지 사진으로 확인한다 (상품당 한 번, 결과는 저장).
+
+        → ({단어: yes|no|unsure}, MEDICAL|OTHER|UNSURE|None, 근거). 물을 수 없으면(저장본 없음 + API 꺼짐) None,
+        물었는데 실패하면 "fail"."""
+        cdn = self._first_image(s3_data)
+        key = hashlib.md5(f"{name}\n{hits}\n{cdn}".encode("utf-8")).hexdigest()
+        p = os.path.join(self.md_dir, key + "_img.json")
+        if os.path.exists(p):
+            try:
+                with open(p, encoding="utf-8") as f:
+                    d = json.load(f)
+                return d["words"], d.get("device"), d.get("why", "")
+            except (OSError, ValueError, KeyError):
+                pass
+        if not self.allow_api:
+            return None
+        if not cdn:
+            return "fail"
+        hints = md_hit_hints(hits, blob)
+        try:
+            ans = parse_md_word_answer(self.md_img_ask(cdn, MD_WORD_PROMPT.format(
+                name=name, text=text[:600], items=", ".join(hits), hints="; ".join(hints) or "없음")), hits)
+        except Exception as e:
+            MON.record(f"LLM(의료기기 품목 사진 확인): {short_error(e)}")
+            return "fail"
+        if not ans:
+            MON.record("LLM(의료기기 품목 사진 확인): 답 형식 오류")
+            return "fail"
+        os.makedirs(self.md_dir, exist_ok=True)
+        with open(p, "w", encoding="utf-8") as f:
+            json.dump({"words": ans[0], "device": ans[1], "why": ans[2], "hits": hits, "image": _tail(cdn)}, f, ensure_ascii=False)
         return ans
 
     def fill_spray(self, pairs):
@@ -2278,6 +2549,25 @@ class Legacy:
             notes["storage_temp"] = temp_hit
             if not any(c[0] == "냉장냉동" for c in categories):
                 categories.append(("냉장냉동", f"temp:{temp_hit[:30]}"))
+        # 비식품: 이미지·라벨의 보관 문장을 가이드 기준(0~30℃, 냉장·냉동·냉소·냉암, 함께 적힌 경우, 저온보관)으로 본다.
+        # 기존에는 '냉장·냉동' 글자가 있거나 AI가 차게 보관한다고 답해야만 검수에 들어갔다 (온도만 적힌 상품, 냉소·냉암소, 저온창고를 놓침)
+        nf_storage, low_temp = None, ""
+        _st_fields = [str(p.get(k) or "") for p in (_parse_vision(v) for v in storage_vision) if p
+                      for k in ("storage", "storage_method", "storage_instructions") if isinstance(p.get(k), str) and p.get(k)]
+        _st_lines = [str(x) for p in (_parse_vision(v) for v in storage_vision) if p
+                     for x in (p.get("texts") if isinstance(p.get("texts"), list) else [p.get("texts") or ""])]
+        _st_lines += [x for x in re.split(r"[\n。]", re.sub(r"<[^>]+>|&nbsp;", "\n", plain)) if x.strip()]
+        if understanding.get("is_food") is False and not understanding.get("_pet_edible") \
+                and not COLD_PACK_RE.search(f"{name} {understanding.get('product_type', '')}"):
+            nf_storage = nonfood_storage(_st_lines, _st_fields)
+            # 등록가능이어도 '냉장·냉동' 글자가 있는 문장이면 검수에 넣는다 ('개봉 후 냉장보관'이 보관방법 확인 못 함으로 보류되지 않게)
+            if nf_storage and (nf_storage[0] in ("DROP", "CONDITIONAL") or NF_BAD_RE.search(nf_storage[1])) \
+                    and not any(c[0] == "냉장냉동" for c in categories):
+                categories.append(("냉장냉동", f"비식품보관:{nf_storage[1][:30]}"))
+        elif understanding.get("is_food"):
+            low_temp = next((m.group(0) for m in (LOW_TEMP_RE.search(x) for x in _st_fields + _st_lines) if m), "")
+            if low_temp and not any(c[0] == "냉장냉동" for c in categories):
+                categories.append(("냉장냉동", f"저온보관:{low_temp}"))
         # 먹는 반려동물용은 비식품이지만 보관방법은 확인해야 한다 → 냉장냉동 검수 대상으로 넣는다
         pet_edible = understanding.get("_pet_edible", "")
         if pet_edible and not any(c[0] == "냉장냉동" for c in categories):
@@ -2395,6 +2685,21 @@ class Legacy:
                         notes["storage_sdp_text"] = f"{label}의 보관방법: {txt[:40]} → {cls}"
             if has_banner and (storage_comparison or {}).get("final_class") in ("UNKNOWN", "REJECT", None) and understanding.get("is_food", True):
                 notes["storage_banner"] = "보관방법이 공식 보관방법 배너에만 있고 상품 자체의 상세·라벨·서류에는 없음 → 보관방법으로 인정하지 않음"
+            # 비식품은 가이드 기준으로 본 결과를 따른다 (보관 문장을 찾았을 때만. 못 찾았으면 기존 결과 그대로)
+            if nf_storage and nf_storage[0] == "CONDITIONAL" and doc_storage:
+                nf_storage = nonfood_storage(_st_lines, _st_fields, doc_ok=True)
+            if nf_storage:
+                storage_comparison = dict(storage_comparison or {}, final_class=nf_storage[0], final_text=nf_storage[1],
+                                          final_source="비식품 보관방법 기준")
+                notes["storage_nonfood"] = f"비식품 보관방법: {nf_storage[2]} → " + {"DROP": "등록불가", "CONDITIONAL": "조건부(실온 보관 소명 요청)", "APPROVE": "등록가능"}[nf_storage[0]]
+                for k in ("storage_recommend", "storage_alt", "storage_season", "storage_sdp_text", "storage_ai", "storage_temp"):
+                    notes.pop(k, None)  # 식품용 규칙이 남긴 메모는 지운다 (비식품 기준과 다른 말이 같이 보이지 않게)
+                failed.pop("storage", None)
+            # 식품의 저온보관 문구(저온창고·저온저장): 실온으로 확인됐어도 서류 확인으로 넘긴다 (가이드 'Food, Non-Food 저온보관')
+            elif low_temp and isinstance(storage_comparison, dict) and storage_comparison.get("final_class") in ("APPROVE", "UNKNOWN", None):
+                storage_comparison = dict(storage_comparison, final_class="CONDITIONAL", final_text=low_temp,
+                                          final_source=f"{storage_comparison.get('final_source', '')} → 저온보관 문구")
+                notes["storage_lowtemp"] = f"'{low_temp}' → 저온보관 문구는 서류(실온 보관 가능 소명) 확인"
             if len(fails) > mark:
                 failed["storage"] = "보관방법 분류 중 외부 호출 실패"
             elif not (storage_comparison or {}).get("final_class"):
@@ -2405,8 +2710,9 @@ class Legacy:
             mark = len(fails)
             # 미리 읽기(prewarm)에서 이미 다시 읽어 본 상품은 한 번만 더 본다 (기다림이 겹치지 않게)
             if not self.parse_docs(viid, s3_data, tries=1 if viid in self._docs_tried else 3) and len(fails) > mark:
-                why = ", ".join(dict.fromkeys(fails[mark:]))[:120]
-                failed["docs"] = "서류 판독 중 외부 호출 실패 (다시 읽어도 실패)" + (f": {why}" if why else "")
+                why = ", ".join(dict.fromkeys(fails[mark:]))[:220]
+                which = self._doc_fail_note.get(str(viid), "")
+                failed["docs"] = "서류 판독 중 외부 호출 실패 (다시 읽어도 실패)" + (f": {why}" if why else "") + (f" | 못 읽은 서류: {which}" if which else "")
         attached = _doc_count(self.s3, s3_data)
         docs = self.doc_parse.get(viid, {}).get("docs", []) or []
         good = [d["parse"] for d in docs if isinstance(d, dict) and isinstance(d.get("parse"), dict)
@@ -2629,6 +2935,10 @@ class Legacy:
         md_hits = md_item_hits(env["name"], f"{md_text} {env.get('product_type', '')}")
         if not md_hits:  # 상품명·고시에 없으면 상세 이미지 글자·상세 글에서도 찾는다 (예: 상품명 '자기발생파스', 상세 '의료용 자기 발생기')
             md_hits = md_item_hits(env["name"], f"{md_text} {env['vision_text']} {env.get('sdp_text', '')}")
+        # 운동용 양말처럼 '의료기기 품목이 아닌 것'이면, 그 묶음이 덮는 단어(압박 양말)로 걸린 품목은 뺀다 (업무 기준)
+        _cover = not_device_wear(env["name"], covers=True)[1]
+        if _cover and md_hits:
+            md_hits = [h for h in md_hits if md_hit_word(h) not in _cover]
         put("gate_MDI", bool(md_hits))
         md_marked = bool(ctx["has_md_label"] or ctx["md_confirmed"] or MD_MARK_RE.search(env["notices"]))
         # 의료기기 유사 품목(품목표)인데 오인 문구가 있으면 AI 답과 상관없이 의료기기 증빙을 요청한다 (업무 기준)
@@ -2642,8 +2952,45 @@ class Legacy:
         quote_txt = "; ".join(md_quotes + [f"AI 판단 \"{q}\"" for q in ai_quotes if q])
         # AI 질문은 오인 문구가 있을 때만 한다 (오인 문구가 없으면 답과 상관없이 통과라서).
         # 품목표에 없는 상품도 묻는다: 입벌림 방지 밴드, 무지외반 교정, 모유 착유기처럼 품목표 단어로 못 찾는 의료기기가 있음 (작업자 대조)
-        md_ans = self.md_item_answer(env["name"], f"{md_text} {env['vision_text'][:400]}", md_hits) if (ctx["has_misleading"] or md_words) else None
+        md_ans, md_hold, md_dropped, md_wear = None, "", [], ""
+        if md_hits and (ctx["has_misleading"] or md_words) and not md_marked:
+            # 품목표 단어가 걸렸으면 사진으로 실제 그 물건인지 확인한다 (수정 108). 글자 질문 대신 하므로 호출 횟수는 같다
+            conf = self.md_item_confirm(env["name"], f"{md_text} {env['vision_text'][:400]}", md_hits, env["s3"],
+                                        f"{env['name']} {md_text} {env.get('product_type', '')} {env['vision_text']} {env.get('sdp_text', '')}")
+            if conf == "fail":
+                md_hold = "의료기기 품목(" + ", ".join(md_hits)[:60] + ")인지 사진으로 확인하지 못함 → 사람 확인"
+            elif conf:
+                words, md_ans, why = conf
+                md_dropped = [h for h in md_hits if words.get(md_hit_word(h)) == "no"]
+                left = [h for h in md_hits if h not in md_dropped]
+                if md_dropped:
+                    out.setdefault("legacy", {})["md_dropped"] = ("사진으로 확인: " + ", ".join(md_hit_word(h) for h in md_dropped)
+                                                                  + "는 이 상품의 품목이 아님" + (f" ({why})" if why else "")
+                                                                  + "".join(f" [{x}]" for x in md_hit_hints(md_dropped, f"{env['name']} {md_text} {env['vision_text']} {env.get('sdp_text', '')}")))
+                if left and not any(words.get(md_hit_word(h)) == "yes" for h in left):
+                    md_hold = "의료기기 품목(" + ", ".join(left)[:60] + ")인지 사진으로 알 수 없음 → 사람 확인" + (f" ({why})" if why else "")
+                if md_dropped:  # 품목이 빠졌으면 그 품목 때문에 본 오인 문구도 다시 센다
+                    md_hits = left
+                    put("gate_MDI", bool(md_hits))
+                    md_extra = md_item_words(md_hits)
+                    md_words = md_mislead_words(f"{env['name']} {md_text} {env['vision_text']} {env.get('sdp_text', '')}", extra=md_extra)
+                    md_quotes = md_mislead_quotes([("상품명", env["name"]), ("고시", md_text), ("상세 이미지", env["vision_text"]),
+                                                   ("상세 글", env.get("sdp_text", ""))], extra=md_extra)
+                    quote_txt = "; ".join(md_quotes + [f"AI 판단 \"{q}\"" for q in ai_quotes if q])
+            else:  # 물을 수 없음(저장본 없음 + API 꺼짐) → 예전처럼 글자 질문의 저장본만 본다
+                md_ans = self.md_item_answer(env["name"], f"{md_text} {env['vision_text'][:400]}", md_hits)
+        elif ctx["has_misleading"] or md_words:
+            md_ans = self.md_item_answer(env["name"], f"{md_text} {env['vision_text'][:400]}", md_hits)
+        if not md_hits and not md_marked and not _md_notice0 and not _md_doc:
+            # 품목표에 걸린 것이 없고 상품명이 '의료기기 품목이 아닌 것'(컴프레션 의류 등)이면 AI 답과 상관없이 품목 아님 (업무 기준)
+            md_wear = not_device_wear(env["name"])
+            if md_wear:
+                md_ans = None
         md_status = md_item_status(md_hits, bool(ctx["has_misleading"] or md_words), md_ans, md_marked)
+        if md_hold and md_status[0] in ("품목_오인문구", "품목_표시없음"):
+            md_status = (None, md_hold)
+        if md_wear and md_status[0] == "품목아님":
+            out.setdefault("legacy", {})["md_note"] = f"{md_wear}: 의료기기 품목이 아님 → 통과"
         if said_not_md and md_status[0] in ("품목_오인문구", "품목_표시없음"):
             md_status = ("품목아님", "")  # '의료기기 아님' 소명이 있으면 통과 (업무 기준)
             out.setdefault("legacy", {})["md_note"] = f"의료기기 유사 품목이지만 소명 있음: \"{said_not_md.group(0)[:30]}\" → 통과"
@@ -2686,7 +3033,8 @@ class Legacy:
                 out["legacy"]["md_note"] = ("의료기기 유사 품목(" + ", ".join(md_hits)[:60] + ")이지만 오인 문구를 찾지 못함 → 통과"
                                             " (오인 문구 목록에 없는 효능 표현이면 목록 보완 필요)")
         elif ctx["has_misleading"] and md_status[0] == "품목아님":
-            out.setdefault("legacy", {})["md_note"] = "의료기기 광고문구 포함 (의료기기 품목 목록에 없어 통과)"
+            out.setdefault("legacy", {})["md_note"] = (f"{md_wear}: 의료기기 품목이 아님 → 통과" if md_wear
+                                                       else "의료기기 광고문구 포함 (의료기기 품목 목록에 없어 통과)")
             if quote_txt:
                 out["legacy"]["ml_where"] = "오인 문구: " + quote_txt
         elif not md_hits and md_status[0] in ("품목_표시없음", "품목_표시있음") and quote_txt:

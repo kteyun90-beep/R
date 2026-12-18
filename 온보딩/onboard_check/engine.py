@@ -18,6 +18,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 from dataclasses import asdict, dataclass, field
 
@@ -194,11 +195,36 @@ def _sev(verdict: str) -> int:
     return SEVERITY[verdict]
 
 
+PATCH_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "rules", "legacy_patch.json")
+
+
+def stale_rules(rules, patch_path=None):
+    """규칙 보완 파일(rules/legacy_patch.json)에 있는 규칙 이름 가운데, 지금 쓰는 판정 규칙에 없는 것 → 목록.
+
+    판정 규칙(local/rules.json)은 convert로 만든다. 보완 파일만 새로 받고 convert를 다시 돌리지 않으면 새 규칙
+    (예: 쌀·잡곡 배너 없음 반려)이 아무 표시 없이 빠진 채로 판정된다. 그 상태를 알아내는 용도다."""
+    if not str(rules.get("version", "")).startswith("from-cypher"):
+        return []  # convert로 만든 규칙만 본다 (예제 규칙 등은 보완 파일과 무관)
+    try:
+        with open(patch_path or PATCH_PATH, encoding="utf-8") as f:
+            patch = f.read()
+    except OSError:
+        return []
+    have = json.dumps(rules, ensure_ascii=False)
+    ids = sorted(set(re.findall(r'"(?:id|rule_id)":\s*"([^"]+)"', patch)))
+    # convert는 '대상 아님' 표의 이름 앞에 말을 붙여 넣는다 ("EXM_이름", facts.oos_이름) → 그 모양도 있는 것으로 친다
+    return [i for i in ids if not any(x in have for x in (f'"{i}"', f'_{i}"', f'.{i}"'))]
+
+
 class Engine:
     def __init__(self, rules: dict):
         validate_rules(rules)
         self.rules = rules
         self.checks = rules["checks"]
+        try:
+            self.stale = stale_rules(rules)
+        except Exception:
+            self.stale = []
 
     @classmethod
     def from_file(cls, path) -> "Engine":
@@ -322,6 +348,9 @@ class Engine:
             "degraded": any(r.degraded for r in results),
             "rules_version": self.rules.get("version", ""),
         }
+        if self.stale:  # 판정은 그대로 두고, 규칙이 빠진 채 판정했다는 것을 결과마다 알린다 (판정 메모 맨 앞에도 들어감)
+            result["rules_warning"] = ("판정 규칙이 오래됨: 새 규칙 " + str(len(self.stale)) + "개(" + ", ".join(self.stale[:4])
+                                       + (" 등" if len(self.stale) > 4 else "") + ")가 빠진 채 판정함 → convert로 local/rules.json을 다시 만들어야 함")
         # 판정 이유(근거 문구와 위치)를 결과에 항상 넣는다: 화면·엑셀이 따로 부르지 않아도 보이게. 판정은 바꾸지 않는다
         try:
             from . import explain
