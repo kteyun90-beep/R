@@ -269,9 +269,19 @@ def _extra_sheet(wb, title, lines, xfields, xrows, fill, openpyxl, Font, Pattern
             color = fill.get(str(cell.value or ""))
             if color:
                 cell.fill = PatternFill("solid", fgColor=color)
-    widths = {"상품명": 40, "바뀐 유형": 45, "작업자 사유": 30, "구분": 22}
+    widths = {"상품명": 40, "바뀐 유형": 45, "작업자 사유": 34, "구분": 22, "엔진 판정 이유": 70, "VIID": 16}
     for i, k in enumerate(xfields, 1):
         xs.column_dimensions[openpyxl.utils.get_column_letter(i)].width = widths.get(k, 14)
+    if "일치" in xfields:  # 작업자 비교 시트: 다른 건(X)은 빨갛게, 긴 글은 줄바꿈
+        from openpyxl.styles import Alignment
+        col = xfields.index("일치")
+        for row in xs.iter_rows(min_row=head + 1):
+            if str(row[col].value or "") == "X":
+                row[col].fill = PatternFill("solid", fgColor="F4B183")
+                row[col].font = Font(bold=True, color="C00000")
+            for cell in row:
+                cell.alignment = Alignment(wrap_text=True, vertical="top")
+        xs.freeze_panes = xs.cell(row=head + 1, column=3)
     if xrows:
         xs.auto_filter.ref = f"A{head}:{openpyxl.utils.get_column_letter(len(xfields))}{head + len(xrows)}"
 
@@ -456,14 +466,61 @@ def _key_sheet(ws, rows, openpyxl):
     ws.print_title_rows = "2:2"
 
 
-def write_results(path, results, products=None, workers=None):
+WORKER_SHEET = "작업자 비교"
+WORKER_FIELDS = ["VIID", "상품명", "엔진 판정", "작업자", "일치", "작업자 사유", "엔진 판정 이유"]
+
+
+def _workers(workers):
+    """작업자 결과를 {id: {"verdict", "reason"}} 모양으로 맞춘다. 값이 글자('APPROVE')만 와도, 목록([{id, verdict}])으로 와도 받는다."""
+    if isinstance(workers, (list, tuple)):
+        workers = {str(w.get("id") or w.get("VIID") or w.get("viid")): w for w in workers if isinstance(w, dict)}
+    out = {}
+    for k, w in (workers or {}).items():
+        if isinstance(w, dict):
+            v = w.get("verdict") or w.get("작업자") or w.get("판정") or ""
+            out[str(k).strip()] = dict(w, verdict=v, reason=w.get("reason") or w.get("작업자 사유") or w.get("사유") or "")
+        elif w:
+            out[str(k).strip()] = {"verdict": str(w), "reason": ""}
+    return out
+
+
+def worker_sheet(results, rows, workers):
+    """작업자 결과와 엔진 판정을 나란히 놓은 시트 → (시트 이름, 요약 줄, 열, 행). 작업자 결과가 하나도 없으면 None.
+
+    다른 건(X)을 위로 올리고, 요약에 일치율과 다른 건의 원인 묶음을 적는다."""
+    xs = [r for r in rows if r.get("작업자")]
+    if not xs:
+        return None
+    same = sum(1 for r in xs if r.get("일치") == "O")
+    lines = [f"작업자 결과가 있는 상품 {len(xs)}건 중 일치 {same}건, 다름 {len(xs) - same}건 ({same / len(xs) * 100:.1f}% 일치)"]
+    if len(xs) < len(rows):
+        lines.append(f"작업자 결과가 없는 상품 {len(rows) - len(xs)}건은 이 시트에서 뺐음")
+    causes = mismatch_causes(results, workers)
+    if causes:
+        lines.append("다른 건을 원인별로 묶으면 (많은 순, 괄호는 예시 VIID):")
+        lines += [f"  {cnt}건  {key}  ({', '.join(ids)})" for cnt, key, ids in causes[:15]]
+    out = [{"VIID": r.get("VIID", ""), "상품명": r.get("상품명", ""), "엔진 판정": r.get("새엔진", ""), "작업자": r.get("작업자", ""),
+            "일치": r.get("일치", ""), "작업자 사유": r.get("작업자 사유", ""), "엔진 판정 이유": r.get("판정 이유", "")} for r in xs]
+    out.sort(key=lambda r: r["일치"] != "X")
+    return WORKER_SHEET, lines, WORKER_FIELDS, out
+
+
+def write_results(path, results, products=None, workers=None, extra=None):
     """결과 → 결과표 파일. 다른 화면의 '엑셀 다운로드'에서 이 한 줄만 부르면 같은 모양으로 나온다.
 
-    results: 판정 결과 목록 또는 {id: 결과}. explain이 채워져 있으면 products 없이도 근거가 나온다."""
+    results: 판정 결과 목록 또는 {id: 결과}. explain이 채워져 있으면 products 없이도 근거가 나온다.
+    workers: 작업자 결과 {id: {"verdict", "reason"}} (값이 'APPROVE' 같은 글자만 와도 됨). 넘기면 '검수결과' 시트에
+             작업자·일치·작업자 사유 열이 붙고 '작업자 비교' 시트가 생긴다. **안 넘기면 작업자 열과 시트가 없다.**
+    extra: 화면이 따로 만들던 시트를 그대로 더 넣을 때 [(시트 이름, 요약 줄 목록, 열 이름, 행 목록)]."""
     if not isinstance(results, dict):
         results = {str(r.get("id")): r for r in results}
+    workers = _workers(workers)
     fields, rows = build_rows(results, products, workers)
-    return write(path, fields, rows)
+    sheets = list(extra or [])
+    ws = worker_sheet(results, rows, workers)
+    if ws:
+        sheets.insert(0, ws)
+    return write(path, fields, rows, sheets)
 
 
 def write(path, fields, rows, extra=None):

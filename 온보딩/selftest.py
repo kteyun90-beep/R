@@ -1472,6 +1472,30 @@ check("96 띄어 읽힌 의료기기 아님", all(lb.NOT_DEVICE_RE.search(t) for
     "본 제품은 의료 기기가 아닙니다", "본 제품은 의료기기가 아닙니다", "본제품은의료기기가아닙니다", "의료기기 아님"))
       and not lb.NOT_DEVICE_RE.search("의료기기 1등급 신고 제품") and not lb.NOT_DEVICE_RE.search("의료 서비스가 아닌 운동 프로그램"))
 
+# 97. 작업자 결과를 넘기면 '작업자 비교' 시트와 작업자·일치 열이 생긴다 (값이 글자만 와도, 목록으로 와도 받는다)
+_r97 = {"1": {"id": "1", "final": "APPROVE", "checks": []}, "2": {"id": "2", "final": "REJECT", "checks": [
+    {"check": "CF_ROOT", "name": "냉장냉동", "verdict": "REJECT", "findings": [{"rule_id": "CF-서류요청", "verdict": "REJECT", "message": "서류 요청"}]}]},
+        "3": {"id": "3", "final": "APPROVE", "checks": []}}
+_w97 = rp._workers({"1": "approve", "2": {"verdict": "APPROVE", "reason": "실온 확인"}})
+_f97, _rows97 = rp.build_rows(_r97, None, _w97)
+_s97 = rp.worker_sheet(_r97, _rows97, _w97)
+check("97 작업자 비교 시트", _s97[0] == "작업자 비교" and len(_s97[3]) == 2 and _s97[3][0]["VIID"] == "2" and _s97[3][0]["일치"] == "X"
+      and _s97[3][1]["일치"] == "O" and "일치 1건, 다름 1건" in _s97[1][0] and "뺐음" in _s97[1][1]
+      and any("엔진 REJECT / 작업자 APPROVE" in x for x in _s97[1]), _s97)
+check("97 작업자 결과가 없으면 시트 없음", rp.worker_sheet(_r97, rp.build_rows(_r97)[1], {}) is None
+      and rp._workers([{"VIID": "5", "판정": "DROP", "사유": "냉장"}]) == {"5": {"VIID": "5", "판정": "DROP", "사유": "냉장", "verdict": "DROP", "reason": "냉장"}})
+try:
+    import openpyxl as _ox97
+    with tempfile.TemporaryDirectory() as _d97:
+        rp.write_results(os.path.join(_d97, "r.xlsx"), _r97, None, {"1": "APPROVE", "2": "APPROVE"})
+        _wb97 = _ox97.load_workbook(os.path.join(_d97, "r.xlsx"))
+        _h97 = [c.value for c in _wb97["검수결과"][2]]
+        check("97 엑셀에 시트와 열", _wb97.sheetnames[:3] == ["검수결과", "상세", "작업자 비교"] and "작업자" in _h97 and "일치" in _h97, (_wb97.sheetnames, _h97))
+        rp.write_results(os.path.join(_d97, "n.xlsx"), _r97)
+        check("97 작업자 결과 없으면 시트 없음(엑셀)", _ox97.load_workbook(os.path.join(_d97, "n.xlsx")).sheetnames == ["검수결과", "상세"])
+except ImportError:
+    pass
+
 print()
 print(f"{'실패 ' + str(len(fails)) + '건: ' + ', '.join(fails) if fails else '전부 통과'}")
 sys.exit(1 if fails else 0)
