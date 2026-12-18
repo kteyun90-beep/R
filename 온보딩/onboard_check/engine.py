@@ -216,8 +216,41 @@ def stale_rules(rules, patch_path=None):
     return [i for i in ids if not any(x in have for x in (f'"{i}"', f'_{i}"', f'.{i}"'))]
 
 
+def heal_rules(rules, patch_path=None):
+    """판정 규칙에 빠져 있는 '예외 규칙'을 보완 파일에서 바로 채운다 → 채운 규칙 이름 목록.
+
+    보완 파일(rules/legacy_patch.json)만 새로 받고 convert를 다시 돌리지 않으면 새 예외(예: 쌀·잡곡 배너 없음 반려)가
+    빠진 채 판정된다. 예외는 '이 사실이 참이면 이 판정'이라는 한 줄이라, 같은 이름의 단계가 규칙에 있으면 그대로 붙여도 안전하다.
+    단계 구조를 바꾸는 보완(새 단계, 분기 교체)은 여기서 건드리지 않는다 → 그런 것은 stale_rules 알림대로 convert가 필요하다."""
+    if not str(rules.get("version", "")).startswith("from-cypher"):
+        return []
+    try:
+        with open(patch_path or PATCH_PATH, encoding="utf-8") as f:
+            patch = json.load(f)
+    except (OSError, ValueError):
+        return []
+    done = []
+    for node_id, pz in list((patch.get("nodes") or {}).items()) + list((patch.get("checks") or {}).items()):
+        if not isinstance(pz, dict):
+            continue
+        exs = (pz.get("replace") or {}).get("exceptions") if isinstance(pz.get("replace"), dict) else None
+        for ex in exs or []:
+            if not (isinstance(ex, dict) and ex.get("id") and ex.get("fact") and ex.get("verdict")):
+                continue
+            for check in rules.get("checks") or []:
+                node = (check.get("nodes") or {}).get(node_id)
+                if isinstance(node, dict) and not any(e.get("id") == ex["id"] for e in node.get("exceptions") or []):
+                    node.setdefault("exceptions", []).append(dict(ex))
+                    done.append(ex["id"])
+    return done
+
+
 class Engine:
     def __init__(self, rules: dict):
+        try:
+            self.healed = heal_rules(rules)
+        except Exception:
+            self.healed = []
         validate_rules(rules)
         self.rules = rules
         self.checks = rules["checks"]

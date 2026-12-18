@@ -156,6 +156,31 @@ function obDocs(result, urlOf) {
   return `<div class="card"><h3>셀러 구비서류 원본 (${docs.length}건)</h3>${docs.map(one).join("")}</div>`;
 }
 
+// ---- 이미지에서 읽은 글자 ----
+//   obImages(result)   '판정에 쓴 이미지 글자' 카드: 대표·상세 이미지마다 읽은 글자 전부. 근거 문구는 노란색으로 칠해진다.
+// result.images_view 가 있어야 한다 (explain.attach 가 채움). 이 파일을 넣기만 해도 '판정 이유' 카드 바로 뒤에 스스로 붙는다.
+// 화면이 기존 이미지 분석 목록(일부 이미지만)을 그리고 있어도, 판정에 실제로 쓴 글자는 이 카드에 전부 나온다.
+function obImages(result) {
+  const iv = (result || {}).images_view;
+  if (!iv) return "";
+  const rows = iv.rows || [], total = iv.total || rows.length, lack = total - rows.length;
+  const rx = obRegex(obMarksOf(result));
+  const hit = r => { if (!rx) return false; rx.lastIndex = 0; return rx.test(r.text + "\n" + r.storage); };
+  const one = r => {
+    const h = hit(r);
+    return `<details${h ? " open" : ""} style="border-top:1px solid #e2e8f0;padding:.35rem 0">
+      <summary style="cursor:pointer;font-weight:600;font-size:.9rem">${obEsc(r.label)}
+        <span style="font-weight:400;color:${h ? "#b45309" : "#94a3b8"};font-size:.82rem">${h ? "판정 근거 문구 있음" : (r.text ? r.text.length + "자" : "읽은 글자 없음")}</span></summary>
+      ${r.storage ? `<div style="font-size:.85rem;margin:.25rem 0"><span style="color:#64748b">AI가 답한 보관방법:</span> ${obEsc(r.storage)}</div>` : ""}
+      <div style="white-space:pre-wrap;word-break:break-word;font-size:.88rem;line-height:1.5;margin:.25rem 0 .1rem">${obEsc(r.text) || '<span style="color:#94a3b8">읽은 글자가 없습니다.</span>'}</div>
+    </details>`;
+  };
+  return `<div class="card" data-ob-images><h3>판정에 쓴 이미지 글자 (전체 ${total}장 중 ${rows.length}장 읽음)</h3>`
+    + (lack > 0 ? `<div style="color:#dc2626;font-size:.88rem;font-weight:600">이미지 ${lack}장을 읽지 못했습니다. 상세페이지를 끝까지 보지 못한 판정입니다.</div>` : "")
+    + `<div style="font-size:.8rem;color:#64748b;margin-bottom:.3rem">판정 근거 문구가 있는 이미지는 펼쳐져 있습니다. 나머지는 제목을 누르면 펼쳐집니다.</div>`
+    + (rows.length ? rows.map(one).join("") : `<div style="font-size:.9rem;color:#64748b">읽은 이미지가 없습니다.</div>`) + `</div>`;
+}
+
 // ---- 눌러서 크게 보기 ----
 // 이 파일을 넣기만 하면 화면의 모든 그림(<img>)이 눌러서 크게 보기가 된다. 따로 부를 함수는 없다.
 //   그림을 누름 → 화면 가득 열림 → 다시 누르면 그 자리가 더 커짐 (최대 8배). 끌면 이동. Ctrl+휠·+·- 로 확대·축소.
@@ -442,7 +467,7 @@ function obDocs(result, urlOf) {
     if (obs) obs.disconnect();
     try {
       const mine = document.querySelector("[data-ob-reason][data-ob-auto]");
-      if (!cur) { if (mine) mine.remove(); unpaint(); return; }
+      if (!cur) { if (mine) mine.remove(); for (const e of document.querySelectorAll("[data-ob-images][data-ob-auto]")) e.remove(); unpaint(); return; }
       const others = [...document.querySelectorAll("[data-ob-reason]")].filter(e => e !== mine);
       if (others.length) { if (mine) mine.remove(); }          // 화면이 직접 그린 카드가 있으면 내 것은 치운다
       else if (!mine || mine.__obResult !== cur) {
@@ -457,6 +482,22 @@ function obDocs(result, urlOf) {
             card.__obResult = cur;
             a.el.insertAdjacentElement({before: "beforebegin", after: "afterend", first: "afterbegin"}[a.where], card);
           }
+        }
+      }
+      // 판정에 쓴 이미지 글자 카드: 판정 이유 카드 바로 뒤. 화면이 직접 그린 것(obImages)이 있으면 내 것은 치운다
+      const im = document.querySelector("[data-ob-images][data-ob-auto]");
+      const imOthers = [...document.querySelectorAll("[data-ob-images]")].filter(e => e !== im);
+      if (imOthers.length || !cur.images_view) { if (im) im.remove(); }
+      else if (!im || im.__obResult !== cur) {
+        if (im) im.remove();
+        const after = document.querySelector("[data-ob-reason]");
+        const box = document.createElement("div");
+        box.innerHTML = obImages(cur);
+        const card = box.firstElementChild;
+        if (card && after) {
+          card.setAttribute("data-ob-auto", "");
+          card.__obResult = cur;
+          after.insertAdjacentElement("afterend", card);
         }
       }
       const rx = obRegex(obMarksOf(cur));

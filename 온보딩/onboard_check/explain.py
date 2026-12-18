@@ -462,6 +462,10 @@ def attach(result, product):
     result["missing"] = rp.missing_sources(product)
     result["explain"] = build(result, product)
     # 구비서류 원본·읽은 글자 (화면용). 저장소 경로는 화면에 넘기지 않는다
+    # 이미지에서 읽은 글자 (화면용): 화면이 일부 이미지만 그려도 판정에 쓴 글자를 전부 보여 주고 칠할 수 있게
+    iv = (product or {}).get("image_view")
+    if isinstance(iv, dict) and (iv.get("rows") or iv.get("total")):
+        result["images_view"] = iv
     result["docs_view"] = [{k: v for k, v in r.items() if k != "path"} for r in (product or {}).get("doc_view") or []]
     return result
 

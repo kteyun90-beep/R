@@ -1496,6 +1496,37 @@ try:
 except ImportError:
     pass
 
+# 98. 판정 규칙에 예외 규칙이 빠져 있으면(convert를 다시 안 돌린 상태) 보완 파일에서 바로 채워 판정한다
+from onboard_check import engine as _eg98
+import copy as _copy98
+_patch98 = {"nodes": {"N_ROOT": {"replace": {"each": ["A"], "exceptions": [
+    {"id": "EXC_T", "fact": "facts.EXC_T", "verdict": "REJECT", "message": "배너 없음"}]}}, "N_NEW": {"new": {"verdict": "APPROVE"}}}}
+_rules98 = {"version": "from-cypher-x", "checks": [{"id": "N_ROOT", "name": "시험", "nodes": {"N_ROOT": {"each": ["A"]}, "A": {"verdict": "APPROVE"}}}]}
+with tempfile.TemporaryDirectory() as _d98:
+    _pp98 = os.path.join(_d98, "p.json")
+    with open(_pp98, "w", encoding="utf-8") as _f98:
+        json.dump(_patch98, _f98, ensure_ascii=False)
+    _a98 = _copy98.deepcopy(_rules98)
+    _h98 = _eg98.heal_rules(_a98, _pp98)
+    check("98 빠진 예외를 채운다", _h98 == ["EXC_T"] and _a98["checks"][0]["nodes"]["N_ROOT"]["exceptions"][0]["verdict"] == "REJECT"
+          and _a98["checks"][0]["nodes"]["N_ROOT"]["each"] == ["A"], (_h98, _a98))
+    check("98 이미 있으면 그대로", _eg98.heal_rules(_a98, _pp98) == [] and len(_a98["checks"][0]["nodes"]["N_ROOT"]["exceptions"]) == 1)
+    _b98 = dict(_copy98.deepcopy(_rules98), version="example")
+    check("98 convert로 만든 규칙만", _eg98.heal_rules(_b98, _pp98) == [] and "exceptions" not in _b98["checks"][0]["nodes"]["N_ROOT"])
+    check("98 보완 파일이 없어도 멈추지 않음", _eg98.heal_rules(_copy98.deepcopy(_rules98), os.path.join(_d98, "none.json")) == [])
+
+# 99. 판정에 쓴 이미지 글자를 결과에 싣는다 (화면이 일부 이미지만 그려도 글자와 음영이 보이게)
+_env99 = {"s3": None, "vision_pairs": [({"hash": "h1"}, {"texts": ["보관 방법", "직사광선을 피해 서늘한 곳에 보관"], "storage": "서늘한 곳"}),
+                                       ({"hash": "h2"}, {"texts": "한 줄 글자"}), ({"hash": "h3"}, {"texts": ["가" * 7000]})]}
+_iv99 = lb.image_view_rows(_env99)
+check("99 이미지 글자 목록", _iv99["total"] == 3 and [r["label"] for r in _iv99["rows"]] == ["이미지"] * 3
+      and _iv99["rows"][0]["text"] == "보관 방법\n직사광선을 피해 서늘한 곳에 보관" and _iv99["rows"][0]["storage"] == "서늘한 곳"
+      and _iv99["rows"][1]["text"] == "한 줄 글자" and "줄임" in _iv99["rows"][2]["text"] and len(_iv99["rows"][2]["text"]) < 6100, _iv99)
+_res99 = ex.attach({"final": "APPROVE", "checks": []}, {"image_view": _iv99})
+check("99 결과에 실림", _res99.get("images_view") == _iv99 and "images_view" not in ex.attach({"final": "APPROVE", "checks": []}, {}))
+_js99 = ex.view_js()
+check("99 화면 함수", "function obImages(" in _js99 and "data-ob-images" in _js99)
+
 print()
 print(f"{'실패 ' + str(len(fails)) + '건: ' + ', '.join(fails) if fails else '전부 통과'}")
 sys.exit(1 if fails else 0)

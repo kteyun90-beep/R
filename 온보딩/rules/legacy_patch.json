@@ -137,20 +137,6 @@
   },
   "CF_ROOT": {
    "name": "냉장냉동",
-   "replace": {
-    "each": [
-     "CF_FOOD_CHECK",
-     "CF_GRAIN"
-    ],
-    "exceptions": [
-     {
-      "id": "EXC_CF_BANNER",
-      "fact": "facts.EXC_CF_BANNER",
-      "verdict": "REJECT",
-      "message": "쌀·잡곡·콩인데 상세에 공식 보관방법 배너가 없음 → 배너 추가 요청"
-     }
-    ]
-   },
    "triggers": [
     {
      "label": "기존 엔진 냉장냉동 신호",
@@ -216,6 +202,22 @@
   }
  },
  "nodes": {
+  "CF_ROOT": {
+   "replace": {
+    "each": [
+     "CF_FOOD_CHECK",
+     "CF_GRAIN"
+    ],
+    "exceptions": [
+     {
+      "id": "EXC_CF_BANNER",
+      "fact": "facts.EXC_CF_BANNER",
+      "verdict": "REJECT",
+      "message": "쌀·잡곡·콩인데 상세에 공식 보관방법 배너가 없음 → 배너 추가 요청"
+     }
+    ]
+   }
+  },
   "ML_ITEM_CHECK": {
    "new": {
     "switch": "facts.md_item_status",

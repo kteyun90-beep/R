@@ -2393,6 +2393,7 @@ class Legacy:
                 self._facts(env, out, facts_spec)
                 try:  # 근거 문구의 위치 찾기. 실패해도 판정에는 영향 없음
                     out["evidence"] = explain.collect(env, out)
+                    out["image_view"] = image_view_rows(env)
                 except Exception as e:
                     out["legacy"]["evidence_error"] = f"{type(e).__name__}: {e}"
             except Exception as e:
@@ -3647,6 +3648,34 @@ _DOC_FIELD_KO = (("seal", "직인"), ("pages_complete", "페이지"), ("ids", "�
                  ("room_temp_quote", "실온 보관 문구"), ("not_medical_quote", "의료기기 아님 문구"))
 _DOC_PARSE_KO = (("summary", "요약"), ("product_name", "제품명"), ("key_findings", "주요 내용"), ("hazard_info", "유해·위험 정보"),
                  ("storage", "보관방법"), ("text", "서류 글자"), ("raw_text", "서류 글자"), ("content", "서류 글자"))
+
+
+IMAGE_VIEW_MAX = 6000  # 이미지 한 장에서 화면에 넘기는 글자 수 (아주 긴 표는 잘라서 넘긴다)
+
+
+def image_view_rows(env):
+    """판정에 쓴 이미지 글자를 화면에 보여 줄 모양으로: {"total": 전체 장수, "rows": [{"label", "text", "storage"}]}.
+
+    화면이 기존 엔진의 이미지 분석 목록(블록마다 첫 장만)을 그리면 상세 이미지에서 읽은 글자가 보이지 않는다.
+    판정에 실제로 쓴 글자를 결과에 실어 보내서, 화면 코드와 상관없이 같은 글자를 보고 칠할 수 있게 한다. 이미지 주소는 넣지 않는다."""
+    s3 = env.get("s3")
+    names = _image_labels(s3)
+    rows = []
+    for v, x in env.get("vision_pairs") or []:
+        label = names.get(v.get("hash")) or names.get(_tail(v.get("cdn_path") or v.get("cdn"))) or "이미지"
+        t = x.get("texts") or []
+        text = "\n".join(str(s) for s in (t if isinstance(t, list) else [t]) if str(s).strip())
+        storage = next((str(x[k]) for k in ("storage", "storage_method", "storage_instructions")
+                        if isinstance(x.get(k), str) and x[k].strip()), "")
+        if len(text) > IMAGE_VIEW_MAX:
+            text = text[:IMAGE_VIEW_MAX] + f"\n… (뒤 {len(text) - IMAGE_VIEW_MAX}자 줄임)"
+        rows.append({"label": label, "text": text, "storage": storage})
+
+    def order(r):
+        m = re.match(r"(대표·추가|상세) 이미지 (\d+)번째", r["label"])
+        return (0 if m and m.group(1) != "상세" else 1, int(m.group(2))) if m else (2, 0)
+    rows.sort(key=order)
+    return {"total": len(_image_paths(s3)) if s3 else len(rows), "rows": rows}
 
 
 def doc_view_type(path):
