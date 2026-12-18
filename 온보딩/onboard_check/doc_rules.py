@@ -28,6 +28,8 @@ DOC_PROMPT = '''첨부한 서류(또는 라벨 사진)를 읽고 아래 JSON 하
  "flash_c": (MSDS만) 9번 항목 인화점 숫자(℃). 숫자가 없으면 null, "flash_text": 인화점 칸 원문,
  "test_result": (위험물판정시험결과서만) "dangerous" | "non_dangerous" | "unclear",
  "gas_type": (고압가스확인서만) "compressed" | "liquefied" | "none" | "unknown", "pressure_mpa": 상용압력 숫자(MPa) 또는 null, "pressure_text": 상용압력 칸 원문, "gas_reason": 고압가스가 아닌 상세 사유 원문,
+ "has_label": 이 파일 안에 제품 라벨·표시사항 사진(또는 라벨 도안)이 함께 들어 있으면 true. kind가 "label"이 아니어도 본다 (예: 확약서 뒤쪽 쪽에 라벨 사진을 붙여 낸 경우). true이면 아래 label_ 항목들도 그 라벨을 보고 채운다,
+ "label_maker": 그 라벨에 적힌 제조사 또는 수입사 이름 (라벨에 없으면 빈 값),
  "label_kind": (라벨만) "real"(실물에 붙은 라벨 사진) | "design"(인쇄용 도안·시안) | "unclear",
  "label_ghs": 라벨에 위험 그림문자(빨간 마름모)가 있으면 true, "label_md_mark": 라벨에 '의료기기' 또는 '체외진단의료기기' 글자가 있으면 true,
  "license_no": 의료기기 허가·인증·신고 번호 원문, "label_origin": 라벨에 적힌 원산지·제조국,
@@ -54,10 +56,10 @@ _ENUMS = {
 }
 _STRS = ("maker", "seller", "issuer", "msds15_dg_text", "chem_law_text", "flash_text", "pressure_text", "gas_reason",
          "license_no", "label_origin", "ext_maker", "ext_type", "ext_approval_no", "ext_agent_weight", "room_temp_quote",
-         "not_medical_quote")
+         "not_medical_quote", "label_maker")
 _LISTS = ("ids", "product_names")
 _NUMS = ("flash_c", "pressure_mpa")
-_BOOLS = ("label_ghs", "label_md_mark", "no_report_phrase")
+_BOOLS = ("label_ghs", "label_md_mark", "no_report_phrase", "has_label")
 _EMPTY = {"", "none", "null", "unknown", "없음", "해당없음", "n/a", "-"}
 
 FLASH_LIMIT_C = 250.0  # 15번이 비어 있을 때 9번 인화점이 이 온도 미만이면 석유류로 본다
@@ -123,6 +125,16 @@ def name_keys(s):
     return list(dict.fromkeys(k for k in keys if len(k) >= 2))
 
 
+def name_score(a, b):
+    """두 이름이 얼마나 같은지 0~100 (%). 한쪽이 다른 쪽을 포함하면 100, 아니면 글자 배열이 겹치는 비율. 비교할 값이 없으면 None."""
+    ka, kb = name_keys(a), name_keys(b)
+    if not ka or not kb:
+        return None
+    if any(x in y or y in x for x in ka for y in kb):
+        return 100
+    return round(max(difflib.SequenceMatcher(None, x, y).ratio() for x in ka for y in kb) * 100)
+
+
 def name_match(a, b):
     """두 이름 → "same" | "diff"(확실히 다름) | "unsure"(비슷하지만 같다고 못 함) | ""(비교할 값이 없음)."""
     if _INFO_JUNK_RE.search(str(a or "")) or _INFO_JUNK_RE.search(str(b or "")):
@@ -144,6 +156,41 @@ def _name_problem(what, theirs, mine, miss, unsure, soft=False):
         miss.append(f"{what}이 상품 정보와 다름 {pair}")
     elif st in ("diff", "unsure"):
         unsure.append(f"{what}이 상품 정보와 같은지 확인 필요 {pair}")
+
+
+def pledge_match_notes(details, ours, info):
+    """확약서를 상품 정보와 대조한 결과를 서류마다 한 줄로 (판정은 pledge_problems가 한다. 이것은 보여 주기용).
+    예: "화학물질첨부확약서 (서류 1번)와 상품 정보 대조: 상품 번호 일치, 제조사 일치, 판매자명 일치"."""
+    info, out = info or {}, []
+
+    def name(what, theirs, mine):
+        if not theirs:
+            return f"{what} 미기재"
+        if not mine:
+            return f"{what} 대조 안 함(상품 정보에 값 없음)"
+        st = name_match(theirs, mine)
+        sc = name_score(theirs, mine)
+        pct = f" {sc}%" if sc is not None else ""
+        if st == "same":
+            return f"{what} 일치{pct}"
+        pair = f"(확약서 '{str(theirs)[:20]}', 상품 정보 '{str(mine)[:20]}')"
+        return {"diff": f"{what} 다름{pct} {pair}", "unsure": f"{what} 비슷함{pct}·확인 필요 {pair}"}.get(st, f"{what} 대조 안 함(상품 정보에 값 없음)")
+
+    for kind in ("chem_pledge", "same_pledge"):
+        docs = of_kind(details, kind)
+        if not docs:
+            continue
+        d = min(docs, key=lambda x: tuple(len(v) for v in pledge_problems(x, kind, ours, info)))
+        st = ids_state(d, ours)
+        parts = [{"ok": "상품 번호 일치" if d.get("ids") else "상품 목록 있음(번호는 없음)", "other": "이 상품 번호가 목록에 없음"}.get(st, "상품 번호 미기재")]
+        if kind == "chem_pledge":
+            parts.append(name("제조사", d.get("maker"), info.get("maker")))
+            if d.get("seller"):
+                parts.append(name("판매자명", d.get("seller"), info.get("seller")))
+        else:
+            parts.append(name("판매자명", d.get("seller") or d.get("issuer"), info.get("seller")))
+        out.append(f"{KIND_KO.get(kind, kind)}{where(d)}와 상품 정보 대조: " + ", ".join(parts))
+    return out
 
 
 def pledge_name_notes(details, info):
@@ -269,21 +316,38 @@ def msds_state(details):
     states = [(msds15_status(d), d) for d in msds]
     for st, d in states:
         if st == "class":
-            return "석유류", f"MSDS 15번 위험물안전관리법: {d['msds15_dg_text'][:40]}" + where(d)
-    if all(st == "not_applicable" for st, _ in states):
-        return "비위험물", "MSDS 15번 위험물안전관리법 해당없음"
-    fl = [flash_state(d) for st, d in states if st != "not_applicable"]
-    for s, why in fl:
-        if s == "dg":
-            return "인화점위험", "MSDS 15번 자료없음·공란·성분별 표시 → " + why
-    if all(s == "non_dg" for s, _ in fl):
-        return "비위험물", fl[0][1]
+            return "석유류", f"MSDS 15번 위험물안전관리법: {d['msds15_dg_text'][:40]}" + where(d) + " → 위험물에 해당"
     kinds = {"substance_only": "성분별 표시", "no_data": "자료없음", "blank": "공란", "absent": "항목 없음"}
-    return "자료없음", "MSDS 15번 " + "·".join(dict.fromkeys(kinds.get(st, st) for st, _ in states if st != "not_applicable")) + ", 9번 인화점도 확인 안 됨"
+
+    def line15(st, d):  # 그 서류의 15번 줄을 원문과 함께
+        t = str(d.get("msds15_dg_text") or "").strip()
+        return "MSDS 15번 위험물안전관리법 " + (f"'{t[:40]}'" if t else kinds.get(st, "해당없음")) + where(d)
+
+    if all(st == "not_applicable" for st, _ in states):
+        return "비위험물", "; ".join(dict.fromkeys(line15(st, d) for st, d in states)) + " → 위험물에 해당하지 않음"
+    rest = [(st, d) for st, d in states if st != "not_applicable"]
+    fl = [flash_state(d) for st, d in rest]
+    for (st, d), (s, why) in zip(rest, fl):
+        if s == "dg":
+            return "인화점위험", f"MSDS 15번 {kinds.get(st, st)}{where(d)} → {why} → 위험물로 봄"
+    if all(s == "non_dg" for s, _ in fl):
+        return "비위험물", f"MSDS 15번 {kinds.get(rest[0][0], rest[0][0])}{where(rest[0][1])} → {fl[0][1]} → 위험물에 해당하지 않음"
+    return "자료없음", ("MSDS 15번 " + "·".join(dict.fromkeys(kinds.get(st, st) for st, _ in rest)) + ", 9번 인화점도 확인 안 됨"
+                    + where_all([d for _, d in rest]) + " → MSDS로는 판단할 수 없음")
+
+
+def labels_of(details):
+    """라벨로 볼 서류: 라벨 파일 + 다른 서류(확약서 등) 파일 안에 함께 들어 있는 라벨.
+    함께 들어 있는 라벨의 제조·수입사는 그 라벨에 적힌 이름(label_maker)만 본다 (확약서 본문의 제조사를 라벨 것으로 치지 않음)."""
+    return of_kind(details, "label") + [dict(d, maker=d.get("label_maker") or "") for d in details
+                                        if d.get("kind") != "label" and d.get("has_label")]
+
+
+LABEL_HINT_RE = re.compile(r"라벨|표시\s*사항|label", re.I)
 
 
 def label_issue(details, need_maker, has_msds):
-    labels = of_kind(details, "label")
+    labels = labels_of(details)
     if not labels:
         return "라벨 미제출 → 라벨 요청"
     if need_maker and not any(d["maker"] for d in labels):
@@ -320,7 +384,9 @@ def chem_pledge_state(details, ours, info=None):
         return ("MSDS요청" if "MSDS 요청" in issue else "불완전"), issue
     if unsure:
         return None, "화학물질첨부확약서 " + unsure[0]
-    return "완전", "화학물질첨부확약서(직인·상품목록·제조사) + 라벨(제조·수입사) 확인"
+    labels = [d for d in labels_of(details) if d["maker"]]
+    return "완전", ("화학물질첨부확약서" + where(cd) + "의 직인·상품목록·제조사 확인, 라벨" + where_all(labels[:1])
+                  + f"의 제조·수입사 '{labels[0]['maker'][:20]}' 확인 → 위험물에 해당하지 않는 것으로 처리")
 
 
 def tg_stated(details):

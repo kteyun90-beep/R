@@ -101,10 +101,7 @@ def _report(a):
             golden_text = (f"기준이 없어 지금 결과 {len(now)}건을 기준으로 저장 → {a.base}\n"
                            f"작업자와 최종 판정 일치: {same}/{n}건" + (f" ({same / n * 100:.1f}%)" if n else ""))
             extra.append(("지난 결과와 비교", golden_text.splitlines(), rg.FIELDS, []))
-    _ws = rp.worker_sheet(results, rows, workers)
-    if _ws:
-        extra.insert(0, _ws)  # 작업자 결과와 일치 여부를 따로 모은 시트
-    for path in rp.write(a.out, fields, rows, extra):
+    for path in rp.write(a.out, fields, rows, extra, rp.summary_data(results, rows, workers)):
         print(f"결과표 {len(rows)}건 → {path}")
     if workers:
         n = sum(1 for r in rows if r["일치"] == "X")

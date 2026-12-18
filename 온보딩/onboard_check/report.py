@@ -1,7 +1,8 @@
 """제품별 결과표: 새 엔진 판정, 유형별 판정, 짧은 판정 이유, 대상으로 본 근거, 작업자 결과와 일치 여부.
 
 엑셀에서 바로 열리도록 CSV(utf-8-sig)를 쓰고, openpyxl이 있으면 .xlsx도 쓴다.
-.xlsx의 첫 시트 '검수결과'는 사람이 읽는 핵심(판정·걸린 유형·이유·근거 문구·위치·조치), 둘째 시트 '상세'는 CSV와 같은 전체 열이다.
+.xlsx는 시트 두 개다. '검수결과'(상품 하나가 한 줄: 판정·유형·이유와 근거·셀러에게 요청·사람이 확인할 것)와 '요약'(건수와 일치율).
+유형별 판정, 판정 메모처럼 자세한 열은 CSV에만 있다.
 """
 from __future__ import annotations
 
@@ -116,7 +117,7 @@ def legacy_reasons(product):
 # 결과 파일(results.jsonl)의 'notes', 결과표의 '판정 메모' 열, why 명령에 나온다
 NOTE_KEYS = ("sdp_note", "md_note", "md_dropped", "hpg_note", "tf_note", "sc_note", "ml_quote", "storage_alt", "storage_season", "storage_recommend",
              "storage_ai", "storage_temp", "storage_nonfood", "storage_lowtemp", "storage_ignored", "storage_scope", "storage_sdp_text", "md_scope", "ml_where", "grain_note", "storage_banner", "banner_note", "md_parts", "cosmetic_label",
-             "cosmetic_fragrance", "quasi_drug", "dg_name", "dgtg", "sc_origin_ing", "doc_note", "gate_note", "word_note", "md_hint",
+             "cosmetic_fragrance", "quasi_drug", "dg_name", "dg_basis", "sc_origin_ing", "doc_note", "gate_note", "word_note", "md_hint",
              "ghs_where")
 
 
@@ -156,8 +157,11 @@ def summarize(result, product=None):
     if not parts:
         exempt = [f"{c.get('name')}: {(c.get('findings') or [{}])[0].get('message', '')}"
                   for c in result.get("checks") or [] if c.get("exempt")]
-        on = [c.get("name") for c in result.get("checks") or [] if c.get("verdict") not in ("NA", None)]
-        parts = exempt or ["대상 유형 모두 통과: " + ", ".join(on) if on else "대상 유형 없음"]
+        on = [c.get("name") for c in result.get("checks") or [] if c.get("verdict") not in ("NA", None)
+              and not str(c.get("check", "")).startswith("ALL")]
+        ptype = str(((product or {}).get("legacy") or {}).get("product_type") or "").strip()
+        none = f"제품군 '{ptype}' → 검수유형에 해당하지 않음" if ptype else "대상 유형 없음"
+        parts = exempt or ["대상 유형 모두 통과: " + ", ".join(on) if on else none]
     reason = _bullets(parts, MAX_ALL * 2)
 
     leg = legacy_reasons(product or {})
@@ -209,6 +213,7 @@ def build_rows(results, products=None, workers=None):
         row = {"VIID": pid, "상품명": (p.get("text") or {}).get("name", ""), "새엔진": r.get("final", ""),
                "판정 이유": reason, "판정 메모": _bullets(notes, MAX_ALL * 3, 220),
                "못 읽은 자료": _cut(r.get("missing") or missing_sources(p), 300), "대상 근거": basis}
+        row["_ptype"] = str((p.get("legacy") or {}).get("product_type") or (r.get("explain") or {}).get("ptype") or "").strip()
         row["_explain"] = r.get("explain") or ex.build(r, p)  # '검수결과' 시트용. CSV·상세 시트에는 안 나감
         row["근거 문구"] = quote_text(row["_explain"])
         row.update({cid: by.get(cid, "") for cid in check_ids})
@@ -231,10 +236,10 @@ def mismatch_causes(results, workers, top=15):
         wv = str((workers.get(pid) or {}).get("verdict") or "").upper()
         if not wv or wv == r.get("final"):
             continue
-        keys = []
+        keys = [f"{i['type']}: {_cut(_split_hold(i['reason'])[0], 60)}" for i in (r.get("explain") or {}).get("items") or [] if i.get("verdict") == r.get("final")][:1]
         for c in r.get("checks") or []:
             for f in c.get("findings") or []:
-                if f.get("verdict") == r.get("final") and r.get("final") != "APPROVE":
+                if f.get("verdict") == r.get("final") and r.get("final") != "APPROVE" and not keys:
                     msg = _HOLD_RE.sub(lambda m: m.group(1) + " 확인 필요", str(f.get("message") or ""))
                     keys.append(f"{c.get('name')}: {_cut(msg, 50)}")
         key = f"엔진 {r.get('final')} / 작업자 {wv} | " + (keys[0] if keys else "엔진은 걸리는 것 없음")
@@ -269,10 +274,10 @@ def _extra_sheet(wb, title, lines, xfields, xrows, fill, openpyxl, Font, Pattern
             color = fill.get(str(cell.value or ""))
             if color:
                 cell.fill = PatternFill("solid", fgColor=color)
-    widths = {"상품명": 40, "바뀐 유형": 45, "작업자 사유": 34, "구분": 22, "엔진 판정 이유": 70, "VIID": 16}
+    widths = {"상품명": 40, "대상 문장": 50, "바뀐 유형": 45, "작업자 사유": 34, "구분": 22, "엔진 판정 이유": 70, "VIID": 16}
     for i, k in enumerate(xfields, 1):
         xs.column_dimensions[openpyxl.utils.get_column_letter(i)].width = widths.get(k, 14)
-    if "일치" in xfields:  # 작업자 비교 시트: 다른 건(X)은 빨갛게, 긴 글은 줄바꿈
+    if "일치" in xfields:  # 비교 시트: 다른 건(X)은 빨갛게, 긴 글은 줄바꿈
         from openpyxl.styles import Alignment
         col = xfields.index("일치")
         for row in xs.iter_rows(min_row=head + 1):
@@ -286,12 +291,13 @@ def _extra_sheet(wb, title, lines, xfields, xrows, fill, openpyxl, Font, Pattern
         xs.auto_filter.ref = f"A{head}:{openpyxl.utils.get_column_letter(len(xfields))}{head + len(xrows)}"
 
 
-# ---- 엑셀 첫 시트: 사람이 읽는 핵심 ----
+# ---- 엑셀 첫 시트 '검수결과': 상품 하나가 한 줄 ----
 
-VERDICT_FILL = {"DROP": "F4B6B6", "REJECT": "FAD7C0", "HOLD": "FFEFB0", "APPROVE": "D5EBCF"}
-MAX_ITEMS = 5  # 한 상품에 이유가 많으면 무거운 것부터 이만큼만 (전부는 '상세' 시트의 판정 이유)
-KEY_WIDTHS = {"번호": 8, "VIID": 15, "상품명": 34, "판정": 11, "걸린 유형": 17, "이유": 40, "근거 문구": 46, "근거 위치": 25,
-              "필요한 조치": 34, "참고": 46, "지난 판정": 11, "변화": 12, "작업자": 11, "일치": 8, "작업자 사유": 28}
+VERDICT_FILL = {"DROP": "F9D2D0", "REJECT": "FCE1CC", "HOLD": "FFF1C2", "APPROVE": "DDF0DC"}
+VERDICT_INK = {"DROP": "9B1C13", "REJECT": "9A4308", "HOLD": "7A5200", "APPROVE": "1B6535"}
+MAX_ITEMS = 4  # 한 상품에 이유가 많으면 무거운 것부터 이만큼만 (전부는 단건 화면과 CSV)
+KEY_WIDTHS = {"판정": 10, "VIID": 14, "상품명": 32, "유형": 17, "이유와 근거": 56, "셀러에게 요청": 42, "사람이 확인할 것": 34, "참고": 36,
+              "지난 판정": 10, "변화": 11, "작업자": 12, "일치": 9, "작업자 사유": 24}
 
 
 def _quote_lines(quotes):
@@ -310,10 +316,10 @@ def _quote_lines(quotes):
 
 
 def quote_text(x):
-    """판정 이유 → 근거 문구 칸에 넣을 글자 (CSV·상세 시트용): 한 줄에 하나씩 [유형] "문구" ← 위치 · 까닭."""
+    """판정 이유 → 근거 문구 칸에 넣을 글자 (CSV용): 한 줄에 하나씩 [유형] "문구" ← 위치 · 까닭."""
     items = x.get("items") or x.get("passed") or []
     out = []
-    for it in items[:MAX_ITEMS]:
+    for it in items[:6]:
         qs = it.get("quotes") or []
         out += [f"[{it['type']}] {ex.quote_line(q)}" for q in ex.merged(qs)]
         if not qs and x.get("items") and it.get("no_quote"):
@@ -321,35 +327,94 @@ def quote_text(x):
     return "\n".join(dict.fromkeys(out))
 
 
-def key_row(no, row):
-    """결과 한 건 → '검수결과' 시트의 한 줄. 이유가 여러 개면 칸마다 ①②③으로 맞춰 적는다."""
-    x = row.get("_explain") or {}
-    items = (x.get("items") or x.get("passed") or [])[:MAX_ITEMS]
-    many = len(items) > 1
-    types, reasons, quotes, wheres, actions, notes = [], [], [], [], {}, []
-    for i, it in enumerate(items):
-        n = "①②③④⑤"[i] + " " if many else ""
-        same = all(y["verdict"] == items[0]["verdict"] for y in items)
-        types.append(n + it["type"] + ("" if same else f" [{ex.VERDICT_KO.get(it['verdict'], '')}]"))
-        reasons.append(n + it["reason"] + (f"\n   → {it['point']}" if it.get("point") and x.get("items") else ""))
-        if it.get("action"):
-            actions[it["action"]] = actions.get(it["action"], "") + n.strip()  # 같은 조치는 '②③ 사람이 직접 확인'으로 묶는다
-        lines = _quote_lines(it.get("quotes") or [])
-        for body, qs, where, whys in lines:
-            quotes.append((n, body, qs, " ← " + ", ".join(whys) if whys else ""))
-            wheres.append(n + where)
-        if not lines and x.get("items") and it.get("no_quote"):
-            quotes.append((n, "", [], "(" + it["no_quote"] + ")"))
-        notes += [n + "· " + _cut(d, 160) for d in it.get("detail") or []]
-    if not x.get("items"):  # 승인: 조치 칸은 비우고, 왜 통과했는지만 적는다
-        actions = {}
-        reasons = reasons or ["검수 대상 유형에 해당하지 않음"]
-        types = [t + " 확인" for t in types] or ["대상 유형 없음"]
-    if row.get("못 읽은 자료"):
-        notes.insert(0, "못 읽은 자료: " + row["못 읽은 자료"])
-    out = {"번호": no, "VIID": row.get("VIID", ""), "상품명": row.get("상품명", ""), "판정": ex.VERDICT_KO.get(row.get("새엔진"), row.get("새엔진", "")),
-           "걸린 유형": "\n".join(types), "이유": "\n".join(reasons), "근거 문구": quotes, "근거 위치": "\n".join(dict.fromkeys(wheres)),
-           "필요한 조치": "\n".join(f"{n} {a}".strip() for a, n in actions.items()), "참고": "\n".join(dict.fromkeys(notes))}
+def plain_missing(text):
+    """못 읽은 자료 안내를 짧은 말로. '이미지 2장 중 1장 분석 안 됨, 0장 결과 못 읽음' → '이미지 2장 중 1장을 못 읽음'."""
+    t = re.sub(r"\s+", " ", str(text or "")).strip()
+    t = re.sub(r"이미지 (\d+)장 중 (\d+)장 분석 안 됨, (\d+)장 결과 못 읽음", lambda m: f"이미지 {m[1]}장 중 {int(m[2]) + int(m[3])}장을 못 읽음", t)
+    t = re.sub(r"첨부 서류 (\d+)건 중 (\d+)건만 파싱됨", lambda m: f"첨부 서류 {m[1]}건 중 {int(m[1]) - int(m[2])}건을 못 읽음", t)
+    t = re.sub(r"첨부 서류 (\d+)건의 파싱 결과 없음", r"첨부 서류 \1건을 못 읽음", t)
+    t = re.sub(r"첨부 서류 (\d+)건을 항목별로 다시 읽지 못함( \([^()]*\))?", r"첨부 서류 \1건의 세부 항목을 못 읽음", t)
+    return re.sub(r"상품 이해\(LLM\) 실패( \([^()]*\))?", "AI가 상품을 파악하지 못함", t)
+
+
+def _split_hold(reason):
+    """'…확인하지 못함 (까닭)' → ('…확인하지 못함', '까닭'). 까닭이 없으면 ''."""
+    m = re.match(r"^(.*?(?:못함|필요))\s*\((.+)\)$", str(reason or ""), re.S)
+    return (m[1], plain_missing(m[2])) if m else (str(reason or ""), "")
+
+
+def _short_quote(body, qs, n=60):
+    """긴 문장은 근거 문구 앞뒤만 남긴다."""
+    body = re.sub(r"\s+", " ", body).strip()
+    if len(body) <= n:
+        return body
+    at = max(0, min((body.find(q) for q in qs if q in body), default=0) - 14)
+    cut = body[at:at + n]
+    return ("…" if at else "") + cut.strip() + ("…" if at + n < len(body) else "")
+
+
+_FILE_RE = re.compile(r"\((서류 \d+번) [^()]*\)")
+
+
+def _asks(items):
+    """셀러에게 보낼 요청. '빠진 서류 요청'처럼 뭉뚱그린 조치는 무엇이 빠졌는지 적힌 메모로 바꾼다 (단건 화면과 같은 말)."""
+    out = []
+    for it in items:
+        act = str(it.get("action") or "")
+        if it.get("verdict") not in ("DROP", "REJECT") or act in ("", "등록불가", "반려", "사람이 직접 확인"):
+            continue
+        exact = []
+        for d in (str(d) for d in it.get("detail") or []):
+            if "누락:" in d:
+                exact.append(re.sub(r"^(.+?) 누락:\s*", r"\1 보완: ", d))
+            elif "세트 중 하나 필요:" in d:
+                exact.append("서류 세트 중 하나 제출\n" + "\n".join(p.strip() for p in d.split("세트 중 하나 필요:", 1)[1].split(" / ")))
+        out += [_FILE_RE.sub(r"(\1)", t) for t in exact or [act]]
+    return list(dict.fromkeys(out))
+
+
+def _memo(items):
+    """참고 칸: 확약서 대조 결과, 서류 판단, 품목표 판단만 짧게."""
+    out = []
+    for d in (str(d) for it in items for d in it.get("detail") or []):
+        m = re.match(r"^(\S+확약서).*?와 상품 정보 대조:\s*(.*)$", d)
+        if m:
+            parts = [re.sub(r"\s*\(확약서.*$", "", p) for p in re.split(r",\s*(?=상품 번호|상품 목록|이 상품 번호|제조사|판매자명)", m[2]) if "대조 안 함" not in p]
+            out.append(f"{m[1]} 대조: " + " · ".join(parts))
+        elif re.match(r"MSDS (15번|성분|9번)|위험물판정시험결과서|물질별 함량기준", d):
+            out.append(_cut(_FILE_RE.sub(r"(\1)", d), 110))
+        elif d.startswith("위험물·유해물질(DG/TG) 확인:") and "서류로 검수" not in d:
+            m = re.search(r"상품을 '([^']*)'", d)
+            why = "품목표에서 검수 없이 승인" if "검수 없이 승인" in d else "위험물 품목 아님"
+            out.append(f"위험물: '{m[1]}' → {why}" if m else why)
+    return list(dict.fromkeys(out))[:4]
+
+
+def key_row(row):
+    """결과 한 건 → '검수결과' 시트의 한 줄. 긴 설명은 넣지 않는다 (전부는 단건 화면과 CSV).
+
+    이유: [(유형, 이유, [(문장, [근거 문구], 꼬리말)])]. 자료를 못 읽어 생긴 보류는 이유가 아니라 '사람이 확인할 것'에 적는다."""
+    x, final = row.get("_explain") or {}, row.get("새엔진", "")
+    items, passed = x.get("items") or [], x.get("passed") or []
+    main = [i for i in items if i.get("verdict") in ("DROP", "REJECT")] if final in ("DROP", "REJECT") else items or passed
+    holds = [i for i in items if i.get("verdict") == "HOLD" and i not in main]
+    causes, reasons = [plain_missing(p) for p in str(row.get("못 읽은 자료") or "").split(" / ") if p.strip()], []
+    for it in main[:MAX_ITEMS]:
+        reason, cause = _split_hold(it["reason"]) if it.get("verdict") == "HOLD" else (it["reason"], "")
+        causes.append(cause)
+        quotes = [(_short_quote(body, qs), qs, where.split(" (")[0] + (" · " + re.sub(r"\s*\(.*\)$", "", whys[0]) if whys else ""))
+                  for body, qs, where, whys in _quote_lines([q for q in it.get("quotes") or [] if q.get("where") != ex.NOT_FOUND])][:3]
+        reasons.append((it["type"], reason, quotes))
+    if len(main) > MAX_ITEMS:
+        reasons.append(("", f"그 밖에 {len(main) - MAX_ITEMS}개 유형", []))
+    todo = list(dict.fromkeys(c for c in causes if c))
+    todo += [f"{i['type']}: {_split_hold(i['reason'])[0]}" for i in holds[:2]] + ([f"그 밖에 {len(holds) - 2}개 유형도 확인 필요"] if len(holds) > 2 else [])
+    if final == "HOLD" and not todo:
+        todo = ["왼쪽 이유를 직접 확인"]
+    out = {"판정": ex.VERDICT_KO.get(final, final), "VIID": row.get("VIID", ""), "상품명": row.get("상품명", ""), "_제품군": row.get("_ptype", ""),
+           "유형": "\n".join(dict.fromkeys(t for t, _, _ in reasons if t)) or "해당 없음",
+           "이유와 근거": reasons or [("", "검수유형에 해당하지 않음", [])],
+           "셀러에게 요청": "\n".join(_asks(main)), "사람이 확인할 것": "\n".join(todo), "참고": "\n".join(_memo(main + (passed if main is not passed else [])))}
     for k in ("지난 판정", "작업자"):
         out[k] = ex.VERDICT_KO.get(row.get(k), row.get(k, ""))
     for k in ("변화", "일치", "작업자 사유"):
@@ -358,9 +423,9 @@ def key_row(no, row):
 
 
 def key_fields(rows):
-    fields = ["번호", "VIID", "상품명", "판정", "걸린 유형", "이유", "근거 문구", "근거 위치", "필요한 조치", "참고"]
+    fields = ["판정", "VIID", "상품명", "유형", "이유와 근거", "셀러에게 요청", "사람이 확인할 것", "참고"]
     if any("지난 판정" in r for r in rows):
-        fields[4:4] = ["지난 판정", "변화"]
+        fields[1:1] = ["지난 판정", "변화"]
     if any(r.get("작업자") for r in rows):
         fields += ["작업자", "일치", "작업자 사유"]
     return fields
@@ -372,50 +437,50 @@ def _safe(text):
     return "'" + text if text[:1] == "=" else text
 
 
-def _rich(quotes):
-    """근거 문구 칸: 판정 이유가 된 글자를 굵은 빨간색으로. 엑셀 도구 판이 낮으면 그냥 글자로."""
-    plain = _quote_plain(quotes)
+def _reason_parts(reasons):
+    """이유 칸 → [(글자, 모양)]. 모양: b 유형·이유, q 근거 문장, h 근거 문구(빨강), g 위치(회색). 이유가 하나면 유형 이름은 옆 칸에 있으니 뺀다."""
+    out = []
+    for n, (typ, reason, quotes) in enumerate(reasons):
+        out.append((("\n" if n else "") + (f"[{typ}] " if typ and len(reasons) > 1 else "") + reason, "b"))
+        for body, qs, tail in quotes:
+            out.append(("\n“", "q"))
+            at = 0
+            for m in re.finditer("|".join(re.escape(q) for q in sorted(qs, key=len, reverse=True)), body):
+                out += [(body[at:m.start()], "q"), (m.group(0), "h")]
+                at = m.end()
+            out += [(body[at:] + "”", "q"), ("  " + tail, "g")]
+    merged = []  # 빈칸뿐인 조각은 엑셀이 '손상된 파일'로 보므로 앞 조각에 붙인다
+    for t, k in out:
+        if t and (not t.strip() or (merged and merged[-1][1] == k)) and merged:
+            merged[-1] = (merged[-1][0] + t, merged[-1][1])
+        elif t:
+            merged.append((t, k))
+    return merged
+
+
+def _rich(parts, styles):
+    """[(글자, 모양)] → 한 칸 안에서 글자 모양이 다른 값. 엑셀 도구 판이 낮으면 그냥 글자로."""
+    plain = _safe("".join(t for t, _ in parts))
     try:
         from openpyxl.cell.rich_text import CellRichText, TextBlock
         from openpyxl.cell.text import InlineFont
     except ImportError:
         return plain
-    if not quotes:
-        return ""
-    hot, base, parts = InlineFont(b=True, color="C00000", sz=10), InlineFont(sz=10), []
-    for i, (n, body, qs, tail) in enumerate(quotes):
-        if not qs:  # 근거 문구가 없는 항목: 까닭만 회색 글자로
-            parts.append(TextBlock(InlineFont(sz=9, color="808080"), ("\n" if i else "") + n + _safe(tail)))
-            continue
-        buf = ("\n" if i else "") + n + '"'
-        body = _safe(body)
-        rx = re.compile("|".join(re.escape(_safe(q)) for q in sorted(qs, key=len, reverse=True)))
-        at = 0
-        for m in rx.finditer(body):
-            buf += body[at:m.start()]
-            if buf and not buf.strip() and parts:
-                parts[-1].text += buf  # 빈칸뿐인 조각은 엑셀이 '손상된 파일'로 보므로 앞 단어에 붙인다
-            elif buf:
-                parts.append(TextBlock(base, buf))
-            parts.append(TextBlock(hot, m.group(0)))
-            buf, at = "", m.end()
-        buf += body[at:] + '"'
-        parts.append(TextBlock(base, buf))
-        if tail:
-            parts.append(TextBlock(InlineFont(sz=9, color="808080"), _safe(tail)))
-    return CellRichText(*parts)
+    if len(parts) < 2:
+        return plain
+    return CellRichText(*(TextBlock(InlineFont(rFont=FONT, **styles[k]), re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f]", "", t)) for t, k in parts))
 
 
-def _quote_plain(quotes):
-    return "\n".join((f'{n}"{_safe(body)}"' if qs else n) + _safe(tail) for n, body, qs, tail in quotes)
+FONT = "맑은 고딕"
+_RICH = {"b": {"sz": 10, "color": "1F2933"}, "q": {"sz": 9, "color": "4B5563"}, "h": {"sz": 9, "color": "C00000", "b": True}, "p": {"sz": 9, "color": "1B6535", "b": True}, "g": {"sz": 9, "color": "8A94A0"}}
 
 
 def _lines_needed(text, width):
-    """칸 너비에서 몇 줄이 되는지 어림 (한글은 두 칸)."""
+    """칸 너비에서 몇 줄이 되는지 어림 (맑은 고딕 10 기준: 한글 한 자가 1.75칸쯤)."""
     n = 0
     for line in str(text or "").split("\n"):
-        w = sum(2 if ord(c) > 0x2000 else 1 for c in line)
-        n += max(1, -(-w // max(1, int(width) - 2)))
+        w = sum(1.75 if ord(c) > 0x2000 else 0.95 for c in line)
+        n += max(1, int(-(-w // max(1, int(width) - 2))))
     return n
 
 
@@ -423,51 +488,155 @@ def _key_sheet(ws, rows, openpyxl):
     from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
     letter = openpyxl.utils.get_column_letter
     fields = key_fields(rows)
-    line = Side(style="thin", color="D0D5DB")
-    box = Border(left=line, right=line, top=line, bottom=line)
     counts = {}
     for r in rows:
         counts[r.get("새엔진", "")] = counts.get(r.get("새엔진", ""), 0) + 1
-    ws["A1"] = f"전체 {len(rows)}건   " + "   ".join(f"{ex.VERDICT_KO.get(k, k)} {counts[k]}건" for k in ("DROP", "REJECT", "HOLD", "APPROVE") if counts.get(k))
-    ws["A1"].font = Font(bold=True, size=12)
-    ws.row_dimensions[1].height = 24
+    title = f"전체 {len(rows)}건   |   " + "   ".join(f"{ex.VERDICT_KO.get(k, k)} {counts[k]}" for k in ("DROP", "REJECT", "HOLD", "APPROVE") if counts.get(k))
+    work = [r for r in rows if r.get("작업자")]
+    if work:
+        same = sum(1 for r in work if r.get("일치") == "O")
+        title += f"   |   작업자와 일치 {same}/{len(work)} ({same / len(work) * 100:.0f}%)"
+    ws["A1"] = title
+    ws["A1"].font = Font(name=FONT, bold=True, size=12, color="1F2933")
+    ws["A1"].alignment = Alignment(vertical="center")
+    ws.row_dimensions[1].height = 30
+    line = Border(bottom=Side(style="thin", color="DDE2E8"))
     for i, k in enumerate(fields, 1):
         c = ws.cell(2, i, k)
-        c.font, c.fill, c.border = Font(bold=True, color="FFFFFF", size=10), PatternFill("solid", fgColor="2F4156"), box
-        c.alignment = Alignment(horizontal="center", vertical="center")
+        c.font, c.fill = Font(name=FONT, bold=True, size=10, color="3B4754"), PatternFill("solid", fgColor="EEF1F5")
+        c.border = Border(top=Side(style="thin", color="B8C1CC"), bottom=Side(style="thin", color="B8C1CC"))
+        c.alignment = Alignment(horizontal="center" if k in _MID else "left", vertical="center", indent=0 if k in _MID else 1)
         ws.column_dimensions[letter(i)].width = KEY_WIDTHS.get(k, 14)
-    ws.row_dimensions[2].height = 22
-    ko = {ex.VERDICT_KO[k]: v for k, v in VERDICT_FILL.items()}
-    for no, r in enumerate(rows, 1):
-        key, need = key_row(no, r), 1
+    ws.row_dimensions[2].height = 24
+    code = {v: k for k, v in ex.VERDICT_KO.items()}
+    for no, r in enumerate(rows, 3):
+        key, need = key_row(r), 1
         for i, k in enumerate(fields, 1):
-            v = key.get(k, "")
-            if k == "근거 문구":
-                need = max(need, _lines_needed(_quote_plain(v), KEY_WIDTHS[k]))
-                v = _rich(v)
-            elif k != "번호":
+            v, plain, c = key.get(k, ""), None, ws.cell(no, i)
+            font = dict(name=FONT, size=10, color="1F2933")
+            if k == "이유와 근거":
+                parts = _reason_parts(v)
+                if r.get("새엔진") == "APPROVE":  # 통과한 문구는 빨강이 아니라 초록
+                    parts = [(t, "p" if m == "h" else m) for t, m in parts]
+                plain, v = "".join(t for t, _ in parts), _rich(parts, _RICH)
+            elif k == "상품명" and key["_제품군"]:
+                parts = [(_safe(v) or "상품명 없음", "b"), ("\n" + key["_제품군"], "g")]
+                plain, v = "".join(t for t, _ in parts), _rich(parts, _RICH)
+            elif k == "VIID" and re.fullmatch(r"[1-9]\d{0,14}", str(v)):
+                v, c.number_format = int(v), "0"  # 숫자로 넣어야 '텍스트로 저장된 숫자' 표시가 안 붙는다
+            else:
                 v = _safe(v)
-                need = max(need, _lines_needed(v, KEY_WIDTHS.get(k, 14)))
-            c = ws.cell(no + 2, i)
-            c.value = v
-            c.font, c.border = Font(size=10, bold=k == "판정", color="808080" if k == "참고" else None), box
-            mid = k in ("번호", "VIID", "판정", "지난 판정", "변화", "작업자", "일치")
-            c.alignment = Alignment(wrap_text=True, vertical="top", horizontal="center" if mid else None)
-            if k in ("판정", "지난 판정", "작업자") and ko.get(v):
-                c.fill = PatternFill("solid", fgColor=ko[v])
+            if k in ("참고", "작업자 사유") or v == "해당 없음":
+                font.update(size=9, color="6B7785")
+            elif k == "사람이 확인할 것":
+                font.update(color="9A4308")
+            elif k in ("판정", "지난 판정", "작업자") and code.get(v) in VERDICT_FILL:
+                font.update(bold=k == "판정", color=VERDICT_INK[code[v]])
+                if k == "판정":
+                    c.fill = PatternFill("solid", fgColor=VERDICT_FILL[code[v]])
             elif k == "일치" and v == "X":
-                c.font = Font(size=10, bold=True, color="C00000")
-        ws.row_dimensions[no + 2].height = min(400, 14 * need + 6)
-    ws.freeze_panes = ws.cell(3, fields.index("판정") + 2)
-    ws.auto_filter.ref = f"A2:{letter(len(fields))}{len(rows) + 2}"
-    ws.sheet_view.zoomScale = 90
+                font.update(bold=True, color="C00000")
+            need = max(need, _lines_needed(plain if plain is not None else v, KEY_WIDTHS.get(k, 14)))
+            c.value, c.font, c.border = v, Font(**font), line
+            c.alignment = Alignment(wrap_text=True, vertical="center", horizontal="center" if k in _MID else "left", indent=0 if k in _MID else 1)
+        ws.row_dimensions[no].height = min(400, 14.5 * need + 12)
+    ws.freeze_panes = ws.cell(3, fields.index("상품명") + 2)
+    ws.auto_filter.ref = f"A2:{letter(len(fields))}{max(3, len(rows) + 2)}"
+    ws.sheet_view.showGridLines = False
     ws.page_setup.orientation, ws.page_setup.fitToWidth, ws.page_setup.fitToHeight = "landscape", 1, 0
     ws.sheet_properties.pageSetUpPr = openpyxl.worksheet.properties.PageSetupProperties(fitToPage=True)
     ws.print_title_rows = "2:2"
 
 
-WORKER_SHEET = "작업자 비교"
-WORKER_FIELDS = ["VIID", "상품명", "엔진 판정", "작업자", "일치", "작업자 사유", "엔진 판정 이유"]
+_MID = ("판정", "VIID", "지난 판정", "변화", "작업자", "일치")
+
+
+# ---- '요약' 시트: 판정별 건수, 작업자와 일치율, 유형별 판정, 자주 나온 이유 ----
+def summary_data(results, rows, workers=None):
+    """요약 시트에 쓸 숫자. rows는 build_rows의 행 (작업자 결과가 붙어 있으면 일치율과 다른 건의 원인도 낸다)."""
+    names, by_type, top = {}, {}, {}
+    for pid, r in results.items():
+        for c in r.get("checks") or []:
+            if str(c.get("check", "")).startswith("ALL"):
+                continue
+            names[c["check"]] = c.get("name") or c["check"]
+            t = by_type.setdefault(c["check"], {})
+            v = c.get("verdict") or "NA"
+            t[v] = t.get(v, 0) + 1
+        for it in (r.get("explain") or {}).get("items") or []:
+            top.setdefault((it["type"], _split_hold(it["reason"])[0] if it.get("verdict") == "HOLD" else it["reason"], it.get("verdict", "")), []).append(pid)
+    work, by_final = [r for r in rows if r.get("작업자")], {}
+    for r in work:
+        b = by_final.setdefault(r.get("새엔진", ""), [0, 0])
+        b[0] += 1
+        b[1] += r.get("일치") == "O"
+    return {"total": len(rows), "finals": {k: sum(1 for r in rows if r.get("새엔진") == k) for k in ("DROP", "REJECT", "HOLD", "APPROVE")},
+            "missing": sum(1 for r in rows if r.get("못 읽은 자료")), "types": [(names[k], by_type[k]) for k in names],
+            "top": sorted(top.items(), key=lambda kv: -len(kv[1]))[:12],
+            "work": (len(work), sum(1 for r in work if r.get("일치") == "O")), "by_final": by_final,
+            "causes": mismatch_causes(results, workers, 8) if workers else []}
+
+
+def _summary_sheet(ws, d, openpyxl):
+    from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+    thin, at = Border(bottom=Side(style="thin", color="DDE2E8")), [1]
+    order = ("DROP", "REJECT", "HOLD", "APPROVE")
+
+    def put(values, bold=False, head=False, ink=None):
+        for i, v in enumerate(values, 1):
+            c = ws.cell(at[0], i, _safe(v) if isinstance(v, str) else v)
+            c.font = Font(name=FONT, size=10, bold=bold or head, color="3B4754" if head else ink if ink and i == 1 else "1F2933")
+            c.alignment = Alignment(wrap_text=True, vertical="center", horizontal="left" if i == 1 or values[i - 1] == values[-1] and len(str(v)) > 14 else "center", indent=int(i == 1))
+            c.border = thin
+            if head:
+                c.fill = PatternFill("solid", fgColor="EEF1F5")
+        ws.row_dimensions[at[0]].height = 14.5 * max(_lines_needed(v, W[i]) for i, v in enumerate(values)) + 7
+        at[0] += 1
+
+    def title(t):
+        at[0] += at[0] > 1
+        c = ws.cell(at[0], 1, t)
+        c.font = Font(name=FONT, size=12, bold=True, color="1F2933")
+        ws.row_dimensions[at[0]].height = 24
+        at[0] += 1
+
+    W = (56, 12, 12, 12, 12, 12)
+    for col, w in zip("ABCDEF", W):
+        ws.column_dimensions[col].width = w
+    title("판정")
+    put(["판정", "건수", "비율"], head=True)
+    for k in order:
+        put([ex.VERDICT_KO[k], d["finals"][k], f"{d['finals'][k] / d['total'] * 100:.0f}%" if d["total"] else "-"], ink=VERDICT_INK[k])
+    put(["전체", d["total"], ""], bold=True)
+    if d["missing"]:
+        put(["그중 이미지·서류를 다 읽지 못한 상품", d["missing"], ""])
+    n, same = d["work"]
+    if n:
+        title("작업자 결과와 일치")
+        put(["엔진 판정", "건수", "일치", "일치율", "불일치율"], head=True)
+        for k in order:
+            if k in d["by_final"]:
+                a, b = d["by_final"][k]
+                put([ex.VERDICT_KO[k], a, b, f"{b / a * 100:.0f}%", f"{(a - b) / a * 100:.0f}%"], ink=VERDICT_INK[k])
+        put(["전체", n, same, f"{same / n * 100:.0f}%", f"{(n - same) / n * 100:.0f}%"], bold=True)
+        if d["causes"]:
+            title("작업자와 다른 이유 (많은 순)")
+            put(["이유", "건수", "엔진", "작업자", "예시"], head=True)
+            for cnt, key, ids in d["causes"]:
+                m = re.match(r"엔진 (\w+) / 작업자 (\w+) \| (.*)$", key, re.S)
+                put([m[3], cnt, ex.VERDICT_KO.get(m[1], m[1]), ex.VERDICT_KO.get(m[2], m[2]), str(ids[0])] if m else [key, cnt, "", "", str(ids[0])])
+    title("검수유형별 판정")
+    put(["검수유형", "등록불가", "반려", "보류", "승인", "해당 없음"], head=True)
+    for name, t in d["types"]:
+        put([name] + [t.get(k, 0) or "-" for k in order + ("NA",)])
+    if d["top"]:
+        title("자주 나온 이유")
+        put(["유형과 이유", "건수", "판정", "예시"], head=True)
+        for (typ, reason, v), ids in d["top"]:
+            put([f"{typ}: {_cut(reason, 90)}", len(ids), ex.VERDICT_KO.get(v, v), str(ids[0])])
+    ws.sheet_view.showGridLines = False
+    ws.page_setup.fitToWidth, ws.page_setup.fitToHeight = 1, 0
+    ws.sheet_properties.pageSetUpPr = openpyxl.worksheet.properties.PageSetupProperties(fitToPage=True)
 
 
 def _workers(workers):
@@ -484,46 +653,34 @@ def _workers(workers):
     return out
 
 
-def worker_sheet(results, rows, workers):
-    """작업자 결과와 엔진 판정을 나란히 놓은 시트 → (시트 이름, 요약 줄, 열, 행). 작업자 결과가 하나도 없으면 None.
-
-    다른 건(X)을 위로 올리고, 요약에 일치율과 다른 건의 원인 묶음을 적는다."""
-    xs = [r for r in rows if r.get("작업자")]
-    if not xs:
-        return None
-    same = sum(1 for r in xs if r.get("일치") == "O")
-    lines = [f"작업자 결과가 있는 상품 {len(xs)}건 중 일치 {same}건, 다름 {len(xs) - same}건 ({same / len(xs) * 100:.1f}% 일치)"]
-    if len(xs) < len(rows):
-        lines.append(f"작업자 결과가 없는 상품 {len(rows) - len(xs)}건은 이 시트에서 뺐음")
-    causes = mismatch_causes(results, workers)
-    if causes:
-        lines.append("다른 건을 원인별로 묶으면 (많은 순, 괄호는 예시 VIID):")
-        lines += [f"  {cnt}건  {key}  ({', '.join(ids)})" for cnt, key, ids in causes[:15]]
-    out = [{"VIID": r.get("VIID", ""), "상품명": r.get("상품명", ""), "엔진 판정": r.get("새엔진", ""), "작업자": r.get("작업자", ""),
-            "일치": r.get("일치", ""), "작업자 사유": r.get("작업자 사유", ""), "엔진 판정 이유": r.get("판정 이유", "")} for r in xs]
-    out.sort(key=lambda r: r["일치"] != "X")
-    return WORKER_SHEET, lines, WORKER_FIELDS, out
-
-
 def write_results(path, results, products=None, workers=None, extra=None):
     """결과 → 결과표 파일. 다른 화면의 '엑셀 다운로드'에서 이 한 줄만 부르면 같은 모양으로 나온다.
 
     results: 판정 결과 목록 또는 {id: 결과}. explain이 채워져 있으면 products 없이도 근거가 나온다.
     workers: 작업자 결과 {id: {"verdict", "reason"}} (값이 'APPROVE' 같은 글자만 와도 됨). 넘기면 '검수결과' 시트에
-             작업자·일치·작업자 사유 열이 붙고 '작업자 비교' 시트가 생긴다. **안 넘기면 작업자 열과 시트가 없다.**
+             작업자·일치·작업자 사유 열이, '요약' 시트에 일치율과 다른 이유가 붙는다. **안 넘기면 없다.**
     extra: 화면이 따로 만들던 시트를 그대로 더 넣을 때 [(시트 이름, 요약 줄 목록, 열 이름, 행 목록)]."""
     if not isinstance(results, dict):
         results = {str(r.get("id")): r for r in results}
     workers = _workers(workers)
     fields, rows = build_rows(results, products, workers)
     sheets = list(extra or [])
-    ws = worker_sheet(results, rows, workers)
-    if ws:
-        sheets.insert(0, ws)
-    return write(path, fields, rows, sheets)
+    try:
+        summary = summary_data(results, rows, workers)
+    except Exception as e:
+        print(f"요약 숫자를 내지 못함: {type(e).__name__}: {e}")
+        summary = None
+    try:  # 판단 전용 AI 비교 기록이 있으면 시트 하나 더 (없으면 안 생김)
+        from . import decision2
+        ds = decision2.sheet(results, products, workers)
+        if ds:
+            sheets.append(ds)
+    except Exception as e:
+        print(f"디시전2 비교 시트를 만들지 못함: {type(e).__name__}: {e}")
+    return write(path, fields, rows, sheets, summary)
 
 
-def write(path, fields, rows, extra=None):
+def write(path, fields, rows, extra=None, summary=None):
     """CSV를 쓰고, openpyxl이 있으면 같은 이름의 .xlsx도 쓴다. 쓴 파일 목록을 돌려준다.
 
     extra: [(시트 이름, 요약 줄 목록, 열 이름, 행 목록)]. 엑셀에 시트로 더 넣는다 (CSV에는 안 들어감)."""
@@ -537,47 +694,31 @@ def write(path, fields, rows, extra=None):
     written.append(base + ".csv")
     try:
         import openpyxl
-        from openpyxl.styles import Alignment, Font, PatternFill
+        from openpyxl.styles import Font, PatternFill
     except ImportError:
         return written
     wb = openpyxl.Workbook()
     top = wb.active
     top.title = "검수결과"
-    try:  # 핵심 시트에서 문제가 나도 상세 시트와 CSV는 저장한다
+    try:  # 시트에서 문제가 나도 CSV는 남는다
         _key_sheet(top, rows, openpyxl)
     except Exception as e:
-        top["A1"] = f"핵심 시트를 만들지 못함: {type(e).__name__}: {e} ('상세' 시트를 보세요)"
+        top["A1"] = f"핵심 시트를 만들지 못함: {type(e).__name__}: {e} (같은 이름의 CSV를 보세요)"
         print(top["A1"].value)
-    ws = wb.create_sheet("상세")
-    ws.append(fields)
-    for r in rows:
-        ws.append([_safe(r.get(k, "")) for k in fields])
+    if summary:
+        try:
+            _summary_sheet(wb.create_sheet("요약"), summary, openpyxl)
+        except Exception as e:
+            print(f"엑셀 '요약' 시트를 만들지 못함: {type(e).__name__}: {e}")
     fill = {"DROP": "F8CBAD", "REJECT": "FCE4D6", "HOLD": "FFF2CC", "APPROVE": "E2EFDA",
             "새로 틀림": "F4B183", "새로 맞음": "A9D08E"}
-    for cell in ws[1]:
-        cell.font = Font(bold=True)
-    for row in ws.iter_rows(min_row=2):
-        for cell in row:
-            color = fill.get(str(cell.value or ""))
-            if color:
-                cell.fill = PatternFill("solid", fgColor=color)
-    widths = {"VIID": 14, "상품명": 40, "새엔진": 10, "판정 이유": 60, "근거 문구": 60, "판정 메모": 60, "못 읽은 자료": 30,
-              "대상 근거": 45, "작업자 사유": 30, "기존 엔진 사유": 45}
-    wrap = ("상품명", "판정 이유", "근거 문구", "판정 메모", "못 읽은 자료", "대상 근거", "작업자 사유", "기존 엔진 사유")
-    for i, k in enumerate(fields, 1):
-        ws.column_dimensions[openpyxl.utils.get_column_letter(i)].width = widths.get(k, 11)
-        for row in ws.iter_rows(min_row=2, min_col=i, max_col=i):  # 모든 칸을 위쪽에 맞추고, 글이 긴 칸은 칸 안에서 줄을 바꾼다
-            row[0].alignment = Alignment(wrap_text=k in wrap, vertical="top")
-    for no, r in enumerate(rows, 2):  # 줄 높이를 내용에 맞춘다 (자동 높이는 줄을 나눈 칸에서 잘 안 맞음)
-        need = max([1] + [_lines_needed(r.get(k, ""), widths[k]) for k in wrap if k in fields and r.get(k)])
-        ws.row_dimensions[no].height = min(300, 15 * need + 4)
-    ws.freeze_panes = "D2"
-    ws.auto_filter.ref = ws.dimensions
+    fill.update({ex.VERDICT_KO[k]: v for k, v in list(fill.items()) if k in ex.VERDICT_KO})
     for title, lines, xfields, xrows in extra or []:
         try:  # 추가 시트에서 문제가 나도 검수결과 시트는 저장한다
             _extra_sheet(wb, title, lines, xfields, xrows, fill, openpyxl, Font, PatternFill)
         except Exception as e:
             print(f"엑셀 '{title}' 시트를 만들지 못함: {type(e).__name__} (검수결과 시트와 CSV는 그대로 저장)")
+    wb.active = 0
     wb.save(base + ".xlsx")
     written.append(base + ".xlsx")
     return written

@@ -1208,13 +1208,14 @@ check("81 판정 이유 나누기",
       and _x81["marks"] == ["-18도 이하, 냉동 보관"] and ex.build(_r81)["items"][0]["quotes"] == [], _x81)
 check("81 이유 문장 파일", all(t.get("이유") and t.get("조치") for t in json.load(open(ex.TEXT_PATH, encoding="utf-8"))["rules"].values()))
 
-# 82. 엑셀 핵심 시트 한 줄: 판정은 한글, 이유가 여러 개면 번호로 맞추고, 같은 조치는 묶음. 승인은 조치 없이 통과 이유
-_k82 = rp.key_row(1, {"VIID": "1", "새엔진": "DROP", "_explain": _x81})
-_a82 = rp.key_row(2, {"VIID": "2", "새엔진": "APPROVE", "_explain": {"items": [], "passed": []}})
-check("82 엑셀 핵심 시트",
-      _k82["판정"] == "등록불가" and _k82["걸린 유형"].startswith("① 냉장냉동") and "② " in _k82["이유"]
-      and _k82["근거 문구"][0][2] == ["-18도 이하, 냉동 보관"] and "③" not in _k82["필요한 조치"]
-      and _a82["필요한 조치"] == "" and _a82["이유"] and "작업자" not in rp.key_fields([{"작업자": ""}]), _k82)
+# 82. 엑셀 첫 시트: 상품 하나가 한 줄. 자료를 못 읽어 생긴 보류는 이유가 아니라 '사람이 확인할 것'에. 승인은 짧게
+_k82 = rp.key_row({"VIID": "1", "새엔진": "DROP", "_explain": _x81, "못 읽은 자료": "이미지 2장 중 1장 분석 안 됨, 0장 결과 못 읽음"})
+_a82 = rp.key_row({"VIID": "2", "새엔진": "APPROVE", "_explain": {"items": [], "passed": []}, "_ptype": "의류"})
+check("82 엑셀 첫 시트",
+      _k82["판정"] == "등록불가" and _k82["유형"] == "냉장냉동" and len(_k82["이유와 근거"]) == 1 and _k82["이유와 근거"][0][2][0][1] == ["-18도 이하, 냉동 보관"]
+      and _k82["셀러에게 요청"] == "" and _k82["사람이 확인할 것"].split("\n")[0] == "이미지 2장 중 1장을 못 읽음" and "공통 검수: " in _k82["사람이 확인할 것"]
+      and _k82["사람이 확인할 것"].count("이미지 2장") == 1 and _a82["유형"] == "해당 없음" and _a82["_제품군"] == "의류" and _a82["셀러에게 요청"] == ""
+      and "작업자" not in rp.key_fields([{"작업자": ""}]), _k82)
 try:
     import openpyxl as _ox
     import tempfile as _tf
@@ -1226,7 +1227,7 @@ try:
         _xml = _zf.ZipFile(os.path.join(_d, "t.xlsx")).read("xl/worksheets/sheet1.xml").decode("utf-8")
         _names = _ox.load_workbook(os.path.join(_d, "t.xlsx")).sheetnames
     # 빈칸뿐인 조각이 있으면 엑셀이 '손상된 파일'로 보고 열지 못한다
-    check("82 엑셀 파일", _names == ["검수결과", "상세"] and not re.search(r"<t>\s+</t>", _xml), _names)
+    check("82 엑셀 파일", _names == ["검수결과", "요약"] and not re.search(r"<t>\s+</t>", _xml), _names)
 except ImportError:
     pass
 
@@ -1422,11 +1423,12 @@ _f93, _rows93 = rp.build_rows({"1": dict(_r81, explain=_x81, notes=["메모 하�
 check("93 결과표 근거 문구 열", _rows93[0]["근거 문구"].split("\n")[0] == '[냉장냉동] "-18도 이하, 냉동 보관" ← ' + _l80["where"] + " · 보관 문구"
       and "[공통 검수] " + ex.NO_QUOTE_HOLD in _rows93[0]["근거 문구"] and _rows93[0]["판정 메모"] == "• 메모 하나\n• 메모 둘"
       and "\n" in _rows93[0]["판정 이유"], _rows93[0])
-_k93 = rp.key_row(1, {"VIID": "1", "새엔진": "DROP", "_explain": _x81})["근거 문구"]
-check("93 핵심 시트 근거 칸", _k93[0][3] == " ← 보관 문구" and _k93[-1][2] == [] and ex.NO_QUOTE_HOLD in _k93[-1][3]
-      and rp._quote_plain(_k93).count("\n") == 2, _k93)
+_k93 = rp.key_row({"VIID": "1", "새엔진": "DROP", "_explain": _x81})["이유와 근거"]
+_p93b = rp._reason_parts(_k93)
+check("93 첫 시트 근거 칸", ("-18도 이하, 냉동 보관", "h") in _p93b and _p93b[-1][0].endswith(_l80["where"] + " · 보관 문구") and _p93b[0][1] == "b"
+      and all(t.strip() for t, _ in _p93b), _p93b)
 _js93 = ex.view_js()
-check("93 화면: 칠한 글자에 까닭", all(w in _js93 for w in ("data-ob-why", "mark_info", "data-ob-status", "obNoQuote", "{0,12}")))
+check("93 화면: 칠한 글자에 까닭", all(w in _js93 for w in ("data-ob-why", "mark_info", "obNoQuote", "{0,12}")))
 
 # 94. 오인 문구는 단어만이 아니라 그 문장째 보여 주고, 무엇 때문에 걸렸는지 한 줄로 모아 적는다
 _s94 = [("image", "상세 이미지 1번째", "편안한 착용감\n무릎 통증 완화에 도움을 주는 보호대 입니다\n사이즈 안내")]
@@ -1438,9 +1440,9 @@ check("94 같은 문장은 한 줄", len(_m94) == 1 and _m94[0]["qs"] == ["보�
 check("94 걸린 문구 한 줄", ex.point_of(_q94) == "의료기기 품목표의 단어 (의료기기 품목: 부목): '보호대' + " + ex.WHY_MISLEAD + ": '통증', '완화'", ex.point_of(_q94))
 _x94 = ex.build({"id": "3", "final": "REJECT", "checks": [{"check": "ML_ROOT", "name": "의료기기 오인광고", "verdict": "REJECT", "findings": [
     {"rule_id": "MD-오인문구증빙", "verdict": "REJECT", "message": "오인 문구 → 증빙 요청"}]}]}, {"evidence": {"ML_ROOT": [dict(q, rules=[]) for q in _q94]}})
-_k94 = rp.key_row(1, {"VIID": "3", "새엔진": "REJECT", "_explain": _x94})
-check("94 엑셀·글자에 걸린 문구", "걸린 문구 " in _x94["text"] and "'통증', '완화'" in _k94["이유"] and len(_k94["근거 문구"]) == 1
-      and _k94["근거 문구"][0][2] == ["보호대", "통증", "완화"] and all(w in ex.view_js() for w in ("obMerge", "it.point")), (_x94["text"], _k94))
+_k94 = rp.key_row({"VIID": "3", "새엔진": "REJECT", "_explain": _x94})["이유와 근거"][0][2]
+check("94 엑셀·글자에 걸린 문구", "걸린 문구 " in _x94["text"] and len(_k94) == 1
+      and _k94[0][1] == ["보호대", "통증", "완화"] and all(w in ex.view_js() for w in ("obMerge", "it.point")), (_x94["text"], _k94))
 
 # 95. 비식품 보관방법은 가이드 기준(0~30℃ 범위, 냉장·냉동·냉소·냉암, 권장·개봉 후·사용방법, 함께 적힌 경우, 저온보관)으로 본다
 _c95 = {"-5℃ ~ 20℃ 보관": "DROP", "20℃ ~ 40℃ 보관": "DROP", "냉소에 보관": "DROP", "냉암소에 보관": "DROP", "냉장 보관": "DROP",
@@ -1472,17 +1474,15 @@ check("96 띄어 읽힌 의료기기 아님", all(lb.NOT_DEVICE_RE.search(t) for
     "본 제품은 의료 기기가 아닙니다", "본 제품은 의료기기가 아닙니다", "본제품은의료기기가아닙니다", "의료기기 아님"))
       and not lb.NOT_DEVICE_RE.search("의료기기 1등급 신고 제품") and not lb.NOT_DEVICE_RE.search("의료 서비스가 아닌 운동 프로그램"))
 
-# 97. 작업자 결과를 넘기면 '작업자 비교' 시트와 작업자·일치 열이 생긴다 (값이 글자만 와도, 목록으로 와도 받는다)
+# 97. 작업자 결과를 넘기면 첫 시트에 작업자·일치 열이, 요약 시트에 일치율과 다른 이유가 생긴다 (값이 글자만 와도, 목록으로 와도 받는다)
 _r97 = {"1": {"id": "1", "final": "APPROVE", "checks": []}, "2": {"id": "2", "final": "REJECT", "checks": [
     {"check": "CF_ROOT", "name": "냉장냉동", "verdict": "REJECT", "findings": [{"rule_id": "CF-서류요청", "verdict": "REJECT", "message": "서류 요청"}]}]},
         "3": {"id": "3", "final": "APPROVE", "checks": []}}
 _w97 = rp._workers({"1": "approve", "2": {"verdict": "APPROVE", "reason": "실온 확인"}})
 _f97, _rows97 = rp.build_rows(_r97, None, _w97)
-_s97 = rp.worker_sheet(_r97, _rows97, _w97)
-check("97 작업자 비교 시트", _s97[0] == "작업자 비교" and len(_s97[3]) == 2 and _s97[3][0]["VIID"] == "2" and _s97[3][0]["일치"] == "X"
-      and _s97[3][1]["일치"] == "O" and "일치 1건, 다름 1건" in _s97[1][0] and "뺐음" in _s97[1][1]
-      and any("엔진 REJECT / 작업자 APPROVE" in x for x in _s97[1]), _s97)
-check("97 작업자 결과가 없으면 시트 없음", rp.worker_sheet(_r97, rp.build_rows(_r97)[1], {}) is None
+_s97 = rp.summary_data(_r97, _rows97, _w97)
+check("97 요약의 일치율과 다른 이유", _s97["work"] == (2, 1) and _s97["causes"][0][0] == 1 and "엔진 REJECT / 작업자 APPROVE" in _s97["causes"][0][1], _s97)
+check("97 작업자 결과가 없으면 없음", rp.summary_data(_r97, rp.build_rows(_r97)[1], {})["work"] == (0, 0)
       and rp._workers([{"VIID": "5", "판정": "DROP", "사유": "냉장"}]) == {"5": {"VIID": "5", "판정": "DROP", "사유": "냉장", "verdict": "DROP", "reason": "냉장"}})
 try:
     import openpyxl as _ox97
@@ -1490,9 +1490,9 @@ try:
         rp.write_results(os.path.join(_d97, "r.xlsx"), _r97, None, {"1": "APPROVE", "2": "APPROVE"})
         _wb97 = _ox97.load_workbook(os.path.join(_d97, "r.xlsx"))
         _h97 = [c.value for c in _wb97["검수결과"][2]]
-        check("97 엑셀에 시트와 열", _wb97.sheetnames[:3] == ["검수결과", "상세", "작업자 비교"] and "작업자" in _h97 and "일치" in _h97, (_wb97.sheetnames, _h97))
+        check("97 엑셀에 시트와 열", _wb97.sheetnames == ["검수결과", "요약"] and "작업자" in _h97 and "일치" in _h97, (_wb97.sheetnames, _h97))
         rp.write_results(os.path.join(_d97, "n.xlsx"), _r97)
-        check("97 작업자 결과 없으면 시트 없음(엑셀)", _ox97.load_workbook(os.path.join(_d97, "n.xlsx")).sheetnames == ["검수결과", "상세"])
+        check("97 작업자 결과 없으면 열 없음(엑셀)", "작업자" not in [c.value for c in _ox97.load_workbook(os.path.join(_d97, "n.xlsx"))["검수결과"][2]])
 except ImportError:
     pass
 
@@ -1525,7 +1525,7 @@ check("99 이미지 글자 목록", _iv99["total"] == 3 and [r["label"] for r in
 _res99 = ex.attach({"final": "APPROVE", "checks": []}, {"image_view": _iv99})
 check("99 결과에 실림", _res99.get("images_view") == _iv99 and "images_view" not in ex.attach({"final": "APPROVE", "checks": []}, {}))
 _js99 = ex.view_js()
-check("99 화면 함수", "function obImages(" in _js99 and "data-ob-images" in _js99)
+check("99 화면 함수", "function obImages(" in _js99 and 'data-ob-part="images"' in _js99)
 
 # 100. 그 자체가 의료기기인 구성품(부항기·채혈기·랜싯)은 구성품마다 허가·인증·신고번호를 따로 찾는다
 _cfg100 = {"수동식 부항기": ["부항기", "부항컵"], "채혈기": ["란셋 디바이스", "채혈기", "사혈기"], "랜싯·채혈침": ["일회용수동랜싯", "랜싯", "란셋", "사혈침", "채혈침"]}
@@ -1630,6 +1630,158 @@ check("103 미만과 이하", cl.over_limit(lb._percent_of("25% 미만"), _lim10
       and cl.over_limit(lb._percent_of("0.1% 미만"), ("유독물질", 0.1, "이상")) is False)
 check("103 서류 질문에 성분 함량", '"components"' in dr.DOC_PROMPT
       and dr.clean_detail({"kind": "msds", "components": [{"cas": "64-17-5", "percent": "10%"}, {"percent": "x"}, "y"]})["components"] == [{"cas": "64-17-5", "percent": "10%"}])
+
+# 104. 판단 전용 AI(디시전 2) 비교 모드: 판정에는 쓰지 않고 답과 확률만 나란히 적는다
+import io  # noqa: E402
+import tempfile as _tf104  # noqa: E402
+from onboard_check import decision2 as d2m  # noqa: E402
+_dir104 = _tf104.mkdtemp()
+_w104 = lambda d: (io.open(os.path.join(_dir104, "c.json"), "w", encoding="utf-8").write(json.dumps(d)), os.path.join(_dir104, "c.json"))[1]
+check("104 설정이 없거나 꺼져 있으면 안 함", d2m.load(os.path.join(_dir104, "없음.json")) is None and d2m.load(_w104({"enabled": False, "project": "p"})) is None
+      and d2m.load(_w104({"enabled": True, "project": "<프로젝트 이름>"})) is None)
+_c104 = d2m.load(_w104({"enabled": True, "project": "p1"}))
+check("104 설정과 주소", _c104 and _c104["model"] == "gemini-decision-2" and d2m.url_of(_c104).endswith("/v1beta1/projects/p1/locations/global/decisions"), _c104)
+_q104 = d2m.questions(True, ["가 문장", "나 문장"])
+check("104 질문 묶음", list(_q104) == ["medical_claim", "not_device_statement", "storage_scope_1", "storage_scope_2"]
+      and _q104["medical_claim"]["type"] == "noul" and set(_q104["storage_scope_1"]["criteria"]) == {"product", "process", "unclear"}
+      and list(d2m.questions()) == ["medical_claim"])
+_b104 = d2m.body_of(_c104, d2m.input_text("상품", "", "고시", "글" * 9000), _q104)
+check("104 글자만 보냄", [x["type"] for x in _b104["input"]] == ["text"] and len(_b104["input"][0]["text"]) <= d2m.MAX_TEXT)
+_r104 = {"answers": {"medical_claim": {"noul": 0.0044, "confidence": 0.9956, "type": "noul"},
+                     "not_device_statement": {"noul": 0.93, "type": "noul"},
+                     "storage_scope_1": {"choice": "process", "probabilities": {"process": 0.8, "product": 0.1, "unclear": 0.1}, "confidence": 0.8},
+                     "storage_scope_2": {"choice": "엉뚱한 답"}}, "usage": {"total_input_tokens": 157, "total_output_tokens": 0}}
+_g104 = d2m.read_answers(_r104, _q104)
+check("104 응답 읽기", _g104 == {"medical_claim": {"answer": "아니오", "p": 0.9956, "p_yes": 0.0044},
+                               "not_device_statement": {"answer": "예", "p": 0.93, "p_yes": 0.93},
+                               "storage_scope_1": {"answer": "process", "p": 0.8}} and d2m.read_answers({"error": "x"}, _q104) == {}, _g104)
+_cmp104 = d2m.compare(_g104, True, None, ["가 문장", "나 문장"], {"가 문장": "process"})
+check("104 나란히 적기", [(x["question"], x["ours"], x["d2"], x["same"]) for x in _cmp104]
+      == [("의료 효능 표방", "예", "아니오", "X"), ("의료기기 아님 소명 문장", "", "예", ""), ("보관 문장 구분", "원료·제조 설명", "원료·제조 설명", "O")], _cmp104)
+_n104, _post104 = [], d2m.post
+d2m.post = lambda cfg, body: (_n104.append(1), _r104)[1]
+_a104 = d2m.ask(_c104, "글", _q104, _dir104)
+_a104b = d2m.ask(_c104, "글", _q104, _dir104)
+d2m.post = lambda cfg, body: (_ for _ in ()).throw(TimeoutError("늦음"))
+_a104c = d2m.ask(_c104, "다른 글", _q104, _dir104)
+d2m.post = _post104
+check("104 저장해 둔 답과 실패", _a104 == (_g104, "") and _a104b == (_g104, "") and len(_n104) == 1 and _a104c[0] == {} and "호출 실패" in _a104c[1]
+      and d2m.ask(_c104, "또 다른 글", _q104, _dir104, allow_api=False)[0] == {}, (_a104c, len(_n104)))
+_res104 = {"1": {"final": "REJECT", "explain": {"decision2": _cmp104}}, "2": {"final": "APPROVE", "explain": {}}}
+_sh104 = d2m.sheet(_res104, {"1": {"text": {"name": "가 상품"}}}, {"1": {"verdict": "reject"}})
+check("104 엑셀 시트", _sh104 and _sh104[0] == "디시전2 비교" and len(_sh104[3]) == 3 and _sh104[3][0]["일치"] == "X" and _sh104[3][0]["작업자"] == "REJECT"
+      and any("99% 이상: 1개 중 0개 같음" in x for x in _sh104[1]) and d2m.sheet({"2": _res104["2"]}) is None, _sh104 and _sh104[1])
+check("104 확률 구간", [d2m.band(x) for x in (0.995, 0.96, 0.91, 0.85, 0.5, None)] == ["99% 이상", "95~99%", "90~95%", "80~90%", "80% 미만", "확률 없음"])
+check("104 엔진에 연결", "decision2_compare" in io.open(os.path.join(os.path.dirname(os.path.abspath(lb.__file__)), "legacy_bridge.py"), encoding="utf-8").read()
+      and not os.path.exists(os.path.join(os.path.dirname(os.path.abspath(__file__)), "rules", "decision2.json")))
+
+# 105. 확약서 같은 서류 파일 안에 라벨이 함께 들어 있으면 라벨 제출로 본다
+_p105 = dr.clean_detail({"kind": "chem_pledge", "seal": "stamp", "ids": ["222"], "maker": "가나화학", "pages_complete": "yes",
+                         "has_label": True, "label_maker": "가나화학"})
+_n105 = dr.clean_detail({"kind": "chem_pledge", "seal": "stamp", "ids": ["222"], "maker": "가나화학", "pages_complete": "yes"})
+check("105 질문에 함께 든 라벨", '"has_label"' in dr.DOC_PROMPT and '"label_maker"' in dr.DOC_PROMPT and _p105["has_label"] is True and _n105["has_label"] is False)
+check("105 함께 든 라벨 인정", dr.label_issue([_p105], True, False) == "" and dr.chem_pledge_state([_p105], ["222"])[0] == "완전", dr.chem_pledge_state([_p105], ["222"]))
+check("105 라벨이 없으면 그대로 요청", dr.label_issue([_n105], True, False) == "라벨 미제출 → 라벨 요청" and dr.chem_pledge_state([_n105], ["222"])[0] == "불완전")
+check("105 확약서 본문의 제조사는 라벨 것으로 치지 않음", "제조·수입사 확인 불가" in dr.label_issue([dict(_p105, label_maker="")], True, False)
+      and dr.label_issue([dict(_p105, label_maker="")], False, False) == "")
+check("105 함께 든 라벨의 그림문자", "MSDS 요청" in dr.label_issue([dict(_p105, label_ghs=True)], True, False))
+check("105 라벨 파일은 예전대로", [d["maker"] for d in dr.labels_of([dr.clean_detail({"kind": "label", "maker": "다라"}), _p105, _n105])] == ["다라", "가나화학"])
+
+# 106. 위험물·유해물질을 살펴본 상품은 무엇으로 보고 어떻게 결론 냈는지 한 줄로 남긴다
+_t106 = lb.load_dgtg()
+_b106 = lambda item, ptype, cats, name, out=False: lb.dg_basis_note(item, ptype, cats, lb.dgtg_lookup(item, name, "", _t106), out)
+check("106 품목 판단으로 통과", _b106("수성페인트", "수성 페인트", [("_dg_approve", "x")], "친환경 수성페인트 1L")
+      == "위험물·유해물질(DG/TG) 확인: 상품을 '수성페인트'(으)로 판단 → 품목표 '검수 없이 승인' (페인트류: 수성페인트) → 서류 없이 통과 / 유해물질(TG) 지정 품목 아님",
+      _b106("수성페인트", "수성 페인트", [("_dg_approve", "x")], "친환경 수성페인트 1L"))
+_u106 = _b106("유성페인트", "유성 페인트", [("DG/TG", "x")], "유성페인트 1L")
+check("106 서류 검수와 TG 지정", "→ 서류로 검수 / 유해물질(TG 지정 품목 (페인트류: 유성페인트)) → MSDS 성분 확인" in _u106 and _u106.count("TG 지정 품목") == 1, _u106)
+check("106 대상 아님", "AI가 위험물이 들어 있지 않은 상품으로 판단 → 검수 대상 아님(통과)" in _b106(None, "페인트 붓", [("_dg_no_hazard", "x")], "페인트 붓 세트", True))
+check("106 살펴볼 것이 없던 상품은 없음", _b106(None, "수면 밴드", [("냉장냉동", "x")], "수면 밴드") == "")
+
+# 107. 확약서와 상품 정보 대조 결과 한 줄, 어떤 제품군이라 검수유형에 해당하지 않는지
+_i107 = {"maker": "가나화학", "seller": "나다상사"}
+_c107 = dr.clean_detail({"kind": "chem_pledge", "seal": "stamp", "ids": ["222"], "maker": "(주)가나화학", "seller": "나다상사"})
+_s107 = dr.clean_detail({"kind": "same_pledge", "seal": "stamp", "ids": ["999"], "product_names": ["세정제"], "issuer": "가나화학"})
+_m107 = dr.pledge_match_notes([_c107, _s107], ["222"], _i107)
+check("107 확약서 대조 한 줄", _m107 == ["화학물질첨부확약서와 상품 정보 대조: 상품 번호 일치, 제조사 일치 100%, 판매자명 일치 100%",
+                                    "동일제품확약서와 상품 정보 대조: 이 상품 번호가 목록에 없음, 판매자명 다름 25% (확약서 '가나화학', 상품 정보 '나다상사')"], _m107)
+check("107 일치 정도", dr.name_score("(주)가나화학", "가나화학") == 100 and dr.name_score("가나화학", "") is None
+      and 50 <= dr.name_score("가나화학공업", "가니화학") < 100, dr.name_score("가나화학공업", "가니화학"))
+check("107 상품 정보가 없으면 대조 안 함", dr.pledge_match_notes([_c107], ["222"], {}) == ["화학물질첨부확약서와 상품 정보 대조: 상품 번호 일치, 제조사 대조 안 함(상품 정보에 값 없음), 판매자명 대조 안 함(상품 정보에 값 없음)"]
+      and dr.pledge_match_notes([], ["222"], _i107) == [])
+_r107 = {"final": "APPROVE", "checks": [{"check": "ALL_ROOT", "name": "공통 검수", "verdict": "APPROVE", "findings": []},
+                                       {"check": "DG_ROOT", "name": "위험물 (DG)", "verdict": "NA", "findings": []},
+                                       {"check": "CF_ROOT", "name": "냉장냉동", "verdict": "NA", "findings": []}]}
+_p107 = {"legacy": {"product_type": "의류(티셔츠)"}}
+check("107 제품군 표시", ex.scope_note(_r107, _p107) == "제품군: '의류(티셔츠)'(으)로 판단 → 검수유형에 해당하지 않음 (위험물 (DG), 냉장냉동)"
+      and ex.scope_note(_r107, {}) == "" and "제품군 '의류(티셔츠)' → 검수유형에 해당하지 않음" in rp.summarize(_r107, _p107)[0])
+_r107b = dict(_r107, checks=_r107["checks"][:2] + [dict(_r107["checks"][2], verdict="APPROVE")])
+check("107 해당하는 유형이 있으면", ex.scope_note(_r107b, _p107) == "제품군: '의류(티셔츠)'(으)로 판단 → 검수유형 냉장냉동에 해당 (그 밖의 검수유형에는 해당하지 않음)")
+_a107 = ex.attach(dict(_r107), _p107)
+check("107 결과에 붙음", _a107["notes"][0].startswith("제품군: ") and _a107["explain"]["text"].startswith("제품군: ") and _a107["explain"]["scope"])
+
+# 108. 엑셀·화면 정리: 셀러에게 요청할 것은 구체적으로, 요약 시트 숫자(일치율), 상세 시트의 내부 표기 정리, 화면 맨 위 정보
+_it108 = {"type": "위험물 (DG)", "verdict": "REJECT", "reason": "필수서류가 없거나 항목이 빠짐", "quotes": [], "action": "빠진 서류 요청",
+          "detail": ["화학물질첨부확약서 누락: 직인(자필 서명은 안 됨, 도장 필요) (서류 1번)", "위험물 (DG) 서류: 제출 없음 → 세트 중 하나 필요: 1) 가 / 2) 나", "참고 한 줄"]}
+_k108 = rp.key_row({"VIID": "9", "새엔진": "REJECT", "_explain": {"items": [_it108], "passed": []}})
+check("108 셀러에게 요청은 구체적으로", _k108["셀러에게 요청"] == "화학물질첨부확약서 보완: 직인(자필 서명은 안 됨, 도장 필요) (서류 1번)\n서류 세트 중 하나 제출\n1) 가\n2) 나"
+      and _k108["참고"] == "", _k108)
+_res108 = {"1": {"final": "REJECT", "checks": [{"check": "DG_ROOT", "name": "위험물 (DG)", "verdict": "REJECT"}, {"check": "ALL_ROOT", "name": "공통", "verdict": "APPROVE"}],
+                 "explain": {"items": [_it108]}},
+           "2": {"final": "APPROVE", "checks": [{"check": "DG_ROOT", "name": "위험물 (DG)", "verdict": "NA"}], "explain": {"items": []}}}
+_d108 = rp.summary_data(_res108, [{"새엔진": "REJECT", "작업자": "REJECT", "일치": "O", "못 읽은 자료": "이미지"}, {"새엔진": "APPROVE", "작업자": "REJECT", "일치": "X"}])
+check("108 요약 숫자", _d108["finals"]["REJECT"] == 1 and _d108["missing"] == 1 and _d108["work"] == (2, 1)
+      and _d108["by_final"] == {"REJECT": [1, 1], "APPROVE": [1, 0]} and _d108["types"] == [("위험물 (DG)", {"REJECT": 1, "NA": 1})]
+      and _d108["top"][0][0] == ("위험물 (DG)", "필수서류가 없거나 항목이 빠짐", "REJECT"), _d108)
+_a108 = ex.attach({"id": "5", "final": "APPROVE", "checks": [{"check": "DG_ROOT", "name": "위험물 (DG)", "verdict": "NA"}, {"check": "ALL_ROOT", "name": "공통", "verdict": "APPROVE"}]},
+                  {"text": {"name": "가 상품"}})
+check("108 화면 맨 위 정보", _a108["explain"]["name"] == "가 상품" and _a108["explain"]["types_na"] == ["위험물 (DG)"])
+_js108 = ex.view_js()
+check("108 화면 부품", all(w in _js108 for w in ("function obAsks(", "셀러에게 요청할 것", "사람이 확인할 것", "function obMatch(", "docTags(", "obCopy(", "해당 없는 유형")))
+
+# 109. 단건 화면에서 AI가 제대로 읽고 판별했는지 검증: 이미지 원본과 읽은 글자를 나란히, 읽지 못한 이미지도 목록에, 상세 글·고시, 근거에서 자료로 이동
+_s3_109 = {"images": [{"cdnPath": "a/rep1.jpg"}], "contents": [{"contentDetails": [{"content": '<img src="http://x/sdp1.jpg"><img src="http://x/sdp2.jpg"><p>상세 글 본문</p>'}]}],
+           "notices": [{"noticeCategoryDetailName": "보관방법", "content": "실온 보관"}]}
+_iv109 = lb.image_view_rows({"s3": _s3_109, "vision_pairs": [({"cdn_path": "http://x/sdp1.jpg"}, {"texts": ["냉동 보관"]}), ({"cdn_path": "a/rep1.jpg"}, {"texts": "대표 글"})]}, "https://img.example/")
+_rows109 = {r["label"]: r for r in _iv109["rows"]}
+check("109 이미지 원본과 읽은 글자", _iv109["total"] == 3 and len(_iv109["rows"]) == 3
+      and _rows109["대표·추가 이미지 1번째"]["src"] == "https://img.example/a/rep1.jpg" and _rows109["대표·추가 이미지 1번째"]["text"] == "대표 글"
+      and _rows109["상세 이미지 1번째"]["read"] and _rows109["상세 이미지 1번째"]["src"] == "http://x/sdp1.jpg"
+      and _rows109["상세 이미지 2번째"]["read"] is False and _rows109["상세 이미지 2번째"]["text"] == "", _iv109)
+check("109 상세 글·고시", any(t["label"] == "고시정보 '보관방법'" and t["text"] == "실온 보관" for t in _iv109["texts"])
+      and any(t["label"] == "상세페이지 글" and "상세 글 본문" in t["text"] for t in _iv109["texts"]), _iv109["texts"])
+check("109 주소 앞부분이 없으면 비움", lb.image_view_rows({"s3": _s3_109, "vision_pairs": []})["rows"][0]["src"] == "")
+_js109 = ex.view_js()
+check("109 화면 검증 부품", all(w in _js109 for w in ("function obGo(", "AI가 읽은 글자", "읽지 못함", "열어 봄", "상품정보제공고시", "크게 보기", "docInfo(")))
+
+# 110. 탭이 있는 단건 검수 화면: 살펴본 문구 전부와 사유, 상품 정보, 이미지에서 본 것
+_r110 = {"id": "7", "final": "REJECT", "checks": [
+    {"check": "DG_ROOT", "name": "위험물 (DG)", "verdict": "REJECT", "findings": [{"rule_id": "DG-S3-불완전", "verdict": "REJECT", "message": "확약서 불완전 → 보완 필요"}]},
+    {"check": "TG_ROOT", "name": "유해화학물질 (TG)", "verdict": "NA", "findings": []},
+    {"check": "ML_ROOT", "name": "의료기기 오인광고", "verdict": "APPROVE", "findings": [{"rule_id": "MD-품목아님", "verdict": "APPROVE", "message": "품목 아님 → 통과"}]}]}
+_e110 = lambda q, why: {"q": q, "where": "상품명", "ctx": q, "src": "name", "why": why, "rules": []}
+_a110 = ex.attach(_r110, {"evidence": {"DG_ROOT": [_e110("세정제", "위험물 검수 품목"), _e110("자료없음", "MSDS 9번 인화점")], "TG_ROOT": [_e110("세정제", "위험물 검수 품목")],
+                                       "ML_ROOT": [_e110("완화", "효능")]}, "legacy": {"doc_note": ["가 (서류 1번)"]}})
+check("110 살펴본 문구와 역할", [(p["q"], p["type"], p["role"], p["verdict"]) for p in _a110["explain"]["phrases"]]
+      == [("세정제", "위험물 (DG)", "hit", "REJECT"), ("완화", "의료기기 오인광고", "pass", "APPROVE"), ("세정제", "유해화학물질 (TG)", "seen", "NA")]
+      and _a110["explain"]["doc_lines"] == ["가 (서류 1번)"], _a110["explain"]["phrases"])
+_iv110 = lb.image_view_rows({"name": "가", "s3": dict(_s3_109, attrs=[{"attributeName": "용량", "attributeValue": "1L"}]), "tags": "태그", "ours": ["1", "1", "2"],
+                             "doc_info": {"names": ["가", "나"], "maker": "제조", "seller": ""},
+                             "vision_pairs": [({"cdn_path": "a/rep1.jpg"}, {"texts": "글", "ghs_types": ["flame"], "spray_device": "none", "container_body": "metal", "container_why": "목의 테"})]})
+check("110 상품 정보와 그림에서 본 것", _iv110["info"] == [["상품명", "가"], ["판매자가 등록한 상품명", "나"], ["제조사", "제조"], ["상품 번호 (서류 대조에 쓴 것)", "1, 2"]]
+      and {"label": "상품 속성", "text": "용량: 1L"} in _iv110["texts"] and {"label": "검색 태그", "text": "태그"} in _iv110["texts"]
+      and next(r for r in _iv110["rows"] if r["read"])["seen"] == [["위험 그림문자(GHS)", "불꽃"], ["용기 몸통", "금속 용기 (목의 테)"]], _iv110)
+_js110 = ex.view_js()
+check("110 탭 화면", all(w in _js110 for w in ('customElements.define("ob-review"', "attachShadow", '["docs", "구비서류"]', '["types", "검수유형"]', "글자 옆에 사유 표시",
+                                              "전체 화면으로 보기", "obZoomOpen", "복사하지 못함")) and "innerHTML = t.text" not in _js110)
+
+# 130. 엑셀은 시트 두 개, 긴 말은 짧게
+check("130 못 읽은 자료를 짧게", rp.plain_missing("첨부 서류 4건 중 3건만 파싱됨 / 상품 이해(LLM) 실패 (호출 오류 기록 없음: 답을 못 읽음)") == "첨부 서류 4건 중 1건을 못 읽음 / AI가 상품을 파악하지 못함"
+      and rp._split_hold("원산지를 확인하지 못함 (이미지 2장 중 1장 분석 안 됨, 1장 결과 못 읽음)") == ("원산지를 확인하지 못함", "이미지 2장 중 2장을 못 읽음"))
+check("130 참고 칸", rp._memo([{"detail": ["화학물질첨부확약서 (서류 2번 a.pdf)와 상품 정보 대조: 상품 번호 일치, 제조사 다름 0% (확약서 '가, 나(주)', 상품 정보 '다(HS)'), 판매자명 대조 안 함(상품 정보에 값 없음)",
+                                        "위험물·유해물질(DG/TG) 확인: 상품을 '수성페인트'(으)로 판단 → 품목표 '검수 없이 승인' (페인트류: 수성페인트) → 서류 없이 통과 / 유해물질(TG) 지정 품목 아님"]}])
+      == ["화학물질첨부확약서 대조: 상품 번호 일치 · 제조사 다름 0%", "위험물: '수성페인트' → 품목표에서 검수 없이 승인"])
+check("130 긴 문장은 근거 앞뒤만", rp._short_quote("가" * 100 + "통증 완화" + "나" * 100, ["통증"]).startswith("…" + "가" * 14 + "통증") and len(rp._short_quote("가" * 200, ["가"])) <= 62)
 
 print()
 print(f"{'실패 ' + str(len(fails)) + '건: ' + ', '.join(fails) if fails else '전부 통과'}")

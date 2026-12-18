@@ -1,0 +1,10 @@
+{
+ "_설명": "판단 전용 AI(디시전 2) 비교 모드 설정 양식. 이 파일을 local/decision2.json으로 복사해 project를 채우고 enabled를 true로 바꾸면 켜진다. local 폴더는 저장소에 올라가지 않는다. 판정에는 쓰지 않고 엑셀의 '디시전2 비교' 시트에 기록만 한다. 글자만 보낸다.",
+ "enabled": false,
+ "project": "<프로젝트 이름>",
+ "location": "global",
+ "model": "gemini-decision-2",
+ "api_version": "v1beta1",
+ "timeout": 20,
+ "yes_cut": 0.5
+}

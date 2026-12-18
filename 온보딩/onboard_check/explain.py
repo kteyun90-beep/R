@@ -32,8 +32,8 @@ NOTE_BY_CHECK = {
     "ALL_ROOT": ("sdp_note",),
     "ML_ROOT": ("md_note", "md_dropped", "ml_where", "md_hint"),
     "MD_ROOT": ("md_parts", "md_scope", "md_note"),
-    "DG_ROOT": ("dg_name", "cosmetic_fragrance", "cosmetic_label", "quasi_drug", "dgtg", "ghs_where", "dg_doc_first"),
-    "TG_ROOT": ("dgtg",),
+    "DG_ROOT": ("dg_name", "cosmetic_fragrance", "cosmetic_label", "quasi_drug", "dg_basis", "ghs_where", "dg_doc_first"),
+    "TG_ROOT": ("dg_basis",),
     "HPG_ROOT": ("hpg_note",),
     "CF_ROOT": ("storage_nonfood", "storage_lowtemp", "storage_ai", "storage_alt", "storage_season", "storage_recommend", "storage_temp", "storage_sdp_text",
                 "storage_after_open", "storage_ignored", "storage_scope", "grain_note", "storage_banner", "banner_note"),
@@ -453,14 +453,72 @@ def plain_text(x, passed=None):
     return "\n".join(out) if out else "검수 대상 유형에 해당하지 않음"
 
 
+def scope_note(result, product):
+    """어떤 제품군으로 보았고 그래서 어느 검수유형에 해당하는지·하지 않는지 한 줄. 제품군을 모르면 ''.
+    예: "제품군: '수면 밴드'(으)로 판단 → 검수유형에 해당하지 않음 (위험물 (DG), 고압가스, 냉장냉동 …)"."""
+    ptype = str(((product or {}).get("legacy") or {}).get("product_type") or "").strip()
+    if not ptype:
+        return ""
+    checks = [c for c in result.get("checks") or [] if not str(c.get("check", "")).startswith("ALL")]
+    on = [str(c.get("name") or c.get("check")) for c in checks if c.get("verdict") not in ("NA", None)]
+    na = [str(c.get("name") or c.get("check")) for c in checks if c.get("verdict") in ("NA", None)]
+    head = f"제품군: '{ptype}'(으)로 판단 → "
+    if not on:
+        return head + "검수유형에 해당하지 않음" + (f" ({', '.join(na)})" if na else "")
+    return head + f"검수유형 {', '.join(on)}에 해당" + (" (그 밖의 검수유형에는 해당하지 않음)" if na else "")
+
+
+def phrases_of(result, product):
+    """모니터링에서 살펴본 문구 전부 → [{"q", "why", "type", "check", "verdict", "role", "where"}].
+
+    role: "hit"(걸린 이유에 쓰임) | "pass"(통과 근거에 쓰임) | "seen"(찾아서 검토했지만 이번 판정의 이유는 아님).
+    mark_info는 판정 이유에 나온 문구만 담는다. 화면에서는 검토한 문구도 색을 달리해 모두 보여 주려고 따로 만든다."""
+    x, ev = result.get("explain") or {}, (product or {}).get("evidence") or {}
+    role = {}
+    for kind, its in (("pass", x.get("passed") or []), ("hit", x.get("items") or [])):
+        for it in its:
+            for q in it.get("quotes") or []:
+                role[(it.get("check"), q.get("q"))] = (kind, it.get("verdict"))
+    out, seen = [], set()
+    for c in result.get("checks") or []:
+        cid = c.get("check")
+        for q in ev.get(cid) or []:
+            if (cid, q.get("q"), q.get("why")) in seen or re.fullmatch(r"\W*(자료|해당|정보)\s*(사항\s*)?없음\W*", str(q.get("q") or "")):
+                continue  # '자료없음'은 어느 서류에나 나오는 말이라 칠하면 헷갈린다 (그 서류의 판단 줄에 이유가 적힌다)
+            seen.add((cid, q.get("q"), q.get("why")))
+            r, v = role.get((cid, q.get("q")), ("seen", c.get("verdict") or "NA"))
+            out.append({"q": q.get("q", ""), "why": q.get("why", ""), "type": c.get("name") or cid, "check": cid, "verdict": v, "role": r,
+                        "where": q.get("where", "")})
+    order = {"hit": 0, "pass": 1, "seen": 2}
+    out.sort(key=lambda p: (order[p["role"]], -SEV.get(p["verdict"], 0)))
+    return out
+
+
 def attach(result, product):
     """결과에 판정 메모·못 읽은 자료·판정 이유를 채운다 (화면과 엑셀이 같은 내용을 쓰게)."""
     from . import report as rp
     result["notes"] = rp.product_notes(product)
+    scope = scope_note(result, product)
+    if scope and isinstance(result["notes"], list):
+        result["notes"].insert(0, scope)
     if result.get("rules_warning") and isinstance(result["notes"], list):
         result["notes"].insert(0, result["rules_warning"])
     result["missing"] = rp.missing_sources(product)
     result["explain"] = build(result, product)
+    if scope:
+        result["explain"]["scope"] = scope
+        if not result["explain"]["items"] and not result["explain"]["passed"]:
+            result["explain"]["text"] = scope
+    # 화면 맨 위에 쓸 것: 상품명, 해당 없는 검수유형 이름
+    result["explain"]["name"] = str(((product or {}).get("text") or {}).get("name") or "")
+    result["explain"]["ptype"] = str(((product or {}).get("legacy") or {}).get("product_type") or "").strip()
+    result["explain"]["types_na"] = [str(c.get("name") or c.get("check")) for c in result.get("checks") or []
+                                     if c.get("verdict") in ("NA", None) and not str(c.get("check", "")).startswith("ALL")]
+    result["explain"]["phrases"] = phrases_of(result, product)
+    result["explain"]["doc_lines"] = [str(x) for x in ((product or {}).get("legacy") or {}).get("doc_note") or []]
+    d2 = ((product or {}).get("legacy") or {}).get("decision2")
+    if isinstance(d2, list) and d2:  # 판단 전용 AI 비교 기록 (판정에는 안 씀). 엑셀의 비교 시트가 이것을 읽는다
+        result["explain"]["decision2"] = d2
     # 구비서류 원본·읽은 글자 (화면용). 저장소 경로는 화면에 넘기지 않는다
     # 이미지에서 읽은 글자 (화면용): 화면이 일부 이미지만 그려도 판정에 쓴 글자를 전부 보여 주고 칠할 수 있게
     iv = (product or {}).get("image_view")

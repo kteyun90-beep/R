@@ -46,8 +46,9 @@ import time
 from . import explain
 from . import word_judge as wj
 from . import chem_lookup as chem
+from . import decision2 as d2
 from . import word_lists as wl
-from .doc_rules import (DOC_PROMPT, FLASH_LIMIT_C, KIND_KO, LICENSE_PHRASE_RE, MAIN_ORIGIN_ITEMS, ORIGIN_NOINFO, TF_KINDS, TF_PROMPT,
+from .doc_rules import (pledge_match_notes, LABEL_HINT_RE, labels_of, where_all, DOC_PROMPT, FLASH_LIMIT_C, KIND_KO, LICENSE_PHRASE_RE, MAIN_ORIGIN_ITEMS, ORIGIN_NOINFO, TF_KINDS, TF_PROMPT,
                         TF_STRONG_RE, chem_pledge_state, clean_detail, ext_label, find_license, food_doc_state, gas_cert_state,
                         hpg_phrases, label_issue, msds_state, of_kind, pledge_name_notes, quote_in, same_name, same_pledge_state, tg_stated)
 
@@ -1070,6 +1071,43 @@ def _row_hit(row, key):
     return next((w for w in row.get("words") or [] if w in key or w.replace(" ", "") in flat), "")
 
 
+_DG_OUT_KO = {"_dg_no_hazard": "AI가 위험물이 들어 있지 않은 상품으로 판단", "_dg_tool": "이미지로 도구·빈 용기임을 확인",
+              "_dg_exempt": "화장품·의약외품이라 위험물 검수 대상에서 제외"}
+
+
+def dg_basis_note(item, ptype, categories, dgtg, ruled_out):
+    """위험물·유해물질을 살펴본 상품이면 '무엇으로 보고 어떻게 결론 냈는지' 한 줄. 살펴볼 것이 없던 상품은 ''.
+
+    예: "위험물·유해물질(DG/TG) 확인: 상품을 '수성페인트'로 판단 → 품목표 '검수 없이 승인' (페인트류: 수성페인트) → 서류 없이 통과"."""
+    kinds = [c[0] for c in categories]
+    touched = item is not None or any(k in ("DG/TG", "DG/TG_DROP", "_dg_approve") or str(k).startswith("_dg_") for k in kinds)
+    if not touched:
+        return ""
+    seen = f"상품을 '{item}'(으)로 판단" if item else (f"상품을 '{ptype}'(으)로 판단, 위험물 품목명은 고르지 않음" if ptype else "위험물 품목명은 고르지 않음")
+    out_kind = next((k for k in ("_dg_no_hazard", "_dg_tool", "_dg_exempt") if k in kinds), "")
+    parts = [x for x in str(dgtg.get("why") or "").split(" / ") if x]
+    tg_why = next((x for x in parts if x.startswith("TG 지정 품목")), "")
+    dgtg = dict(dgtg, why=" / ".join(x for x in parts if x != tg_why))
+    if ruled_out and out_kind:
+        concl = f"{_DG_OUT_KO[out_kind]} → 검수 대상 아님(통과)"
+    elif dgtg.get("kind") == "APPROVE":
+        concl = f"{dgtg.get('why') or '품목표 검수 없이 승인'} → 서류 없이 통과"
+    elif dgtg.get("kind") == "DROP":
+        concl = f"{dgtg.get('why') or '품목표 등록불가'} → 등록불가"
+    elif dgtg.get("kind") == "HOLD":
+        concl = f"{dgtg.get('why') or '조건 확인 필요'} → 사람 확인"
+    elif dgtg.get("kind") == "DG":
+        concl = f"{dgtg.get('why') or '품목표 DG 검수'} → 서류로 검수"
+    elif "_dg_approve" in kinds:
+        concl = "기존 분류에서 검수가 필요 없는 품목으로 봄 → 서류 없이 통과"
+    elif item is None:
+        concl = "위험물 품목이 아님 → 통과"
+    else:
+        concl = "품목표에서 처리를 정하지 못함"
+    tg = (f"유해물질({tg_why or 'TG 지정 품목'}) → MSDS 성분 확인" if dgtg.get("tg") and not ruled_out else "유해물질(TG) 지정 품목 아님")
+    return f"위험물·유해물질(DG/TG) 확인: {seen} → {concl} / {tg}"
+
+
 def dgtg_lookup(item, name="", text="", table=None):
     """품목표로 위험물 처리와 TG 대상 여부를 정한다.
     item: 상품 파악 AI가 고른 품목명(없으면 None). 품목 처리는 품목명 기준이고, 등록불가 단어와 TG 지정 품목은 상품명도 본다.
@@ -1924,6 +1962,9 @@ class Legacy:
         self.word_dir = os.path.join(cache_dir, "words")
         self.lang_dir = os.path.join(cache_dir, "lang")
         self.storage_ai_dir = os.path.join(cache_dir, "storage_ai")
+        self.d2_dir = os.path.join(cache_dir, "decision2")
+        self.d2_cfg = d2.load()  # 판단 전용 AI 비교 모드 설정. 없으면 None (아무것도 하지 않음)
+        self.scope_last = {}  # 마지막 상품의 보관 문장 구분 답 {문장: product|process|unclear} (비교 기록용)
         self.doc_ask = self._doc_ask_llm  # 테스트에서 바꿔 끼울 수 있다
         self._doc_fail_note = {}  # viid → 끝내 못 읽은 서류가 어떤 파일인지
         self._s3_memo = {}
@@ -2144,13 +2185,19 @@ class Legacy:
         if not path:
             return None
         cache = os.path.join(self.detail_dir, hashlib.md5(path.encode()).hexdigest() + ".json")
+        old = None
         try:
             with open(cache, encoding="utf-8") as f:
-                return clean_detail(json.load(f))
+                saved = json.load(f)
+            old = clean_detail(saved)
+            # 예전에 읽어 둔 답에는 '파일 안에 라벨이 함께 있는지'가 없다. 라벨이 아닌 서류인데 요약에 라벨 이야기가 있으면 한 번 다시 읽는다
+            hint = json.dumps({k: v for k, v in (parse or {}).items() if k != "detail"}, ensure_ascii=False) if isinstance(parse, dict) else ""
+            if not (old and "has_label" not in saved and old.get("kind") != "label" and LABEL_HINT_RE.search(hint) and self.allow_api):
+                return old
         except (OSError, ValueError):
             pass
         if not self.allow_api:
-            return None
+            return old
         try:
             data, mime = self._doc_bytes(path)
             raw = self.doc_ask(data, mime, DOC_PROMPT)
@@ -2164,6 +2211,8 @@ class Legacy:
             ans = self._detail_from_text(doc)
             if ans:
                 ans.update(seal="unclear", pages_complete="unknown", label_kind="unclear", _from_text=True)
+            elif old:
+                return old  # 다시 읽기에 실패하면 예전 답을 그대로 쓴다
             else:
                 MON.record(f"LLM(서류 항목): {err or '실패'}")
                 return None
@@ -2249,6 +2298,7 @@ class Legacy:
 
     def storage_scope_ai(self, sentences, ptype=""):
         """냉장·냉동·저온 문장들 중 '원료·제조 관리 설명(process)'이라고 AI가 답한 문장 목록. 못 물으면 []. 같은 문장 묶음은 다시 묻지 않는다."""
+        self.scope_last = {}
         if not sentences:
             return []
         lines = "\n".join(f"{i}. {t[:200]}" for i, t in enumerate(sentences, 1))
@@ -2278,6 +2328,8 @@ class Legacy:
                 n = int(a.get("n"))
             except (TypeError, ValueError):
                 continue
+            if 1 <= n <= len(sentences) and a.get("label") in ("product", "process", "unclear"):
+                self.scope_last[sentences[n - 1]] = a["label"]
             if a.get("label") == "process" and 1 <= n <= len(sentences):
                 out.append(sentences[n - 1])
         return out
@@ -2559,9 +2611,16 @@ class Legacy:
             try:
                 env = self._collect(row, viid, out, fails)
                 self._facts(env, out, facts_spec)
+                if env.get("product_type"):
+                    out["legacy"].setdefault("product_type", env["product_type"])
+                if self.d2_cfg:  # 판단 전용 AI 비교 기록. 판정에는 쓰지 않고, 실패해도 영향 없음
+                    try:
+                        self.decision2_compare(env, out)
+                    except Exception as e:
+                        out["legacy"]["decision2_error"] = f"{type(e).__name__}: {e}"
                 try:  # 근거 문구의 위치 찾기. 실패해도 판정에는 영향 없음
                     out["evidence"] = explain.collect(env, out)
-                    out["image_view"] = image_view_rows(env)
+                    out["image_view"] = image_view_rows(env, getattr(self.config, "CDN_BASE", "") or "")
                 except Exception as e:
                     out["legacy"]["evidence_error"] = f"{type(e).__name__}: {e}"
             except Exception as e:
@@ -2570,6 +2629,23 @@ class Legacy:
                 out["facts"] = {}
                 out["unknown"] = {k: why for k in _all_fact_keys(facts_spec)}
         return out
+
+    def decision2_compare(self, env, out):
+        """판단 전용 AI에 같은 질문을 물어 지금 엔진의 답과 나란히 적는다 → out["legacy"]["decision2"]. 글자만 보낸다."""
+        facts = out.get("facts") or {}
+        sc = env.get("d2_scope") or {}
+        sentences = list(sc.get("sentences") or [])
+        ask_notmd = bool(env.get("said_not_md") or facts.get("gate_MD") is True)
+        qs = d2.questions(ask_notmd, sentences)
+        text = d2.input_text(env.get("name", ""), "", env.get("notices", ""), f"{env.get('vision_text', '')} {env.get('sdp_text', '')}".strip())
+        got, why = d2.ask(self.d2_cfg, text, qs, self.d2_dir, self.allow_api)
+        if why:
+            out["legacy"]["decision2_error"] = why
+        ml = facts.get("gate_ML")
+        rows = d2.compare(got, ml if isinstance(ml, bool) else None, bool(env.get("said_not_md")) if ask_notmd else None,
+                          sentences, sc.get("ours") or {})
+        if rows:
+            out["legacy"]["decision2"] = rows
 
     def _collect(self, row, viid, out, fails):
         failed = out["failed_sources"]
@@ -2714,7 +2790,9 @@ class Legacy:
         _sc_lines = [x for p in _sc_parsed for x in (p.get("texts") if isinstance(p.get("texts"), list) else [p.get("texts") or ""])]
         _sc_lines += [p.get(k) for p in _sc_parsed for k in ("storage", "storage_method", "storage_instructions") if isinstance(p.get(k), str)]
         _sc_lines += re.split(r"[\n。.]", re.sub(r"<[^>]+>|&nbsp;", "\n", plain))
-        scope_drop = self.storage_scope_ai(scope_candidates(_sc_lines), understanding.get("product_type", ""))
+        _sc_cands = scope_candidates(_sc_lines)
+        scope_drop = self.storage_scope_ai(_sc_cands, understanding.get("product_type", ""))
+        legacy_scope = {"sentences": _sc_cands, "ours": dict(self.scope_last)}
         if scope_drop:
             storage_vision = [dict(v, result=json.dumps(scope_strip(x, scope_drop), ensure_ascii=False)) if x else v
                               for v, x in ((v, _parse_vision(v)) for v in storage_vision)]
@@ -2991,7 +3069,7 @@ class Legacy:
                            for x in parsed] if hpg_reasons or suspect else []
         out["legacy"] = {**(out.get("legacy") or {}), **legacy}
 
-        return {"name": name, "notices": notices, "tags": tags, "s3": s3_data, "ctx": ctx,
+        return {"name": name, "notices": notices, "tags": tags, "s3": s3_data, "ctx": ctx, "d2_scope": legacy_scope,
                 "categories": categories, "cats": cat_names, "vision": parsed, "vision_text": vision_text,
                 "docs": good, "n_sdp": len(_sdp_paths(s3_data)), "sdp_text": sdp_text, "attached": attached,
                 "details": details, "detail_missing": detail_missing, "ours": [x for x in ours if x], "doc_info": doc_info, "doc_text": doc_text,
@@ -3104,6 +3182,7 @@ class Legacy:
                              + [str(x.get("not_medical_quote") or "") for x in env["vision"]]
                              + [d["not_medical_quote"] for d in details if d.get("not_medical_quote")])
         said_not_md = NOT_DEVICE_RE.search(said_text)
+        env["said_not_md"] = bool(said_not_md)
         quasi_md = QUASI_DRUG_RE.search(f"{env['vision_text']} {env.get('sdp_text', '')} {env['notices']}")
         strict_lic = find_license(f"{blob} {env.get('sdp_text', '')} {env.get('doc_text', '')}")
         if (said_not_md or quasi_md) and not (strict_lic or _md_doc or _md_notice0):
@@ -3278,6 +3357,9 @@ class Legacy:
         dgtg = dgtg_lookup(ctx["dg_tg_match"], env["name"], f"{blob} {env['tags']}")
         if dgtg["why"]:
             out.setdefault("legacy", {})["dgtg"] = dgtg["why"]
+        _basis = dg_basis_note(ctx["dg_tg_match"], env.get("product_type", ""), env["categories"], dgtg, dg_ruled_out)
+        if _basis:
+            out.setdefault("legacy", {})["dg_basis"] = _basis
         # 위험물 트리는 품목명(dg_tg_match)이 없으면 '대상 품목 아님 → 등록가능'으로 끝난다. 이미지 글자의 단어만으로
         # 붙은 DG/TG 분류(예: '접착제 없이 부착')에서 유해물질 쪽만 서류를 요구하면 앞뒤가 맞지 않으므로 같은 기준을 쓴다.
         # 품목명이 정해졌으면 TG 여부는 품목표로 확정된다 (이미지를 덜 읽었어도 바뀌지 않음)
@@ -3465,7 +3547,7 @@ class Legacy:
             if missing_why:
                 return None, missing_why
             st, why = same_pledge_state(details, ours, doc_info)
-            for _m in pledge_name_notes(details, doc_info):
+            for _m in pledge_match_notes(details, ours, doc_info) + pledge_name_notes(details, doc_info):
                 dnote(_m)
             if st == "unsure":
                 return None, why
@@ -3476,20 +3558,27 @@ class Legacy:
             if not issue and "무니코틴" in env["name"]:
                 lack = [n for n, ok in (("완제품 위험물판정시험결과서", of_kind(details, "dg_test")),
                                         ("국문 MSDS", [d for d in of_kind(details, "msds") if d["language"] != "en"]),
-                                        ("제조·수입사명이 있는 라벨", [d for d in of_kind(details, "label") if d["maker"]]),
+                                        ("제조·수입사명이 있는 라벨", [d for d in labels_of(details) if d["maker"]]),
                                         ("상세페이지 무니코틴 성적서", re.search(r"성적서|시험\s*성적|불검출", env["vision_text"]))) if not ok]
                 issue = "무니코틴 필수서류 미비: " + ", ".join(lack) if lack else ""
             if issue:
                 dnote(issue)
                 return "서류보완", ""
+            dnote("동일제품확약서" + where_all(of_kind(details, "same_pledge")[:1]) + "와 라벨" + where_all(labels_of(details)[:1]) + " 확인")
             return value, ""
 
         def hazard_test_result():
             v, why = old("DG_S1_HAZARD_TEST")
             tests = of_kind(details, "dg_test")
-            if v == "위험물" or any(d["test_result"] == "dangerous" for d in tests):
+            bad_t = [d for d in tests if d["test_result"] == "dangerous"]
+            ok_t = [d for d in tests if d["test_result"] == "non_dangerous"]
+            if v == "위험물" or bad_t:
+                dnote("위험물판정시험결과서" + where_all(bad_t[:1]) + "의 판정결과가 '위험물' → 위험물에 해당" if bad_t
+                      else "기존 서류 요약에서 위험물판정시험결과서 판정결과를 '위험물'로 읽음 → 위험물에 해당")
                 return "위험물", ""
-            if v == "비위험물" or any(d["test_result"] == "non_dangerous" for d in tests):
+            if v == "비위험물" or ok_t:
+                dnote("위험물판정시험결과서" + where_all(ok_t[:1]) + "의 판정결과가 '비위험물' → 위험물에 해당하지 않음" if ok_t
+                      else "기존 서류 요약에서 위험물판정시험결과서 판정결과를 '비위험물'로 읽음 → 위험물에 해당하지 않음")
                 return with_same("비위험물", "위험물판정시험결과서")
             if tests:
                 return None, "위험물판정시험결과서 판정결과를 읽지 못함"
@@ -3505,6 +3594,9 @@ class Legacy:
                 # 기존 엔진은 요약문의 단어로만 판단한다 (성분별 표시도 '석유류'로 읽음). 항목을 못 읽었으면 확정하지 않는다
                 if v in ("석유류", "비위험물") and missing_why:
                     return None, missing_why
+                if v in ("석유류", "비위험물"):
+                    dnote(f"기존 서류 요약에서 MSDS 15번을 '{v}'로 읽음 (항목별로 다시 읽은 값은 없음) → "
+                          + ("위험물에 해당" if v == "석유류" else "위험물에 해당하지 않음"))
                 return v, why
             if st == "석유류":
                 dnote(swhy)
@@ -3536,7 +3628,7 @@ class Legacy:
             if not of_kind(details, "chem_pledge") and missing_why:
                 return (None, missing_why) if v == "완전" else (v, why)
             st, swhy = chem_pledge_state(details, ours, doc_info)
-            for _m in pledge_name_notes(details, doc_info):
+            for _m in pledge_match_notes(details, ours, doc_info) + pledge_name_notes(details, doc_info):
                 dnote(_m)
             if st is None:
                 return None, swhy
@@ -3885,14 +3977,16 @@ _DOC_PARSE_KO = (("summary", "요약"), ("product_name", "제품명"), ("key_fin
 IMAGE_VIEW_MAX = 6000  # 이미지 한 장에서 화면에 넘기는 글자 수 (아주 긴 표는 잘라서 넘긴다)
 
 
-def image_view_rows(env):
-    """판정에 쓴 이미지 글자를 화면에 보여 줄 모양으로: {"total": 전체 장수, "rows": [{"label", "text", "storage"}]}.
+def image_view_rows(env, base=""):
+    """단건 화면에서 '제대로 읽고 판별했는지' 확인할 자료: 이미지마다 원본 주소와 읽은 글자, 상세페이지 글, 고시정보.
 
-    화면이 기존 엔진의 이미지 분석 목록(블록마다 첫 장만)을 그리면 상세 이미지에서 읽은 글자가 보이지 않는다.
-    판정에 실제로 쓴 글자를 결과에 실어 보내서, 화면 코드와 상관없이 같은 글자를 보고 칠할 수 있게 한다. 이미지 주소는 넣지 않는다."""
-    s3 = env.get("s3")
+    → {"total": 전체 장수, "rows": [{"label", "text", "storage", "read", "src"}], "texts": [{"label", "text"}]}
+    rows에는 읽지 못한 이미지도 넣는다 (read=False, 글자 없음) — 사람이 원본을 보고 직접 확인하도록.
+    src: 이미지 원본 주소. 상품 데이터의 이미지 경로에 기존 엔진 설정의 이미지 주소 앞부분(base)을 붙인다 (주소는 저장소에 적지 않음).
+    화면이 기존 엔진의 이미지 분석 목록(블록마다 첫 장만)을 그려도, 판정에 실제로 쓴 글자는 여기에 전부 있다."""
+    s3 = env.get("s3") or {}
     names = _image_labels(s3)
-    rows = []
+    read = []  # [(찾을 열쇠들, 줄)]
     for v, x in env.get("vision_pairs") or []:
         label = names.get(v.get("hash")) or names.get(_tail(v.get("cdn_path") or v.get("cdn"))) or "이미지"
         t = x.get("texts") or []
@@ -3901,13 +3995,71 @@ def image_view_rows(env):
                         if isinstance(x.get(k), str) and x[k].strip()), "")
         if len(text) > IMAGE_VIEW_MAX:
             text = text[:IMAGE_VIEW_MAX] + f"\n… (뒤 {len(text) - IMAGE_VIEW_MAX}자 줄임)"
-        rows.append({"label": label, "text": text, "storage": storage})
+        keys = {k for k in (v.get("hash"), _tail(v.get("cdn_path") or v.get("cdn"))) if k}
+        read.append((keys, {"label": label, "text": text, "storage": storage, "read": True, "src": "", "seen": _seen_in_image(x)}))
+
+    def src_of(p):
+        p = str(p or "")
+        return p if p.startswith("http") else (base + p.lstrip("/")) if base and p else ""
+
+    rows = []
+    for p in _image_paths(s3) if s3 else []:
+        label = names.get(_tail(p)) or names.get(hashlib.md5(p.encode()).hexdigest()) or "이미지"
+        keys = {_tail(p), hashlib.md5(p.encode()).hexdigest()}
+        hit = next((i for i, (k, _) in enumerate(read) if k & keys), None)
+        r = read.pop(hit)[1] if hit is not None else {"label": label, "text": "", "storage": "", "read": False, "src": ""}
+        r["src"] = src_of(p)
+        rows.append(r)
+    rows += [r for _, r in read]  # 경로 목록에 없던 이미지(드묾)도 빠뜨리지 않는다
 
     def order(r):
         m = re.match(r"(대표·추가|상세) 이미지 (\d+)번째", r["label"])
         return (0 if m and m.group(1) != "상세" else 1, int(m.group(2))) if m else (2, 0)
     rows.sort(key=order)
-    return {"total": len(_image_paths(s3)) if s3 else len(rows), "rows": rows}
+    texts = [{"label": "상세페이지 글", "text": _cut_view(re.sub(r"<[^>]+>|&nbsp;", " ", t))} for t in _sdp_texts(s3) if str(t).strip()]
+    texts += [{"label": f"고시정보 '{n.get('noticeCategoryDetailName') or '항목'}'", "text": _cut_view(n["content"])}
+              for n in s3.get("notices") or [] if isinstance(n, dict) and str(n.get("content") or "").strip()]
+    attrs = [f"{a.get('attributeName') or '속성'}: {a.get('attributeValue') or ''}" for a in s3.get("attrs") or [] if isinstance(a, dict)]
+    if attrs:
+        texts.append({"label": "상품 속성", "text": _cut_view("\n".join(attrs))})
+    if str(env.get("tags") or "").strip():
+        texts.append({"label": "검색 태그", "text": _cut_view(env["tags"])})
+    di = env.get("doc_info") or {}
+    info = [["상품명", env.get("name")], ["판매자가 등록한 상품명", next((n for n in di.get("names") or [] if n != env.get("name")), "")],
+            ["제조사", di.get("maker")], ["판매자명", di.get("seller")],
+            ["상품 번호 (서류 대조에 쓴 것)", ", ".join(dict.fromkeys(str(x) for x in env.get("ours") or []))]]
+    return {"total": len(_image_paths(s3)) if s3 else len(rows), "rows": rows, "texts": texts,
+            "info": [[k, str(v)] for k, v in info if str(v or "").strip()]}
+
+
+_SEEN_SPRAY = {"aerosol_valve": "에어로졸 밸브", "finger_pump": "손가락 펌프", "trigger": "방아쇠식 분무기", "dropper": "스포이드"}
+_SEEN_BODY = {"metal": "금속 용기", "clear": "속이 비치는 병", "plastic": "플라스틱 병"}
+
+
+def _seen_in_image(x):
+    """이미지 AI가 글자 말고 그림에서 본 것 → [[항목, 답]]. 판정에 쓰이는 항목만. 본 것이 없으면 []."""
+    out = []
+    for key, ko in (("product_summary", "무슨 상품으로 보았나"), ("not_medical_quote", "의료기기 아님 문구")):
+        if isinstance(x.get(key), str) and x[key].strip():
+            out.append([ko, x[key].strip()[:300]])
+    ghs = x.get("ghs_types")
+    if isinstance(ghs, list) and ghs:
+        out.append(["위험 그림문자(GHS)", ", ".join(GHS_KO.get(str(g), str(g)) for g in ghs)])
+    if x.get("spray_device") in _SEEN_SPRAY:
+        out.append(["분사 장치", _SEEN_SPRAY[x["spray_device"]]])
+    if x.get("aerosol_can") is True:
+        out.append(["에어로졸 캔", "예"])
+    if x.get("gas_marking") is True:
+        out.append(["가스·가압 용기 표기", "있음"])
+    if x.get("container_body") in _SEEN_BODY:
+        why = str(x.get("container_why") or "").strip()
+        out.append(["용기 몸통", _SEEN_BODY[x["container_body"]] + (f" ({why})" if why else "")])
+    return out
+
+
+def _cut_view(text):
+    text = re.sub(r"[ \t]+", " ", str(text or "")).strip()
+    return text if len(text) <= IMAGE_VIEW_MAX else text[:IMAGE_VIEW_MAX] + f" … (뒤 {len(text) - IMAGE_VIEW_MAX}자 줄임)"
 
 
 def doc_view_type(path):
