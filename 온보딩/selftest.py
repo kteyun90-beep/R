@@ -1,10 +1,12 @@
 """누락 방지 성질 자가 테스트.  실행: python selftest.py  (온보딩 폴더에서)"""
 import csv
+import hashlib
 import json
 import os
 import re
 import sys
 import tempfile
+import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
@@ -913,10 +915,10 @@ class _FakeDocp:
             return None  # 첫 번째는 실패, 두 번째에 성공
         return {"label": label, "path": path, "parse": {"summary": "ok"}}
 _lg = lb.Legacy.__new__(lb.Legacy)
-_lg.docp, _lg.allow_api, _lg._docs_tried = _FakeDocp(), True, set()
+_lg.docp, _lg.allow_api, _lg._docs_tried, _lg._doc_why = _FakeDocp(), True, set(), {}
 import tempfile as _tf
 _lg.detail_dir = _tf.mkdtemp()
-_lg._doc_bytes = lambda p: (b"", "application/pdf")
+_lg._doc_bytes = lambda p: (b"%PDF-1", "application/pdf")
 _lg.doc_ask = lambda data, mime, prompt: '{"kind": "msds"}'
 _lg.doc_parse = {"9": {"viid": "9", "docs": [{"path": "a.pdf", "parse": {"detail": {"kind": "label"}}}], "count": 1}}
 _s3 = {"required_docs": [{"documentPath": "a.pdf", "templateName": "라벨"}, {"documentPath": "b.pdf", "templateName": "MSDS"}]}
@@ -1006,7 +1008,7 @@ check("65 이미지 분석 보강",
       and _vp.tile_boxes(1200, 800) == []
       and _calls == [True, True] and _plus.stats["다시시도"] == 1 and _r2["raw"] == _r1["raw"] and _plus.stats["재사용"] == 1
       and _d == {"storage": ["실온", "냉장"]} and "H3" in _mis and _mis["H3"][0]["fields"] == {"storage": ["실온", "냉장"]}
-      and _fv._vision_plus is True, (_m, _boxes, _calls, _plus.stats, _mis))
+      and _fv._vision_plus is _plus, (_m, _boxes, _calls, _plus.stats, _mis))
 
 # 66. 결과표 2차 불일치: 본품 단어·붙이는 접착제는 구성품 아님, 항상 의료기기, 교정·보정, 냉장 권장·여름철 냉장, 도구 면제 막기
 _hw = "건전지 포함 양면 접착제로 원하는 곳에 간편하게 부착할 수 있습니다. 뒷면 양면 접착제"
@@ -1581,7 +1583,7 @@ check("102 이름 비교", dr.name_match("(주)한빛무역상사", "한빛무�
 _d102 = lambda **k: dr.clean_detail(dict({"kind": "other"}, **k))
 _lb102 = _d102(kind="label", maker="가나화학")
 _i102 = {"names": ["가나 다목적 세정제 500ml"], "maker": "가나화학", "seller": "한빛무역상사(HANBIT TRADE)"}
-_c102 = lambda **k: [_d102(**dict(dict(kind="chem_pledge", seal="stamp", ids=["222"], maker="(주)가나화학"), **k)), _lb102]
+_c102 = lambda **k: [_d102(**dict(dict(kind="chem_pledge", seal="stamp", ids=["222"], maker="(주)가나화학", seller="한빛무역상사"), **k)), _lb102]
 check("102 화학물질첨부확약서: 제조사 같으면 그대로, 다르면 보완, 비슷하면 사람 확인",
       dr.chem_pledge_state(_c102(), ["222"], _i102)[0] == "완전"
       and dr.chem_pledge_state(_c102(maker="다라마바산업"), ["222"], _i102)[0] == "불완전"
@@ -1629,7 +1631,8 @@ check("103 미만과 이하", cl.over_limit(lb._percent_of("25% 미만"), _lim10
       and cl.over_limit(lb._percent_of("0.009% 이하"), ("제한물질", 0.009, "초과")) is False
       and cl.over_limit(lb._percent_of("0.1% 미만"), ("유독물질", 0.1, "이상")) is False)
 check("103 서류 질문에 성분 함량", '"components"' in dr.DOC_PROMPT
-      and dr.clean_detail({"kind": "msds", "components": [{"cas": "64-17-5", "percent": "10%"}, {"percent": "x"}, "y"]})["components"] == [{"cas": "64-17-5", "percent": "10%"}])
+      and dr.clean_detail({"kind": "msds", "components": [{"cas": "64-17-5", "percent": "10%"}, {"percent": "x"}, "y"]})["components"]
+      == [{"cas": "64-17-5", "percent": "10%"}, {"cas": "", "percent": "x"}])  # 번호 칸이 빈 성분도 남긴다 (수정 136)
 
 # 104. 판단 전용 AI(디시전 2) 비교 모드: 판정에는 쓰지 않고 답과 확률만 나란히 적는다
 import io  # noqa: E402
@@ -1786,6 +1789,198 @@ check("130 긴 문장은 근거 앞뒤만", rp._short_quote("가" * 100 + "통�
 # 131. '재활용'(분리배출)은 의료 효능 문구가 아니고, '재활'과 '재활용 보호대'(재활에 쓰는)는 그대로 잡는다
 check("131 재활용과 재활", lb.md_mislead_words("포장재 재활용: 비닐류, 재활용품으로 배출, 재활용 가능") == []
       and all("재활" in lb.md_mislead_words(t) for t in ("수술 후 재활 운동", "재활용 보호대", "무릎 재활에 좋은", "재활치료", "재활용: 비닐류 / 재활 기구")))
+
+# 133. 이미지·서류를 끝까지 읽기: 원인 구분, 주소 맞추기, 깨진 답 나눠 읽기, 실패로 저장된 서류 다시 읽기, 워드·엑셀·zip
+from onboard_check import read_help as rh  # noqa: E402
+import zipfile as _zf133
+check("133 실패 원인", [rh.why_ko(w) for w in ("ClientError (429 RESOURCE_EXHAUSTED)", "RefreshError (Reauthentication is needed)", "HTTPError (HTTP Error 404: Not Found)",
+                                           "TimeoutError (timed out)", "답 형식 오류", "ClientError (400 INVALID_ARGUMENT)", "이상한 오류")]
+      == ["AI 호출 한도 초과", "로그인(인증) 만료", "파일이 없음", "시간 초과", "AI 답이 깨져서 옴", "AI가 열 수 없는 파일", "이상한 오류"]
+      and rh.is_transient("429 x") and rh.is_transient("ServerError (503 UNAVAILABLE)") and not rh.is_transient("RefreshError") and not rh.is_transient("답 형식 오류")
+      and rh.is_hopeless("파일을 받지 못함: 파일이 없음") and not rh.is_hopeless("429 x") and rh.cause_text(["429 a", "429 b", "404 c"]) == "AI 호출 한도 초과 2장, 파일이 없음 1장")
+check("133 이미지 주소", _vp.fix_url("a/한글 이름.jpg", "https://img.example/") == "https://img.example/a/%ED%95%9C%EA%B8%80%20%EC%9D%B4%EB%A6%84.jpg"
+      and _vp.fix_url("//img.example/a.jpg?x=1&amp;y=2") == "https://img.example/a.jpg?x=1&y=2" and _vp.fix_url("https://a.b/%ED%95%9C.jpg") == "https://a.b/%ED%95%9C.jpg"
+      and _vp.fix_url("a.jpg") == "")
+_w133 = []
+def _vp133(ask, **k):
+    v = _types.SimpleNamespace(VISION_PROMPT="JSON", CDN_BASE="", _analyze_image=None)
+    return _vp.VisionPlus(v, _tf.mkdtemp(), ask=ask, sleep=_w133.append, **k)
+_n133 = []
+def _quota133(prompt, b, mime, as_json):
+    _n133.append(1)
+    if len(_n133) < 5:
+        raise RuntimeError("429 RESOURCE_EXHAUSTED")
+    return '{"texts": ["끝내 읽음"]}'
+check("133 호출 한도는 오래 기다려 다시", _vp133(_quota133)._ask_retry("p", b"x", "image/jpeg", True) and len(_n133) == 5 and any(w >= 30 for w in _w133), _w133)
+_n133b = []
+def _auth133(*a):
+    _n133b.append(1)
+    raise RuntimeError("RefreshError: Reauthentication is needed")
+check("133 인증 만료는 바로 그만", _vp133(_auth133)._ask_retry("p", b"x", "image/jpeg", True) is None and len(_n133b) == 1)
+if _vp.cv2 is not None:
+    import numpy as _np133
+    _big133 = _vp.cv2.imencode(".jpg", _np133.full((1000, 800, 3), 200, _np133.uint8))[1].tobytes()
+    def _long133(prompt, b, mime, as_json):  # 통째로는 답이 깨지고, 나눠 보내면 읽는다
+        h = _vp.cv2.imdecode(_np133.frombuffer(b, _np133.uint8), 1).shape[0]
+        return '{"texts": ["깨진' if h > 700 else json.dumps({"texts": [f"조각 {h}"]})
+    _r133 = _vp133(_long133).analyze(_big133)
+    check("133 깨진 답은 나눠 읽기", _r133 and json.loads(_r133["raw"])["texts"] == ["조각 560"], _r133)
+    _noise = _np133.random.default_rng(0).integers(0, 255, (3000, 3000, 3), _np133.uint8)
+    _png133 = _vp.cv2.imencode(".png", _noise)[1].tobytes()
+    _fit133 = _vp.fit_size(_png133, "image/png")
+    check("133 큰 이미지는 줄여서", len(_png133) > _vp.MAX_BYTES >= len(_fit133[0]) and _fit133[1] == "image/jpeg")
+check("133 여러 장을 목록으로 답한 서류", rh.load_json('```json\n[{"doc_type": "MSDS", "summary": "가", "key_findings": ["1"]}, {"doc_type": "라벨", "summary": "나", "key_findings": ["1", "2"]}]\n```')
+      == {"doc_type": "MSDS", "summary": "가 / 나", "key_findings": ["1", "2"]} and rh.load_json("깨짐") is None and rh.load_json("[]") is None)
+def _zip133(files):
+    b = io.BytesIO()
+    with _zf133.ZipFile(b, "w") as z:
+        for k, v in files.items():
+            z.writestr(k, v)
+    return b.getvalue()
+_docx133 = _zip133({"word/document.xml": "<w:p><w:t>화학물질첨부확약서</w:t></w:p><w:p><w:t>제조사 가 &amp; 나</w:t></w:p>"})
+_xlsx133 = _zip133({"xl/sharedStrings.xml": "<si><t>품목제조보고서</t></si>", "xl/worksheets/sheet1.xml": '<row><c r="A1" t="s"><v>0</v></c><c r="B1"><v>123</v></c></row>'})
+check("133 워드·엑셀 글자", rh.office_text(_docx133) == "화학물질첨부확약서\n제조사 가 & 나" and "품목제조보고서" in rh.office_text(_xlsx133) and rh.office_text(b"PK\x03\x04junk") == ""
+      and rh.inner_files(_zip133({"a/확약서.pdf": b"%PDF-1", "readme.txt": "x"})) == [("a/확약서.pdf", b"%PDF-1")] and rh.inner_files(_docx133) == [], rh.office_text(_xlsx133))
+class _Docp133:
+    PROMPT_PDF = "문서"
+    def ensure_doc_parsed(self, viid, s3, dp):
+        return dp.get(viid) or {}
+    def _auto_parse_one(self, path, label):
+        return {"path": path, "label": label, "parse": {"parse_error": "예전 실패"}} if path == "bad.pdf" else None  # 기존 엔진은 실패를 그대로 돌려준다
+_files133 = {"ok.pdf": b"%PDF-1", "bad.pdf": b"%PDF-1", "list.pdf": b"%PDF-2", "w.docx": _docx133, "old.hwp": b"\xd0\xcf\x11\xe0" + b"0" * 2000}
+_l133 = lb.Legacy.__new__(lb.Legacy)
+_l133.docp, _l133.allow_api, _l133._doc_why, _l133._doc_fail_note = _Docp133(), True, {}, {}
+_l133.detail_dir, _l133.doc_retry_dir = _tf.mkdtemp(), _tf.mkdtemp()
+_l133._doc_bytes = lambda p: (_files133[p], "application/pdf")
+_l133.doc_ask = lambda data, mime, prompt: '{"kind": "msds"}' if prompt == dr.DOC_PROMPT else '[{"doc_type": "MSDS"}, {"doc_type": "라벨"}]' if data == b"%PDF-2" else '{"doc_type": "확약서"}'
+_l133.md_ask = lambda prompt: '{"kind": "chem_pledge"}' if prompt.startswith(dr.DOC_PROMPT[:20]) else '{"doc_type": "확약서", "summary": "글자로 읽음"}'
+_l133.doc_parse = {"9": {"viid": "9", "docs": [{"path": "ok.pdf", "parse": {"summary": "ok"}}, {"path": "bad.pdf", "parse": {"parse_error": "예전 실패"}}]}}
+_s3_133 = {"required_docs": [{"documentPath": p, "templateName": "t"} for p in ("bad.pdf", "ok.pdf", "list.pdf", "w.docx", "old.hwp")]}
+_ok133 = _l133.parse_docs("9", _s3_133, tries=2, wait=(0, 0))
+_d133 = _l133.doc_parse["9"]["docs"]
+check("133 못 읽은 서류 다시 읽기", not _ok133 and [d["path"] for d in _d133] == ["bad.pdf", "ok.pdf", "list.pdf", "w.docx"] and all(lb._doc_ok(d) for d in _d133)
+      and _d133[3]["parse"]["text"].startswith("화학물질첨부확약서") and "옛 오피스 형식" in _l133._doc_why["old.hwp"], (_d133, _l133._doc_why))
+check("133 못 읽은 서류의 원인 표시", _l133._doc_cause(_s3_133, _d133).startswith(" — 원인: 구비서류 5번(.hwp")
+      and "옛 오피스" in lb.doc_view_rows(_d133, lb._doc_path_list(_s3_133), {}, _l133._doc_why)[-1]["note"], _l133._doc_cause(_s3_133, _d133))
+_l133b = lb.Legacy.__new__(lb.Legacy)
+_l133b.config, _l133b.doc_retry_dir, _l133b.doc_parse = _types.SimpleNamespace(PATH_CACHE_DIR=_tf.mkdtemp()), _l133.doc_retry_dir, {}
+_l133b._saved_docs("9", _s3_133)
+check("133 저장본만 쓰는 실행도 서류별 저장본을 찾는다", sorted(d["path"] for d in _l133b.doc_parse["9"]["docs"]) == ["bad.pdf", "list.pdf", "w.docx"], _l133b.doc_parse)
+# 이미지: 다른 상품 번호로 저장된 같은 이미지도 찾고, 저장본이 깨졌으면 다시 읽는다
+import pathlib as _pl133
+_vc133, _read133 = _pl133.Path(_tf.mkdtemp()), []
+_h133 = lambda p: hashlib.md5(p.encode()).hexdigest()
+def _save133(p, viid, raw, **k):
+    (_vc133 / f"{_h133(p)}.json").write_text(json.dumps({"cdn": p, "result": raw, "viid": viid, "hash": _h133(p)}), encoding="utf-8")
+def _aac133(viid, paths):
+    for p in paths:
+        _read133.append(p)
+        if p != "x.jpg":
+            _save133(p, viid, '{"texts": ["새로"]}')
+_save133("a.jpg", "다른상품", '{"texts": ["저장본"]}')
+_save133("b.jpg", "다른상품", "깨진 답")
+_l133c = lb.Legacy.__new__(lb.Legacy)
+_l133c.config, _l133c.vplus = _types.SimpleNamespace(VISION_CACHE=_vc133), None
+_l133c.vision = _types.SimpleNamespace(_cdn_hash=_h133, analyze_and_cache=_aac133, _save_vision_cache=_save133, _download_cdn_image=lambda p: b"img",
+                                       _analyze_image=lambda b, m: {"raw": '{"texts": ["다시"]}'})
+_l133c.read_images("1", ["a.jpg", "b.jpg", "c.jpg", "x.jpg"])
+check("133 이미지 저장본 찾기와 다시 읽기", sorted(_read133) == ["c.jpg", "x.jpg"]
+      and [lb._parse_vision(v)["texts"][0] for v in _l133c._load_vision(["a.jpg", "b.jpg", "c.jpg", "x.jpg"])] == ["저장본", "다시", "새로"], _read133)
+check("133 그래프 DB는 부르지 않음", "그래프DB" not in io.open(lb.__file__, encoding="utf-8").read() and "그래프 DB 조회 실패" not in io.open(lb.__file__, encoding="utf-8").read())
+check("133 엑셀의 못 읽은 원인", rp.plain_missing("이미지 13장 중 12장 분석 안 됨, 0장 결과 못 읽음 — 원인: AI 호출 한도 초과 12장") == "이미지 13장 중 12장을 못 읽음\n원인: AI 호출 한도 초과 12장")
+
+# 134. 확약서 읽기: 여러 서류가 한 파일, 번호가 아주 많은 확약서, 아이폰 사진·TIFF 스캔
+_pl134 = {"kind": "chem_pledge", "seal": "none", "ids": ["1001"], "maker": "가나화학", "pages_complete": "yes"}
+_m134 = lb._detail_from(json.dumps([_pl134, {"kind": "chem_pledge", "seal": "stamp", "ids": ["1001", "1002"]}, {"kind": "label", "maker": "가나화학", "label_kind": "real"},
+                                    {"kind": "msds", "msds15_dg": "not_applicable", "msds15_dg_text": "해당없음"}]))
+check("134 한 파일에 확약서·라벨·MSDS", _m134["kind"] == "chem_pledge" and _m134["seal"] == "stamp" and _m134["ids"] == ["1001", "1002"] and _m134["maker"] == "가나화학"
+      and [x["kind"] for x in _m134["_more"]] == ["msds", "label"] and dr.clean_detail(json.loads(json.dumps(_m134))) == _m134
+      and dr.chem_pledge_state([_m134] + _m134["_more"], ["1002"])[0] == "완전", _m134)
+check("134 하나로 온 답은 그대로", "_more" not in lb._detail_from(json.dumps(_pl134)) and lb._detail_from("[]") is None and lb._detail_from('[{"x": 1}]') is None)
+_asked134 = []
+def _many134(data, mime, prompt):  # 번호까지 한꺼번에 물으면 답이 잘린다
+    _asked134.append(prompt)
+    if prompt == dr.DOC_PROMPT:
+        return '{"kind": "chem_pledge", "seal": "stamp", "ids": ["100000001", "10000'
+    if prompt == dr.DOC_IDS_PROMPT:
+        return '["100000001", "100000002", "100000003", "1000'
+    return json.dumps(dict(_pl134, seal="stamp", ids=[]))
+_l134 = lb.Legacy.__new__(lb.Legacy)
+_l134.allow_api, _l134._doc_why, _l134.detail_dir, _l134.doc_ask = True, {}, _tf.mkdtemp(), _many134
+_l134._doc_bytes = lambda p: (b"%PDF-1", "application/pdf")
+_d134 = _l134.doc_detail({"path": "many.pdf", "parse": {"summary": "확약서"}})
+check("134 번호가 많은 확약서", _d134["seal"] == "stamp" and _d134["maker"] == "가나화학" and _d134["ids"] == ["100000001", "100000002", "100000003"] and len(_asked134) == 3, (_d134, len(_asked134)))
+_heic134 = b"\0\0\0\x18ftypheic" + b"0" * 2000
+check("134 아이폰 사진은 그대로 보낸다", _l134._doc_parts(_heic134, "application/pdf") == [(_heic134, "image/heic")] and lb.doc_kind(_heic134, "heic")[1] is True)
+check("134 zip 안의 PDF", _l134._doc_parts(_zip133({"a.pdf": b"%PDF-1", "b.pdf": b"%PDF-2"}), "") == [(b"%PDF-1", "application/pdf"), (b"%PDF-2", "application/pdf")] and _l134._doc_parts(b"????", "") == []
+      and _l134._doc_parts(b"\r\n%PDF-1", "") == [(b"%PDF-1", "application/pdf")])
+if _vp.cv2 is not None:
+    _tif134 = _vp.cv2.imencodemulti(".tiff", [_np133.full((300, 200, 3), c, _np133.uint8) for c in (50, 200)])[1].tobytes()
+    check("134 TIFF 스캔은 쪽마다", [m for _, m in _l134._doc_parts(_tif134, "image/tiff")] == ["image/png"] * 2)
+_busy134 = []
+def _quota134(data, mime, prompt):
+    _busy134.append(1)
+    raise RuntimeError("429 RESOURCE_EXHAUSTED")
+_sleep134, time.sleep = time.sleep, lambda s: None
+_l134.doc_ask, _l134.md_ask = _quota134, lambda p: json.dumps(_pl134)
+_q134 = _l134.doc_detail({"path": "busy.pdf", "parse": {"summary": "확약서 " * 30}})
+_saved134 = os.path.exists(os.path.join(_l134.detail_dir, hashlib.md5(b"busy.pdf").hexdigest() + ".json"))
+_l134.doc_ask = lambda *a: json.dumps(dict(_pl134, seal="stamp"))
+_q134b = _l134.doc_detail({"path": "busy.pdf", "parse": {"summary": "확약서 " * 30}})
+time.sleep = _sleep134
+check("134 한도에 걸려 글자로만 읽은 답은 저장하지 않고 다음에 다시", len(_busy134) == 4 and _q134["seal"] == "unclear" and not _saved134 and _q134b["seal"] == "stamp", (len(_busy134), _q134, _saved134))
+
+# 136·137. 업무 가이드 원본과 하나씩 맞춰 본 뒤 고친 것
+check("136 위험물 표기는 '제'가 없어도 찾고, 소화기·보관함 글은 뺀다", lb.product_hazard_mark("4류 알코올류 위험물", "가나 세정제") and lb.product_hazard_mark("제4류 제3석유류", "가나 세정제")
+      and not lb.product_hazard_mark("제4류 위험물 화재용", "ABC 분말 소화기"))
+check("136 CAS 칸이 '영업비밀'·빈칸뿐이면 규제물질 없음으로", all(lb.CAS_NONE_RE.fullmatch(x) for x in ("", "영업비밀", "-", "CAS 번호 없음")) and not lb.CAS_NONE_RE.fullmatch("64-17-5"))
+_i136 = {"maker": "가나화학", "seller": "다라상사", "names": ["가나 세정제"]}
+check("136 판매자와 제조사가 다른데 확약서에 판매자명이 없으면 보완", "판매자명" in dr.chem_pledge_state([_pl, _lb], ["222"], dict(_i136, maker=_pl["maker"]))[1]
+      and dr.chem_pledge_state([_pl, _lb], ["222"], {})[0] == "완전", dr.chem_pledge_state([_pl, _lb], ["222"], dict(_i136, maker=_pl["maker"])))
+_f137 = {"냉장 및 그늘진 곳 보관": "DROP", "직사광선을 피하여 냉암소에서 보관": "DROP", "건조한 냉소에서 보관": "DROP", "상품 수령 즉시 냉장보관": "DROP",
+         "실온보관 시 신맛이 발생할 수 있어 냉동보관": "DROP", "냉장보관 하세요. 개봉 후 빠른 섭취를 권장합니다": "DROP", "수령 즉시 밀폐용기에 담아 냉장보관": "DROP",
+         "개봉후 냉장보관을 권장합니다.": "APPROVE", "밀폐용기에 담아 냉장고에 보관하시오.": "APPROVE", "실온보관, 개봉 후 냉장보관": "APPROVE",
+         "냉암소 또는 서늘한곳 보관": None, "건냉소 및 서늘한곳 보관": None, "냉장보관 이거나 실온보관": None, "냉장보관을 추천합니다": None, "여름철에는 냉장 보관": None,
+         "직사광선을 피하고 냉장보관하지 마세요": None, "실온 보관": None, "냉장고에 1시간 보관 후 드시면 맛있어요": None, "아이스박스에 냉동 상태로 배송": None}
+_g137 = {t: (lb.food_storage_line(t) or (None,))[0] for t in _f137}
+check("137 식품 보관 문장", _g137 == _f137, {t: v for t, v in _g137.items() if v != _f137[t]})
+check("137 다른 줄에 냉장보관이 따로 있으면 '개봉 후'만 보고 통과시키지 않는다", lb.food_cold_elsewhere(["개봉 후 냉장보관", "보관방법: 0~10℃ 냉장보관"]) and not lb.food_cold_elsewhere(["개봉 후 냉장보관", "실온 보관"]))
+check("137 '냉장보관을 추천'은 금지문이 아님", not lb.storage_not_rule("냉장보관을 추천합니다") and lb.storage_not_rule("냉장보관은 피해 주세요") and lb.nonfood_storage_line("냉장보관을 추천합니다")[0] == "APPROVE")
+check("137 증정품 의료기기", lb.gift_device("손수건 5장 체온계 1개 증정") and lb.gift_device("이갈이 패치 주문시\n마우스 피스1개 무료증정")
+      and not any(lb.gift_device(x) for x in ("체온계 케이스 증정", "권투 마우스피스 증정", "병원놀이 체온계 증정", "파우치 증정")))
+check("137 상품명의 제재국가 원산지", lb.SANCTION_NAME_RE.search("쿠바산 원두") and lb.SANCTION_NAME_RE.search("이란산 석류") and not any(lb.SANCTION_NAME_RE.search(x) for x in ("사랑이란 산책", "북한산 등산 양말", "쿠바샌드위치")))
+check("137 오인 문구가 있어도 진행하는 생활용품", "자세 교정" in lb.not_device_wear("가나 요가매트", covers=True)[1] and lb.not_device_wear("초극세모 칫솔") and not lb.not_device_wear("온열 요가매트") and not lb.not_device_wear("저주파 마사지 면도기"))
+check("137 축압식 소화기 말 찾기", all(lb.AXIAL_RE.search(x) for x in ("ABC 소화기", "축압식", "분말 소화기")) and not lb.AXIAL_RE.search("이산화탄소 소화기"))
+
+# 138. 고쳐 만든 보관방법 배너, 라벨과 옵션·제품 라인
+from onboard_check import banner as _bn138, label_match as _lm138
+_full138 = " ".join(_bn) + " 2. 여름철 기간 또는 장기 보관 시에는 냉장 또는 냉동 보관하세요."
+_same138 = {str(i): "same" for i in range(1, 8)}
+_ans138 = lambda **k: dict({"banner": "yes", "cut": False, "pieces": dict(_same138, **k)})
+check("138 배너 문구가 다 있으면 AI에게 묻지 않는다", _bn138.missing(_full138) == [] and _bn138.missing(_full138.replace("직사광선을 피하세요", "햅쌀")) == [6], _bn138.missing(_full138))
+check("138 배너: 글자와 AI가 모두 바뀌었다고 할 때만 고친 배너", _bn138.judge(_ans138(**{"6": "changed"}), [6])[0] == "edited" and _bn138.judge(_ans138(**{"6": "changed"}), [5])[0] == "hold"
+      and _bn138.judge(_ans138(), [6])[0] == "ok" and _bn138.judge(_ans138(**{"6": "unreadable"}), [6])[0] == "hold" and _bn138.judge(None, [6])[0] == "hold"
+      and _bn138.judge(dict(_ans138(**{"6": "missing"}), cut=True), [6])[0] == "hold" and _bn138.judge({"banner": "no"}, [1, 2])[0] == "none")
+check("138 배너가 여러 장이면 온전한 것이 우선", _bn138.combine([("edited", "x"), ("ok", "")])[0] == "ok" and _bn138.combine([("edited", "x"), ("hold", "y")])[0] == "hold" and _bn138.combine([("none", ""), ("edited", "x")])[0] == "edited")
+if _vp.cv2 is not None:
+    _tall138 = _vp.cv2.imencode(".jpg", _np133.full((4000, 400, 3), 90, _np133.uint8))[1].tobytes()
+    _cut138 = _vp.cv2.imdecode(_np133.frombuffer(_vp.crop_band(_tall138, 0.9), _np133.uint8), 1)
+    check("138 긴 이미지는 배너 자리만 자른다", _cut138.shape[:2] == (1040, 400) and _vp.crop_band(b"x", 0.5) == b"x", _cut138.shape)
+_at138 = lambda k, v: [{"attributeName": k, "attributeValue": v}, {"attributeName": "용량", "attributeValue": "200ml"}, {"attributeName": "수량", "attributeValue": "1개"}]
+check("138 옵션 찾기", _lm138.my_options("가나 디퓨저, 1개, 200ml", _at138("향", "라일락")) == [("kind", "라일락")] and _lm138.my_options("가나 디퓨저, 라일락, 1개, 200ml", []) == [("type", "라일락")]
+      and _lm138.my_options("가나 디퓨저, 1개, 200ml", []) == [] and _lm138.my_options("가나", _at138("색상", "빨강")) == [] and _lm138.my_options("가나", _at138("색상", "빨강"), color=True) == [("color", "빨강")]
+      and _lm138.my_options("가나", _at138("향", "무향")) == [])
+check("138 모든 옵션에 같은 값은 옵션이 아니다", _lm138.real_options([("type", "스틱형")], ["스틱형 1개", "스틱형 2개"]) == [] and _lm138.real_options([("type", "라일락")], ["라일락", "장미"]) == [("kind", "라일락")]
+      and _lm138.family_names([{"itemName": "라일락"}, {"itemName": ""}]) is None and _lm138.family_names([]) is None)
+check("138 글자로 확실한 라벨만 바로 인정", _lm138.same_text([("kind", "라일락")], ["가나 디퓨저 라일락 200ml"], "가나 디퓨저") and not _lm138.same_text([("kind", "바질")], ["가나 디퓨저 바질 만다린"], "가나 디퓨저")
+      and not _lm138.same_text([("kind", "바질 만다린")], ["바질"], "가나 디퓨저"))
+_o138, _f2 = [("kind", "프리미엄 라일락")], ["프리미엄 라일락", "프리미엄 장미", "실속 라벤더"]
+_j138 = lambda m, f=_f2, o=_o138: _lm138.judge({"label": 1, "match": m}, o, f, ["라벨"])[0]
+check("138 라벨 매칭 판정", [_j138(m) for m in _lm138.MATCHES] == ["ok", "ok", "reject", "reject", "reject", "hold"]
+      and [_j138(m, None) for m in _lm138.MATCHES] == ["ok", "hold", "hold", "hold", "hold", "hold"]
+      and _j138("no_option", ["라일락"]) == "ok" and _j138("no_option", _f2, [("color", "빨강")]) == "hold" and _lm138.judge(None, _o138, _f2, ["라벨"])[0] == "hold")
+check("138 확약서에 함께 든 라벨은 라벨 이름만", dr.label_names([dr.clean_detail({"kind": "chem_pledge", "has_label": True, "product_names": ["확약서 상품"], "label_product": "라일락 / 장미"}),
+      dr.clean_detail({"kind": "label", "product_names": ["바다"]}), dr.clean_detail({"kind": "chem_pledge", "has_label": True, "product_names": ["확약서 상품"]})]) == ["라일락", "장미", "바다"])
 
 print()
 print(f"{'실패 ' + str(len(fails)) + '건: ' + ', '.join(fails) if fails else '전부 통과'}")

@@ -8,7 +8,8 @@ import re
 
 from . import word_lists as wl
 
-DOC_PROMPT = '''첨부한 서류(또는 라벨 사진)를 읽고 아래 JSON 하나만 답하세요. 설명 글은 쓰지 마세요.
+DOC_PROMPT = '''첨부한 서류(또는 라벨 사진)를 읽고 아래 JSON만 답하세요. 설명 글은 쓰지 마세요.
+한 파일에 종류가 다른 서류가 함께 있으면(예: 확약서 뒤에 MSDS나 라벨) 종류마다 하나씩 JSON 목록 [{...}, {...}]으로 답하고, 같은 종류가 여러 쪽이면 하나로 합쳐 답하세요.
 보이지 않거나 적혀 있지 않은 것은 추측하지 말고 빈 값("" / [] / null / "unknown")으로 두세요.
 {
  "kind": 서류 종류 하나. "msds"(물질안전보건자료) | "dg_test"(위험물판정시험결과서) | "chem_pledge"(화학물질첨부확약서) | "same_pledge"(동일제품확약서) | "gas_cert"(고압가스확인서) | "label"(제품 라벨·표시사항 사진) | "mfg_report"(품목제조보고서·신고증) | "letter"(공문) | "explain"(소명서) | "ext_approval"(소화기 형식승인서) | "md_license"(의료기기 허가·인증·신고증) | "test_report"(성적서) | "other",
@@ -30,13 +31,20 @@ DOC_PROMPT = '''첨부한 서류(또는 라벨 사진)를 읽고 아래 JSON 하
  "gas_type": (고압가스확인서만) "compressed" | "liquefied" | "none" | "unknown", "pressure_mpa": 상용압력 숫자(MPa) 또는 null, "pressure_text": 상용압력 칸 원문, "gas_reason": 고압가스가 아닌 상세 사유 원문,
  "has_label": 이 파일 안에 제품 라벨·표시사항 사진(또는 라벨 도안)이 함께 들어 있으면 true. kind가 "label"이 아니어도 본다 (예: 확약서 뒤쪽 쪽에 라벨 사진을 붙여 낸 경우). true이면 아래 label_ 항목들도 그 라벨을 보고 채운다,
  "label_maker": 그 라벨에 적힌 제조사 또는 수입사 이름 (라벨에 없으면 빈 값),
+ "label_product": 라벨에 적힌 제품명 원문. 향·맛·종류·색 같은 옵션 이름과 시리즈 이름까지 그대로 (라벨이 여러 개면 " / "로 이어 씀. 라벨에 없으면 빈 값),
  "label_kind": (라벨만) "real"(실물에 붙은 라벨 사진) | "design"(인쇄용 도안·시안) | "unclear",
+ "label_dg_text": 라벨에 '제4류 제3석유류', '위험등급 III'처럼 위험물안전관리법에 따른 위험물 표기가 적혀 있으면 그 원문 (없으면 빈 값. 성분표의 성분별 유별은 넣지 않음),
  "label_ghs": 라벨에 위험 그림문자(빨간 마름모)가 있으면 true, "label_md_mark": 라벨에 '의료기기' 또는 '체외진단의료기기' 글자가 있으면 true,
  "license_no": 의료기기 허가·인증·신고 번호 원문, "label_origin": 라벨에 적힌 원산지·제조국,
  "ext_maker": (소화기) 업체명, "ext_type": 소화기 유형·형식, "ext_approval_no": 형식승인번호, "ext_agent_weight": 소화약제 중량 원문,
  "room_temp_quote": 실온·상온 보관(유통)이 가능하다는 문장 원문, "no_report_phrase": '품목제조보고서 없음' 뜻의 문장이 있으면 true,
  "not_medical_quote": 의료기기가 아니라는 문장 원문
 }'''
+
+# 번호가 많아 답이 잘리는 서류: 번호를 뺀 나머지와 번호를 따로 묻는다
+DOC_NO_IDS = "\n\n이번에는 ids를 빈 목록 []으로 두고, product_names는 앞의 5개만 적으세요."
+DOC_IDS_PROMPT = '''첨부한 서류의 상품 목록에 적힌 상품 번호(등록상품 ID, 옵션 ID, 판매자 ID 등 숫자)를 처음부터 끝까지 빠짐없이 JSON 문자열 목록으로만 답하세요.
+전화번호·사업자번호·날짜·CAS 번호는 넣지 마세요. 번호가 없으면 [] 로 답하세요.'''
 
 KINDS = ("msds", "dg_test", "chem_pledge", "same_pledge", "gas_cert", "label", "mfg_report", "letter", "explain",
          "ext_approval", "md_license", "test_report", "other")
@@ -56,7 +64,7 @@ _ENUMS = {
 }
 _STRS = ("maker", "seller", "issuer", "msds15_dg_text", "chem_law_text", "flash_text", "pressure_text", "gas_reason",
          "license_no", "label_origin", "ext_maker", "ext_type", "ext_approval_no", "ext_agent_weight", "room_temp_quote",
-         "not_medical_quote", "label_maker")
+         "not_medical_quote", "label_maker", "label_dg_text", "label_product")
 _LISTS = ("ids", "product_names")
 _NUMS = ("flash_c", "pressure_mpa")
 _BOOLS = ("label_ghs", "label_md_mark", "no_report_phrase", "has_label")
@@ -83,7 +91,7 @@ def clean_detail(raw):
         d[k] = [str(x).strip() for x in v if str(x).strip() and str(x).strip().lower() not in _EMPTY]
     comps = raw.get("components")
     d["components"] = [{"cas": str(c.get("cas") or "").strip(), "percent": str(c.get("percent") or "").strip()}
-                       for c in (comps if isinstance(comps, list) else []) if isinstance(c, dict) and str(c.get("cas") or "").strip()]
+                       for c in (comps if isinstance(comps, list) else []) if isinstance(c, dict) and (str(c.get("cas") or "").strip() or str(c.get("percent") or "").strip())]  # 번호 칸이 빈 성분도 남긴다
     for k in _NUMS:
         v = raw.get(k)
         if isinstance(v, str):
@@ -92,7 +100,45 @@ def clean_detail(raw):
         d[k] = float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else None
     for k in _BOOLS:
         d[k] = raw.get(k) is True or str(raw.get(k)).strip().lower() == "true"
+    more = [m for m in map(clean_detail, raw.get("_more") if isinstance(raw.get("_more"), list) else []) if m]
+    if more:
+        d["_more"] = more
     return d
+
+
+# 한 파일에 여러 서류가 있을 때 대표로 삼을 순서 (나머지는 _more에 담아 각각 제출한 서류로 본다)
+_MAIN_ORDER = ("chem_pledge", "same_pledge", "dg_test", "msds", "gas_cert", "md_license", "ext_approval", "mfg_report", "letter", "explain", "test_report", "label", "other")
+_BEST = {"seal": ("stamp", "signature", "unclear", "none"), "pages_complete": ("yes", "unknown", "no"), "has_product_list": ("yes", "no", "unknown"),
+         "msds15_dg": ("class", "substance_only", "not_applicable", "no_data", "blank", "absent"), "test_result": ("dangerous", "non_dangerous", "unclear"),
+         "chem_law_toxic": ("yes", "no", "unknown"), "label_kind": ("real", "design", "unclear")}
+
+
+def _merge_same(parts):
+    """같은 종류의 답 여러 개(쪽마다 답한 것) → 하나. 도장은 어느 쪽에든 있으면 있음, 번호·제품명은 모두 모은다."""
+    out = dict(parts[0])
+    for p in parts[1:]:
+        for k, v in p.items():
+            if k in _BEST:
+                out[k] = min(out[k], v, key=_BEST[k].index)
+            elif isinstance(v, list):
+                out[k] = out.get(k, []) + [x for x in v if x not in out.get(k, [])]
+            elif out.get(k) in (None, "", False, "unknown"):
+                out[k] = v
+    return out
+
+
+def merge_details(parts):
+    """한 파일에서 나온 답 여러 개 → 대표 서류 하나 + _more(함께 든 다른 종류의 서류). 쓸 답이 없으면 None."""
+    flat = [x for p in parts if p for x in [{k: v for k, v in p.items() if k != "_more"}] + (p.get("_more") or [])]
+    by = {}
+    for p in flat:
+        by.setdefault(p["kind"], []).append(p)
+    if not by:
+        return None
+    kinds = sorted(by, key=_MAIN_ORDER.index)
+    out = _merge_same(by[kinds[0]])
+    more = [_merge_same(by[k]) for k in kinds[1:] if k != "other"]
+    return dict(out, _more=more) if more else out
 
 
 def of_kind(details, *kinds):
@@ -234,6 +280,11 @@ def pledge_problems(d, kind, ours, info=None):
             _name_problem("제조사(수입사)명", d["maker"], info["maker"], miss, unsure)
         if d["seller"] and info.get("seller"):
             _name_problem("판매자명", d["seller"], info["seller"], miss, unsure)
+        elif info.get("seller") and name_match(d["maker"], info["seller"]) == "diff" and name_match(d["issuer"], info["seller"]) != "same":
+            # 판매사와 제조사가 다르면 판매자명이 있는 양식이어야 한다. 발행처만 읽힌 경우는 판매자 칸을 놓쳤을 수 있어 사람 확인
+            # 한쪽만 한글이면 같은 회사의 영문 이름일 수 있어 역시 사람 확인
+            both = [bool(re.search(r"[가-힣]", x)) for x in (d["maker"], str(info["seller"]))]
+            (unsure if d["issuer"] or both[0] != both[1] else miss).append(f"판매자명 (판매사 '{str(info['seller'])[:20]}'와 제조사 '{d['maker'][:20]}'가 다르면 판매자명이 있는 양식이어야 함)")
     else:
         if not d["product_names"]:
             miss.append("서류 내 제품명")
@@ -341,6 +392,17 @@ def labels_of(details):
     함께 들어 있는 라벨의 제조·수입사는 그 라벨에 적힌 이름(label_maker)만 본다 (확약서 본문의 제조사를 라벨 것으로 치지 않음)."""
     return of_kind(details, "label") + [dict(d, maker=d.get("label_maker") or "") for d in details
                                         if d.get("kind") != "label" and d.get("has_label")]
+
+
+def label_names(details):
+    """라벨에 적힌 제품명들. 확약서 파일에 함께 든 라벨은 라벨 이름 칸만 본다 (확약서의 상품명을 라벨 것으로 치지 않음)."""
+    out = []
+    for d in details:
+        if d.get("kind") == "label":
+            out += [d["label_product"]] if d.get("label_product") else list(d.get("product_names") or [])
+        elif d.get("has_label") and d.get("label_product"):
+            out.append(d["label_product"])
+    return list(dict.fromkeys(y.strip() for x in out for y in re.split(r"\s+/\s+|\n", str(x)) if y.strip()))[:12]
 
 
 LABEL_HINT_RE = re.compile(r"라벨|표시\s*사항|label", re.I)

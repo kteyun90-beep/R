@@ -29,13 +29,13 @@ NO_QUOTE_HOLD = "근거 문구 없음: 자료를 확인하지 못해 보류한 �
 
 # 검수 유형 → 그 유형을 설명하는 판정 메모 (legacy의 키)
 NOTE_BY_CHECK = {
-    "ALL_ROOT": ("sdp_note",),
+    "ALL_ROOT": ("label_match", "label_lines", "sdp_note"),
     "ML_ROOT": ("md_note", "md_dropped", "ml_where", "md_hint"),
-    "MD_ROOT": ("md_parts", "md_scope", "md_note"),
+    "MD_ROOT": ("md_gift", "md_parts", "md_scope", "md_note"),
     "DG_ROOT": ("dg_name", "cosmetic_fragrance", "cosmetic_label", "quasi_drug", "dg_basis", "ghs_where", "dg_doc_first"),
     "TG_ROOT": ("dg_basis",),
     "HPG_ROOT": ("hpg_note",),
-    "CF_ROOT": ("storage_nonfood", "storage_lowtemp", "storage_ai", "storage_alt", "storage_season", "storage_recommend", "storage_temp", "storage_sdp_text",
+    "CF_ROOT": ("storage_food", "storage_nonfood", "storage_lowtemp", "storage_ai", "storage_alt", "storage_season", "storage_recommend", "storage_temp", "storage_sdp_text",
                 "storage_after_open", "storage_ignored", "storage_scope", "grain_note", "storage_banner", "banner_note"),
     "TF_ROOT": ("tf_note",),
     "SC_ROOT": ("sc_note", "sc_origin_ing"),
@@ -195,7 +195,7 @@ def collect(env, out):
         for w in ([hit[1]] if hit else []) + [item]:
             add(check, w, "위험물 검수 품목")
     for kind, label, body in src:
-        m = lb.HAZARD_RE.search(body) if kind in ("image", "notice") else None
+        m = lb.HAZARD_RE.search(body) if kind in ("image", "notice", "page") else None
         if m:
             h = locate(m.group(0), [(kind, label, body)])
             if h:
@@ -203,6 +203,7 @@ def collect(env, out):
     for d in env.get("details") or []:
         if not re.fullmatch(r"\s*(자료\s*없음|해당\s*없음|없음)\s*", str(d.get("msds15_dg_text") or "")):
             add("DG_ROOT", d.get("msds15_dg_text"), "MSDS 15번 위험물안전관리법", ("DG-S2", "DG-동일", "DG-서류", "DG-S3"), ("doc",))
+        add("DG_ROOT", d.get("label_dg_text"), "위험물 표시", ("DG-LABEL-HAZARD",), ("doc",))
         add("DG_ROOT", d.get("flash_text"), "MSDS 9번 인화점", ("DG-S2",), ("doc",))
         add("TG_ROOT", d.get("chem_law_text"), "MSDS 15번 화학물질관리법", only=("doc",))
         add("HPG_CERT_CHECK", d.get("pressure_text"), "상용압력", only=("doc",))

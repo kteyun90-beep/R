@@ -52,6 +52,7 @@ DG_SETS = [("위험물판정시험결과서 + 동일제품확약서 + 라벨", (
            ("화학물질첨부확약서 + 라벨(제조·수입사)", ("화학물질첨부확약서", "라벨"))]
 DOC_NEEDS = {
     "DG-동일제품확약서": [("동일제품확약서", ("동일제품확약서",)), ("라벨", ("라벨",))],
+    "DG-확약서대체불가": [("위험물판정시험결과서 또는 MSDS", ("위험물판정시험결과서", "MSDS")), ("동일제품확약서", ("동일제품확약서",)), ("라벨", ("라벨",))],
     "CF-서류부족": [("실온·상온 보관 가능 공문 또는 품목제조보고서", ("공문", "품목제조보고서", "소명서"))],
     "HPG-확인서보완": [("고압가스확인서", ("고압가스확인서",))],
 }
@@ -116,7 +117,7 @@ def legacy_reasons(product):
 # 판정 메모: 왜 그렇게 판단했는지 엔진이 남긴 설명 (예: '상세 한글 230자로 한글 설명이 충분함 → 통과').
 # 결과 파일(results.jsonl)의 'notes', 결과표의 '판정 메모' 열, why 명령에 나온다
 NOTE_KEYS = ("sdp_note", "md_note", "md_dropped", "hpg_note", "tf_note", "sc_note", "ml_quote", "storage_alt", "storage_season", "storage_recommend",
-             "storage_ai", "storage_temp", "storage_nonfood", "storage_lowtemp", "storage_ignored", "storage_scope", "storage_sdp_text", "md_scope", "ml_where", "grain_note", "storage_banner", "banner_note", "md_parts", "cosmetic_label",
+             "storage_food", "storage_ai", "storage_temp", "storage_nonfood", "storage_lowtemp", "storage_ignored", "storage_scope", "storage_sdp_text", "md_scope", "ml_where", "grain_note", "storage_banner", "banner_note", "label_match", "label_lines", "md_gift", "md_parts", "cosmetic_label",
              "cosmetic_fragrance", "quasi_drug", "dg_name", "dg_basis", "sc_origin_ing", "doc_note", "gate_note", "word_note", "md_hint",
              "ghs_where")
 
@@ -333,6 +334,7 @@ def plain_missing(text):
     t = re.sub(r"이미지 (\d+)장 중 (\d+)장 분석 안 됨, (\d+)장 결과 못 읽음", lambda m: f"이미지 {m[1]}장 중 {int(m[2]) + int(m[3])}장을 못 읽음", t)
     t = re.sub(r"첨부 서류 (\d+)건 중 (\d+)건만 파싱됨", lambda m: f"첨부 서류 {m[1]}건 중 {int(m[1]) - int(m[2])}건을 못 읽음", t)
     t = re.sub(r"첨부 서류 (\d+)건의 파싱 결과 없음", r"첨부 서류 \1건을 못 읽음", t)
+    t = t.replace(" — 원인: ", "\n원인: ")
     t = re.sub(r"첨부 서류 (\d+)건을 항목별로 다시 읽지 못함( \([^()]*\))?", r"첨부 서류 \1건의 세부 항목을 못 읽음", t)
     return re.sub(r"상품 이해\(LLM\) 실패( \([^()]*\))?", "AI가 상품을 파악하지 못함", t)
 

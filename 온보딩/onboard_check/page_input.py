@@ -188,6 +188,8 @@ def build(page: dict) -> dict:
         put("EXC_CF_BANNER", False)
     else:
         put("EXC_CF_BANNER", None if vision_why else True, vision_why)
+    put("EXC_CF_BANNER_EDIT", False)  # 글자만 받는 화면에서는 배너를 고쳤는지, 라벨이 맞는지 보지 않는다
+    put("EXC_LABEL_MATCH", False)
     grain = any(w in name for w in GRAIN_WORDS) and not grain_processed(name)
     put("grain_variable_info", *neg("날짜노출", GRAIN_DATE_RE.search(img), "해당없음", vision_why if grain else ""))
 

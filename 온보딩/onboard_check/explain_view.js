@@ -525,7 +525,7 @@ if (typeof customElements !== "undefined" && !customElements.get("ob-review")) c
       <div class="pane"><div class="bar"><b>${obEsc(cur.label)} 원본</b><button type="button" class="btn" data-act="step" data-d="-1">이전</button><button type="button" class="btn" data-act="step" data-d="1">다음</button>${cur.src ? `<button type="button" class="btn" data-act="zoom">크게 보기</button>` : ""}</div>
         <div class="fill orig" data-keep="orig-${s.img}">${cur.src ? `<img src="${obEsc(cur.src)}" alt="${obEsc(cur.label)} 원본" data-act="zoom">` : `<p class="empty">원본 주소가 없습니다.</p>`}</div></div>
       <div class="pane"><div class="bar"><b>AI가 읽은 글자와 걸린 문구</b>${cur.text ? `<span class="muted">${cur.text.length.toLocaleString()}자</span>` : ""}</div><div class="fill read" data-keep="read-${s.img}">
-        ${cur.read === false ? `<div class="line l-bad">AI가 이 이미지를 읽지 못했습니다. 판정에 쓰이지 않았으니 원본을 직접 확인하세요.</div>` : `<h4>이 이미지의 문구</h4>${this.hitList(cur.hits)}
+        ${cur.read === false ? `<div class="line l-bad">AI가 이 이미지를 읽지 못했습니다${cur.why ? ` (원인: ${obEsc(cur.why)})` : ""}. 판정에 쓰이지 않았으니 원본을 직접 확인하세요.</div>` : `<h4>이 이미지의 문구</h4>${this.hitList(cur.hits)}
         ${cur.storage ? `<h4>AI가 답한 보관방법</h4><div class="text">${this.paint(cur.storage, done)}</div>` : ""}
         ${(cur.seen || []).length ? `<h4>AI가 그림에서 본 것</h4><table>${cur.seen.map(([k, v]) => `<tr><th scope="row">${obEsc(k)}</th><td>${this.paint(v, done)}</td></tr>`).join("")}</table>` : ""}
         <h4>읽은 글자 전체</h4>${cur.text ? `<div class="text">${this.paint(cur.text, done)}</div>` : `<p class="muted">글자가 없는 이미지로 읽었습니다.</p>`}`}</div></div></div>`;
