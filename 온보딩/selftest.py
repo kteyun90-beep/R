@@ -2572,8 +2572,12 @@ if flask:
         srv.attach_to(_app168, _j168, "/* view */")
         _c168 = _app168.test_client()
         _v168 = _c168.post("/api/step/verdict", json={"viid": "1"}).get_json()
-        check("168 연결 서버: 첫 화면에 부품, 판정 응답에 새 엔진 결과와 판정 이유", "data-onboard-view" in _c168.get("/").get_data(as_text=True)
+        _j169 = _c168.post("/api/onboard/judge", json={"viid": "1"}).get_json()
+        _home169 = _c168.get("/").get_data(as_text=True)
+        check("168 연결 서버: 옛 화면(/old)에 부품, 판정 응답에 새 엔진 결과와 판정 이유", "data-onboard-view" in _c168.get("/old").get_data(as_text=True)
               and _v168.get("final") == "REJECT" and isinstance((_v168.get("onboard") or {}).get("explain"), dict), _v168)
+        check("169 첫 화면은 새 검수 화면, 판정 경로·서류 경로", "온보딩 검수 도구" in _home169 and "obReason" in _home169 and "<\\/" not in _home169[:200]
+              and isinstance(((_j169 or {}).get("result") or {}).get("explain"), dict) and _c168.get("/ob/doc?viid=1&no=1").status_code == 404, _j169)
 else:
     print("SKIP 168 연결 서버 (이 PC에 flask 없음)")
 
