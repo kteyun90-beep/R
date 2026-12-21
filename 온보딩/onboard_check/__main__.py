@@ -5,6 +5,7 @@
     python -m onboard_check compare results.jsonl workers.csv --alias alias.json -o mismatches.csv
     python -m onboard_check convert decision_tree_init.cypher -o local/rules.json
     python -m onboard_check schema 캐시폴더1 캐시폴더2 --values lighter_type,verdict
+    python -m onboard_check server <기존 엔진 상위 폴더>                (검수 도구 화면 5050에 새 엔진 판정·검수 화면을 붙여 띄운다)
     python -m onboard_check legacy <기존 엔진 상위 폴더> 입력.json --facts local/rules.facts.json -o local/products.jsonl
     python -m onboard_check report local/results.jsonl --products local/products.jsonl --workers local/workers.csv -o local/검수결과
     (report는 local/golden.json 기준과 자동 비교해 엑셀에 '변화' 열과 '지난 결과와 비교' 시트를 넣는다. --save-base로 기준 갱신)
@@ -441,6 +442,17 @@ def main(argv=None):
     g.add_argument("--port", type=int, default=8765)
     g.add_argument("--no-browser", action="store_true")
     g.set_defaults(fn=lambda a: __import__("onboard_check.web", fromlist=["serve"]).serve(a.rules, a.port, not a.no_browser))
+    g = sub.add_parser("server", help="기존 검수 도구 화면(5050)에 새 엔진 판정과 검수 화면을 붙여 띄운다")
+    g.add_argument("engine_root", help="engine/ 폴더가 들어 있는 상위 폴더")
+    g.add_argument("--rules", default="local/rules.json")
+    g.add_argument("--facts", default="local/rules.facts.json")
+    g.add_argument("--cache", default="local", help="상품 이해 결과를 저장할 폴더")
+    g.add_argument("--port", type=int, default=5050)
+    g.add_argument("--host", default="127.0.0.1", help="다른 컴퓨터에서도 열려면 0.0.0.0")
+    g.add_argument("--no-api", action="store_true", help="외부 호출 없이 캐시만 사용")
+    g.set_defaults(fn=lambda a: __import__("onboard_check.server", fromlist=["serve"]).serve(
+        a.engine_root, a.rules, a.facts, a.cache, a.port, a.host, not a.no_api))
+
     g = sub.add_parser("legacy", help="기존 엔진을 불러 새 엔진 입력(products.jsonl)을 만든다")
     g.add_argument("engine_root", help="engine/ 폴더가 들어 있는 상위 폴더")
     g.add_argument("input", help="엑셀(.xlsx, VIID 열과 작업결과 열), 테스트셋(.json), VIID 목록(.txt)")

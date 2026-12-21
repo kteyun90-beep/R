@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import sys
 import tempfile
 import time
@@ -2550,6 +2551,31 @@ check("167 AI가 비운 품목은 후보 목록에서 고르게 함 (해당 없�
       and _e167[0] == "방향제" and _f167[0] == "접착제" and "확인하지 못함" in _f167[1], (_c167, _d167, _e167, _f167))
 check("167 초 규칙의 제외(LED)·승인 품목뿐·규칙으로 이미 정한 품목은 그대로, old면 예전 방식", _g167 == (None, "") and _h167 == (None, "") and _i167 == ("페인트", "")
       and _j167 == ("시멘트", ""), (_g167, _h167, _i167, _j167))
+
+# 168. 검수 도구 화면(5050)에 새 엔진을 붙이는 연결 서버: 첫 화면에 검수 화면 부품, 단건 판정 응답에 새 엔진 결과(onboard)
+from onboard_check import server as srv  # noqa: E402
+_p168 = srv.inject("<html><body><h3>최종 판정</h3></body></html>", "var a = '</div>';")
+check("168 첫 화면에 부품을 한 번만 넣고, 스크립트 안의 '</'를 깨지지 않게", _p168.count("data-onboard-view") == 1 and "<\\/div>" in _p168
+      and _p168.index("data-onboard-view") < _p168.index("</body>") and srv.inject(_p168, "x") == _p168)
+try:
+    import flask  # noqa: F401  (회사 랩탑의 서버 환경에는 있다)
+except ImportError:
+    flask = None
+if flask:
+    with tempfile.TemporaryDirectory() as d:
+        shutil.copytree(os.path.join(HERE, "tests", "fake_engine", "engine"), os.path.join(d, "engine"))
+        _app168 = flask.Flask("fake_web")
+        _app168.add_url_rule("/", "index", lambda: "<html><body><h3>최종 판정</h3></body></html>")
+        _app168.add_url_rule("/api/step/verdict", "api_verdict", lambda: flask.jsonify({"final": "REJECT"}), methods=["POST"])
+        _j168 = srv.Judge(d, os.path.join(HERE, "local", "rules.json"), os.path.join(HERE, "local", "rules.facts.json"), d, allow_api=False) \
+            if os.path.isfile(os.path.join(HERE, "local", "rules.json")) else (lambda v: {"final": "HOLD", "explain": {"items": []}})
+        srv.attach_to(_app168, _j168, "/* view */")
+        _c168 = _app168.test_client()
+        _v168 = _c168.post("/api/step/verdict", json={"viid": "1"}).get_json()
+        check("168 연결 서버: 첫 화면에 부품, 판정 응답에 새 엔진 결과와 판정 이유", "data-onboard-view" in _c168.get("/").get_data(as_text=True)
+              and _v168.get("final") == "REJECT" and isinstance((_v168.get("onboard") or {}).get("explain"), dict), _v168)
+else:
+    print("SKIP 168 연결 서버 (이 PC에 flask 없음)")
 
 print()
 print(f"{'실패 ' + str(len(fails)) + '건: ' + ', '.join(fails) if fails else '전부 통과'}")
