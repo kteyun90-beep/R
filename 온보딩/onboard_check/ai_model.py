@@ -36,6 +36,57 @@ def _record(um):
         pass
 
 
+GENAI_HELP = "AI 라이브러리 없음 → 이 프로그램을 실행하는 파이썬에 google-genai 설치 필요 (pip install google-genai)"
+
+
+def ensure_genai():
+    """이미지·서류 질문에 쓰는 google-genai가 있는지 본다 → "genai" | "old_sdk" | "none".
+
+    없으면 예전 SDK(vertexai)로 같은 질문을 보내는 대역을 'google.genai' 자리에 끼운다 (기존 엔진과 이 프로그램 모두 그 이름으로 부른다).
+    둘 다 없으면 "none": AI 질문은 모두 실패하고, 결과표에 설치 안내가 나온다."""
+    try:
+        importlib.import_module("google.genai.types")
+        return "old_sdk" if getattr(sys.modules["google.genai"], "_stand_in", False) else "genai"
+    except Exception:
+        pass
+    try:
+        vx = importlib.import_module("vertexai")
+        gm = importlib.import_module("vertexai.generative_models")
+        Model, OldPart, OldContent = gm.GenerativeModel, gm.Part, gm.Content  # 나중에 글자 질문 경로를 바꿔도 원래 것을 쓴다
+    except Exception:
+        return "none"
+
+    class Part:
+        from_text = staticmethod(lambda text: OldPart.from_text(text))
+        from_bytes = staticmethod(lambda data, mime_type: OldPart.from_data(data=data, mime_type=mime_type))
+
+    class _Models:
+        def __init__(self, project, location):
+            self.project, self.location = project, location
+
+        def generate_content(self, model, contents, config=None):
+            vx.init(project=self.project, location=self.location)
+            cfg = {k: v for k, v in (config or {}).items() if v is not None}
+            return Model(model).generate_content(contents, **({"generation_config": cfg} if cfg else {}))
+
+    class Client:
+        def __init__(self, vertexai=True, project=None, location="global", **k):
+            self.models = _Models(project, location)
+
+    types = pytypes.ModuleType("google.genai.types")
+    types.Part, types.Content = Part, (lambda role="user", parts=(): OldContent(role=role, parts=list(parts)))
+    types.GenerateContentConfig = lambda **k: dict(k)
+    genai = pytypes.ModuleType("google.genai")
+    genai.Client, genai.types, genai._stand_in = Client, types, True
+    try:
+        top = importlib.import_module("google")
+    except Exception:
+        top = sys.modules["google"] = pytypes.ModuleType("google")
+    top.genai = genai
+    sys.modules["google.genai"], sys.modules["google.genai.types"] = genai, types
+    return "old_sdk"
+
+
 def text_model_class(project, location):
     """예전 SDK의 GenerativeModel과 같은 모양(generate_content(글자).text)으로, google-genai에 묻는 클래스."""
     class GenerativeModel:

@@ -17,7 +17,8 @@ _BUSY_RE = re.compile(r"\b50[0234]\b|UNAVAILABLE|\bINTERNAL\b|overloaded|DEADLIN
 _AUTH_RE = re.compile(r"\b401\b|UNAUTHENTICATED|Reauth|RefreshError|DefaultCredentials|credential|ExpiredToken|InvalidAccessKey|token.{0,20}expired", re.I)
 
 # (찾을 말, 사람이 읽을 원인). 위에서부터 먼저 맞는 것
-_WHY = ((_QUOTA_RE, "AI 호출 한도 초과"), (_AUTH_RE, "로그인(인증) 만료"),
+_WHY = ((re.compile(r"ImportError|ModuleNotFoundError|No module named|cannot import name"), "AI 라이브러리 없음(google-genai 설치 필요)"),
+        (_QUOTA_RE, "AI 호출 한도 초과"), (_AUTH_RE, "로그인(인증) 만료"),
         (re.compile(r"model.{0,80}not found|NOT_FOUND.{0,80}model", re.I), "AI 모델을 찾지 못함"),
         (re.compile(r"\b403\b|PERMISSION_DENIED|AccessDenied|Forbidden", re.I), "접근 권한 없음"),
         (re.compile(r"\b404\b|\b410\b|NoSuchKey|Not Found", re.I), "파일이 없음"),
@@ -43,7 +44,7 @@ def is_transient(why):
 def is_hopeless(why):
     """다시 해도 같은 결과일 오류: 인증 만료, 권한 없음, 없는 파일, 열 수 없는 형식."""
     ko = why_ko(why)
-    return any(w in ko for w in ("로그인(인증) 만료", "AI 모델을 찾지 못함", "접근 권한 없음", "파일이 없음", "열 수 없는", "내용이 없는 파일"))
+    return any(w in ko for w in ("AI 라이브러리 없음", "로그인(인증) 만료", "AI 모델을 찾지 못함", "접근 권한 없음", "파일이 없음", "열 수 없는", "내용이 없는 파일"))
 
 
 def why_ko(why):

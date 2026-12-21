@@ -171,14 +171,35 @@ def name_keys(s):
     return list(dict.fromkeys(k for k in keys if len(k) >= 2))
 
 
+COMMON_NAME_WORDS = sorted({str(w).lower() for w in wl.words("company_common_words")}, key=len, reverse=True)
+
+
+def name_core(key):
+    """업체명에서 흔한 보통명사('아로마', '화학', '코리아')를 뺀 고유한 부분. '아로마가나' → '가나'."""
+    for w in COMMON_NAME_WORDS:
+        key = key.replace(w, "")
+    return key
+
+
+def _pair_ratio(x, y):
+    """두 이름의 닮은 정도 0~1. 보통명사만 겹치는 것은 닮은 것으로 치지 않는다: 고유한 부분끼리 다시 견준다."""
+    r = difflib.SequenceMatcher(None, x, y).ratio()
+    cx, cy = name_core(x), name_core(y)
+    if (cx, cy) == (x, y) or not cx or not cy:
+        return r
+    if cx == cy:  # 고유한 부분이 같고 보통명사만 다름 ('한빛케미칼'과 '한빛화학') → 같다고는 못 해도 사람이 볼 만함
+        return max(r, 0.5)
+    return r if cx in cy or cy in cx else min(r, difflib.SequenceMatcher(None, cx, cy).ratio())
+
+
 def name_score(a, b):
-    """두 이름이 얼마나 같은지 0~100 (%). 한쪽이 다른 쪽을 포함하면 100, 아니면 글자 배열이 겹치는 비율. 비교할 값이 없으면 None."""
+    """두 이름이 얼마나 같은지 0~100 (%). 한쪽이 다른 쪽을 포함하면 100, 아니면 글자 배열이 겹치는 비율(보통명사만 겹친 것은 뺌). 비교할 값이 없으면 None."""
     ka, kb = name_keys(a), name_keys(b)
     if not ka or not kb:
         return None
     if any(x in y or y in x for x in ka for y in kb):
         return 100
-    return round(max(difflib.SequenceMatcher(None, x, y).ratio() for x in ka for y in kb) * 100)
+    return round(max(_pair_ratio(x, y) for x in ka for y in kb) * 100)
 
 
 def name_match(a, b):
@@ -190,7 +211,7 @@ def name_match(a, b):
         return ""
     if any(x in y or y in x for x in ka for y in kb):
         return "same"
-    r = max(difflib.SequenceMatcher(None, x, y).ratio() for x in ka for y in kb)
+    r = max(_pair_ratio(x, y) for x in ka for y in kb)
     return "unsure" if r >= 0.5 else "diff"
 
 

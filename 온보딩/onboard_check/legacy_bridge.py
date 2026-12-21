@@ -732,6 +732,41 @@ def pet_status(name, product_type="", category=""):
     return "unsure", f"상품명에 '{animal}'가 있지만 반려동물용인지 사람용인지 알 수 없음"
 
 
+# ---- 동물 전용 상품은 의료기기·오인광고 검수 대상이 아니다 (수정 140) ----
+_PET_ANY = r"동물용|반려\s*동물|반려견|반려묘|애견|애묘|애완|노령견|노령묘|노견|노묘|소동물|(?<![가-힣])펫(?=\s|용|전용)|" + "|".join(PET_ANIMALS)
+PET_ONLY_RE = re.compile(_PET_ANY)
+# 사람도 쓰는 상품: '강아지도 사용 가능', '사람 겸용', '온가족' → 동물 전용이 아니다
+PET_SHARED_RE = re.compile(r"(?:" + _PET_ANY + r")\s*도(?![가-힣])|겸용|공용|사람|인체|온\s*가족|가족|아기|유아|어린이|성인|어른|남녀")
+_GIFT_DEV_WORD = r"(?:체온계|혈압계|혈당\s*(?:측정기|계)|마우스\s*피스)"
+GIFT_PET_RE = re.compile(r"(?:" + _PET_ANY + r")\s*(?:전용|용)?\s*" + _GIFT_DEV_WORD)
+GIFT_HUMAN_RE = re.compile(r"(?:사람|인체|성인|어른|유아|아기|어린이|가족|가정)\s*(?:전용|용)?\s*" + _GIFT_DEV_WORD + r"|의료기기")
+
+
+def pet_only(name, product_type="", category=""):
+    """동물만 쓰는 상품인지 → 근거 글 (아니면 ''). 사람도 쓰는 상품, 동물 모양·그림 상품은 아니다."""
+    name, ptype, cat = str(name or ""), str(product_type or ""), str(category or "")
+    if PET_SHARED_RE.search(name) or any(w in f"{name} {ptype}" for w in PET_SHAPE_WORDS):
+        return ""
+    for what, text in (("상품명", name), ("카테고리", cat), ("상품 종류", ptype)):
+        m = PET_ONLY_RE.search(text)
+        if m and not PET_SHARED_RE.search(text):
+            return f"{what} '{m.group(0).strip()}'"
+    return ""
+
+
+def gift_owner(text, gift):
+    """증정품 의료기기가 누구 것인지 → "pet" | "human" | "" (적혀 있지 않음). 증정 문구가 있는 줄에서 기기 이름 바로 앞의 말을 본다."""
+    flat = re.sub(r"\s+", " ", str(text or ""))
+    i = flat.find(gift) if gift else -1
+    near = flat[max(0, i - 12):i + len(gift)] if i >= 0 else str(gift or "")  # 기기 이름 바로 앞 12자까지: '반려동물 혈압계 구매 시 체온계 증정'의 '반려동물'은 증정품 것이 아니다
+    devs = list(re.finditer(_GIFT_DEV_WORD, near))
+    if devs:  # 기기 이름이 여럿이면 증정 문구에 붙은 마지막 것만 본다 ('혈압계 구매 시 체온계 증정' → 체온계)
+        near = near[max(devs[-1].start() - 12, devs[-2].end() if len(devs) > 1 else 0):]
+    if GIFT_PET_RE.search(near):
+        return "pet"
+    return "human" if GIFT_HUMAN_RE.search(near) else ""
+
+
 def fix_pet_food(out, name):
     """상품 파악 결과에서 반려동물용인데 식품으로 답한 것을 비식품으로 고친다. 애매하면 고치지 않고 표시만 한다."""
     if isinstance(out, dict) and out.get("is_food"):
@@ -2090,6 +2125,12 @@ class Legacy:
         self.config = imp("engine.config")
         # AI 모델: rules/ai_model.json (수정 99). 기존 엔진 파일은 그대로 두고 실행 중에만 바꾼다
         from . import ai_model
+        self.ai_lib = ai_model.ensure_genai() if allow_api else ""  # google-genai가 없으면 예전 SDK로 대신 보낸다 (수정 139)
+        if self.ai_lib == "none":
+            MON.record("LLM: " + ai_model.GENAI_HELP)
+            print("[경고] " + ai_model.GENAI_HELP + ". 이미지·서류를 새로 읽지 못합니다.", file=sys.stderr)
+        elif self.ai_lib == "old_sdk":
+            print("[알림] google-genai가 없어 예전 SDK(vertexai)로 이미지·서류를 읽습니다. google-genai 설치를 권장합니다.", file=sys.stderr)
         self.ai_model = ai_model.apply(self.config, (self.classify, self.vision, self.docp, self.storage))
         try:
             self.rule_table = imp("engine.judge.rule_table")
@@ -2257,21 +2298,26 @@ class Legacy:
             return False, f"라벨이 이 옵션과 맞음 (옵션 '{' / '.join(v for _, v in options)[:40]}', 라벨 '{hit[:40]}')", ""
         q = lm.prompt(env["name"], options, family if family and len(family) > 1 else [], names)
         path = os.path.join(self.extra_dir, hashlib.md5(q.encode("utf-8")).hexdigest() + "_labelmatch.json")
-        ans = None
+        ans, err = None, ""
         try:
             with open(path, encoding="utf-8") as f:
                 ans = json.load(f)
         except (OSError, ValueError):
+            err = "AI 호출을 끄고 실행함"
             if self.allow_api:
+                err = "AI 답이 깨져서 옴"
                 try:
                     ans = _parse_vision({"result": self.md_ask(q) or ""})
                 except Exception as e:
+                    err = rh.why_ko(short_error(e))
                     MON.record(f"LLM(라벨 매칭): {type(e).__name__}")
                 if isinstance(ans, dict) and str(ans.get("match") or "").strip().lower() in lm.MATCHES:
                     os.makedirs(self.extra_dir, exist_ok=True)
                     with open(path, "w", encoding="utf-8") as f:
                         json.dump(ans, f, ensure_ascii=False)
         st, why = lm.judge(ans, options, family, names)
+        if st == "hold" and err and "확인하지 못함" in why:  # 왜 못 물었는지와 무엇을 견주려 했는지 함께 보여 준다
+            why += f" (원인: {err}. 옵션 '{' / '.join(v for _, v in options)[:40]}', 라벨 '{names[0][:40]}')"
         return {"ok": False, "reject": True, "hold": None}[st], why, lm.line_note(ans, family)
 
     def ghs_types_of(self, v, parsed):
@@ -4438,8 +4484,16 @@ class Legacy:
             elif eid == "EXC_CAS_NONE":
                 positive(eid, old, {"docs"})
             elif eid == "EXC_MD_COMPONENT":
-                gift = gift_device(f"{env['name']}\n" + "\n".join(_its))
-                if gift and not find_license(f"{blob} {env.get('sdp_text', '')} {env.get('doc_text', '')}"):
+                _gtext = f"{env['name']}\n" + "\n".join(_its)
+                gift = gift_device(_gtext)
+                owner = gift_owner(_gtext, gift) if gift else ""
+                pet_why = pet_only(env["name"], env.get("product_type", ""), env.get("rg_cat", ""))
+                if gift and owner == "pet":  # 동물용 기기는 의료기기 검수 대상이 아니다 (수정 140)
+                    put(eid, False)
+                    out.setdefault("legacy", {})["md_gift"] = f"증정품 '{gift}'은 동물용 → 의료기기 확인 대상 아님"
+                elif gift and pet_why and not owner:
+                    put(eid, None, f"동물 전용 상품의 증정품 '{gift}'이 동물용인지 사람용인지 적혀 있지 않음 → 사람용이면 의료기기 확인 필요")
+                elif gift and not find_license(f"{blob} {env.get('sdp_text', '')} {env.get('doc_text', '')}"):
                     put(eid, True)
                     put("gate_MD", True)
                     out.setdefault("legacy", {})["md_gift"] = f"증정·사은품에 의료기기가 있음: '{gift}' → 허가·인증·신고번호 확인 요청"
@@ -4504,8 +4558,25 @@ class Legacy:
         if env.get("pet_unsure"):
             facts.pop("is_food", None)
             unknown["is_food"] = "식품 여부 확인 필요: " + env["pet_unsure"]
+        # 동물 전용 상품은 의료기기·의료기기 오인광고 검수 대상이 아니다 (수정 140). 증정품이 사람용 의료기기일 때만 남긴다
+        pet_why, pet_gift_hold = pet_only(env["name"], env.get("product_type", ""), env.get("rg_cat", "")), ""
+        if pet_why and facts.get("EXC_MD_COMPONENT") is not True:
+            # 증정품이 누구 것인지 모르면 의료기기 검수 전체가 아니라 그 한 가지만 사람 확인으로 올린다
+            pet_gift_hold = unknown.get("EXC_MD_COMPONENT", "") if "증정품" in str(unknown.get("EXC_MD_COMPONENT", "")) else ""
+            for k in ("gate_MD", "gate_ML", "gate_MDI", "gate_MD_LICENSE", "EXC_MD_PART", "EXC_MD_NOTICE_CHANGE", "EXC_MD_COMPONENT"):
+                if k in facts or k in unknown:
+                    facts[k] = False
+                    unknown.pop(k, None)
+            facts["md_item_status"] = "품목아님"  # 효능 문구가 있어 오인광고 검수에 들어가도 품목이 아니라서 통과
+            unknown.pop("md_item_status", None)
+            lg = out.setdefault("legacy", {})
+            lg["md_scope"] = f"동물 전용 상품({pet_why}) → 의료기기·오인광고 검수 대상 아님"
+            for k in ("md_parts", "word_note"):
+                lg.pop(k, None)
         pairs = [(n.get("noticeCategoryDetailName"), n.get("content")) for n in env["s3"].get("notices") or [] if isinstance(n, dict)]
         out["holds"] = component_watch(env["name"], watch_text(pairs, env["vision_text"], env["tags"]), facts, judge=judge)
+        if pet_gift_hold:
+            out["holds"]["MD_ROOT"] = pet_gift_hold
 
 
 _DOC_IMAGE_EXT = {"jpg", "jpeg", "png", "gif", "webp", "bmp"}

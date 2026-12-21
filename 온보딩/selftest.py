@@ -1982,6 +1982,62 @@ check("138 라벨 매칭 판정", [_j138(m) for m in _lm138.MATCHES] == ["ok", "
 check("138 확약서에 함께 든 라벨은 라벨 이름만", dr.label_names([dr.clean_detail({"kind": "chem_pledge", "has_label": True, "product_names": ["확약서 상품"], "label_product": "라일락 / 장미"}),
       dr.clean_detail({"kind": "label", "product_names": ["바다"]}), dr.clean_detail({"kind": "chem_pledge", "has_label": True, "product_names": ["확약서 상품"]})]) == ["라일락", "장미", "바다"])
 
+# 139. AI 라이브러리가 없을 때, 보통명사만 겹치는 업체명
+check("139 보통명사만 겹치는 업체명은 다른 업체", dr.name_match("주식회사 아로마가나", "다라마아로마") == "diff" and dr.name_score("주식회사 아로마가나", "다라마아로마") < 50
+      and dr.name_match("가나코스메틱", "다라코스메틱") == "diff" and dr.name_match("한빛케미칼", "한빛화학") == "unsure"
+      and dr.name_match("한빛무역상사", "한빛무억상사") == "unsure" and dr.name_match("(주)아로마가나", "아로마가나 코리아") == "same"
+      and dr.name_match("아로마가나", "아로마가니") == "unsure", (dr.name_score("주식회사 아로마가나", "다라마아로마"), dr.name_match("한빛케미칼", "한빛화학"), dr.name_match("아로마가나", "아로마가니")))
+_m139, _u139 = [], []
+dr._name_problem("제조사(수입사)명", "주식회사 아로마가나", "다라마아로마", _m139, _u139)
+check("139 보통명사만 겹치면 확인 필요가 아니라 보완 요청", len(_m139) == 1 and not _u139, (_m139, _u139))
+from onboard_check import read_help as _rh139, ai_model as _am139
+_e139 = "ImportError (cannot import name 'genai' from 'google' (unknown location))"
+check("139 라이브러리 없음은 원인을 알려 주고 다시 시도하지 않는다", "google-genai" in _rh139.why_ko(_e139) and _rh139.is_hopeless(_e139) and not _rh139.is_transient(_e139)
+      and "google-genai" in _rh139.why_ko("ModuleNotFoundError (No module named 'google')"))
+import sys as _sys139, types as _ty139
+_keep139 = {k: _sys139.modules.get(k) for k in ("google", "google.genai", "google.genai.types", "vertexai", "vertexai.generative_models")}
+try:
+    for _k in _keep139:
+        _sys139.modules.pop(_k, None)
+    _sys139.modules["google"] = _ty139.ModuleType("google")
+    _seen139 = {}
+    class _Model139:
+        def __init__(self, name): _seen139["model"] = name
+        def generate_content(self, contents, **k):
+            _seen139.update(contents=contents, k=k); return _ty139.SimpleNamespace(text="{}", usage_metadata=None)
+    _gm139 = _ty139.ModuleType("vertexai.generative_models")
+    _gm139.GenerativeModel = _Model139
+    _gm139.Part = _ty139.SimpleNamespace(from_text=lambda t: ("t", t), from_data=lambda data, mime_type: ("d", mime_type))
+    _gm139.Content = lambda role, parts: (role, parts)
+    _vx139 = _ty139.ModuleType("vertexai"); _vx139.init = lambda **k: _seen139.update(init=k); _vx139.generative_models = _gm139
+    _sys139.modules["vertexai"], _sys139.modules["vertexai.generative_models"] = _vx139, _gm139
+    _st139 = _am139.ensure_genai()
+    from google import genai as _g139
+    from google.genai import types as _t139
+    _r139 = _g139.Client(vertexai=True, project="p", location="global").models.generate_content(
+        model="m", contents=[_t139.Content(role="user", parts=[_t139.Part.from_text(text="q"), _t139.Part.from_bytes(data=b"x", mime_type="image/png")])],
+        config=_t139.GenerateContentConfig(temperature=0, response_mime_type="application/json"))
+    check("139 google-genai가 없으면 예전 SDK로 같은 질문을 보낸다", _st139 == "old_sdk" and _am139.ensure_genai() == "old_sdk" and _r139.text == "{}" and _seen139["model"] == "m"
+          and _seen139["init"] == {"project": "p", "location": "global"} and _seen139["contents"] == [("user", [("t", "q"), ("d", "image/png")])]
+          and _seen139["k"] == {"generation_config": {"temperature": 0, "response_mime_type": "application/json"}}, _seen139)
+    for _k in ("google.genai", "google.genai.types", "vertexai", "vertexai.generative_models"):
+        _sys139.modules.pop(_k, None)
+    _sys139.modules["google"] = _ty139.ModuleType("google")
+    _sys139.modules["vertexai"] = None
+    check("139 둘 다 없으면 없다고 알린다", _am139.ensure_genai() == "none")
+finally:
+    for _k, _v in _keep139.items():
+        _sys139.modules.pop(_k, None)
+        if _v is not None:
+            _sys139.modules[_k] = _v
+
+# 140. 동물 전용 상품은 의료기기·오인광고 검수 대상이 아니다
+check("140 동물 전용 상품", all(lb.pet_only(n, t) for n, t in (("반려견 혈당측정기", ""), ("강아지 온열 찜질기 관절 통증 완화", ""), ("강아지와 고양이 전용 체온계", ""), ("동물용 체온계", ""), ("체온계", "반려동물 체온계"), ("펫 넥카라", "")))
+      and not any(lb.pet_only(n, t) for n, t in (("비접촉 체온계 온가족 강아지도 사용 가능", ""), ("고양이 캐릭터 체온계", ""), ("사람 반려동물 겸용 체온계", ""), ("체온계", "체온계"), ("펫트병 뚜껑", ""), ("강아지 인형 찜질팩", ""))))
+_g140 = lambda t: lb.gift_owner(t, lb.gift_device(t))
+check("140 증정품이 누구 것인지", _g140("반려동물 전용 혈압계 구매 시 강아지용 체온계 증정") == "pet" and _g140("반려동물 전용 혈압계 구매 시 사람용 체온계 증정") == "human"
+      and _g140("반려동물 전용 혈압계 구매 시 체온계 증정") == "" and _g140("동물용 체온계 증정") == "pet")
+
 print()
 print(f"{'실패 ' + str(len(fails)) + '건: ' + ', '.join(fails) if fails else '전부 통과'}")
 sys.exit(1 if fails else 0)

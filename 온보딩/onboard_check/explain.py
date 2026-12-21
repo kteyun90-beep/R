@@ -42,7 +42,7 @@ NOTE_BY_CHECK = {
 }
 GATE_BY_CHECK = {"DG_ROOT": "gate_DG", "TG_ROOT": "gate_TG", "HPG_ROOT": "gate_HPG", "HPG_CERT_CHECK": "gate_HPG_CERT",
                  "MD_ROOT": "gate_MD", "CF_ROOT": "gate_CF"}
-_HOLD_RE = re.compile(r"^판단 불가\((.*?)\??\):\s*(?:facts\.)?(\S+)\s*(.*)$", re.S)
+_HOLD_RE = re.compile(r"^(?:판단 불가|예외 확인 불가)\((.*?)\??\):\s*(?:facts\.)?(\S+)\s*(.*)$", re.S)
 
 
 # ---- 1. 근거 문구를 원문에서 찾기 ----
