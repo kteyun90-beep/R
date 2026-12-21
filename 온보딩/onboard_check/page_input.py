@@ -21,7 +21,7 @@ import re
 
 from .doc_rules import LICENSE_PHRASE_RE, find_license
 from .legacy_bridge import CF_RULEOUT_RE, FIRE_WORD_RE, foreign_phrases, foreign_described, foreign_worth_asking, NOTICE_MIN_HANGUL, storage_temp_rule, SDP_MIN_HANGUL, notice_hangul, DISINFECT_WORDS, FOREIGN_RE, NOT_DEVICE_RE, QUASI_DRUG_RE, FRAGRANCE_ITEMS, TARGET_GATES, dgtg_lookup, storage_not_rule, banner_grain, is_banner_text, own_storage, component_watch, always_device, grain_processed, md_item_hits, md_item_status, md_item_words, md_mislead_words, parse_md_answer, pet_status, watch_text
-from .legacy_bridge import (CANCEL_RE, GIFT_WORDS, HANGUL_RE, HAZARD_RE, ORIGIN_RE,
+from .legacy_bridge import (burner_cookware, CANCEL_RE, GIFT_WORDS, HANGUL_RE, HAZARD_RE, ORIGIN_RE,
                             PLEDGE_BLOCK_WORDS, SANCTIONED, load_out_of_scope, oos_key, oos_status)
 
 NO_DOCS = "공개 페이지에는 셀러 구비서류가 없음"
@@ -113,6 +113,8 @@ def build(page: dict) -> dict:
     # 고압가스
     aerosol = u.get("is_aerosol") and u.get("contains_hazardous") is not False
     gas_kw = next((w for w in GAS_WORDS if w in everything), "")
+    if gas_kw == "가스버너" and burner_cookware(name, ptype, "", everything):  # 불판·구이판: 가스버너는 쓰는 곳 (수정 159)
+        gas_kw = next((w for w in GAS_WORDS if w != "가스버너" and w in everything), "")
     positive("gate_HPG", aerosol or gas_kw, u_why)
     facts["hpg_plain_container"] = False  # 공개 페이지 입력은 사람이 에어로졸 여부를 직접 답하므로 재확인하지 않는다
     if aerosol or gas_kw:

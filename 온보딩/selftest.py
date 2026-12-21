@@ -2256,7 +2256,7 @@ check("149 상세·서류에 적힌 나프탈렌 함량으로 판단 (25% 이상
 
 # 150. 락스·베이킹소다·구연산이 세정제 이름과 같이 있으면: 단일 품목 근거가 있으면 승인, 없으면 서류로 검수
 _k150 = lambda item, text="": lb.dgtg_lookup(item, item, text)
-check("150 단일 품목인지 알면 승인, 모르면 DG 검수", _k150("유한락스 레귤러 3.5L")["kind"] == "APPROVE"
+check("150 단일 품목인지 알면 승인, 모르면 DG 검수", _k150("유한락스 레귤러 3.5L")["kind"] == "DG"  # 수정 161: 근거 없는 일반 락스도 검수
       and _k150("락스 세정제 3L")["kind"] == "DG" and "단일 품목인지 확인하지 못함" in _k150("락스 세정제 3L")["why"]
       and _k150("락스 세정제 3L", "락스 원액 차아염소산나트륨")["kind"] == "APPROVE" and "단일 품목 근거" in _k150("락스 세정제 3L", "락스 원액")["why"]
       and _k150("구연산 세정제 1kg", "구연산 100%")["kind"] == "APPROVE" and _k150("베이킹소다 세정제", "100% 베이킹소다")["kind"] == "APPROVE"
@@ -2337,6 +2337,138 @@ check("155 동일제품확약서가 없어도 화학물질첨부확약서 세트
       _f155 == {"a": "비위험물", "b": "동일확약서요청", "c": "비위험물", "d": "동일확약서요청", "e": "동일확약서요청", "f": "동일확약서요청"}
       and "위험물에 해당하지 않는 것으로 처리" in dr.chem_set_instead([dr.clean_detail(_C155("1")), dr.clean_detail(_L155)], ["1"])
       and dr.chem_set_instead([dr.clean_detail(_C155("1")), dr.clean_detail(_L155)], ["1"], None, "유해물질(TG) 지정 품목") == "", _f155)
+
+# 156. 상품 파악 AI가 상품 종류를 초로 보고도 위험물 품목명을 비워 두면 양초로 보고 위험물 검수 (전자초·워머·토퍼는 그대로)
+_c156 = lambda i, t, n="": lb.candle_item(i, t, n)[0]
+check("156 초류 판단", _c156(None, "케이크용 생일초") == "양초" and _c156("", "아로마 캔들") == "양초" and _c156(None, "숫자초 세트") == "양초"
+      and _c156("방향제", "향초") == "" and _c156(None, "LED 캔들 무드등") == "" and _c156(None, "캔들 워머") == ""
+      and _c156(None, "촛대") == "" and _c156(None, "캔들 몰드") == "" and _c156(None, "캔들 심지 100개") == "" and _c156(None, "케이크 토퍼") == ""
+      and _c156(None, "기초 화장품") == "" and _c156(None, "식초") == "")
+check("158 캔들 만들기 키트는 양초로 봄", _c156(None, "캔들 만들기 DIY 키트") == "양초" and _c156(None, "소이캔들 만들기 키트") == "양초"
+      and _c156(None, "LED 캔들 만들기 키트") == "" and _c156("캔들", "캔들 만들기 키트") == "")
+check("157 초가 구성에 들어 있는 상품도 양초로 봄", _c156(None, "케이크 반지(초 포함)") == "양초" and _c156(None, "파티용품", "케이크 반지 생일파티, 1개, 실크 화이트 (초 포함)") == "양초"
+      and _c156(None, "케이크 토퍼", "생일 토퍼 세트 생일초 증정") == "양초" and _c156(None, "촛대", "황동 촛대 캔들 포함") == "양초"
+      and _c156(None, "파티용품", "케이크 반지 (초 미포함)") == "" and _c156(None, "화장품", "기초 포함 3종 세트") == "" and _c156(None, "무드등", "LED초 포함 랜턴") == ""
+      and _c156(None, "조미료", "식초 포함 양념 세트") == "" and _c156(None, "타이머", "30초 포함 모래시계") == "" and _c156("방향제", "디퓨저", "(초 포함)") == ""
+      and "초 포함" in lb.candle_item(None, "케이크 반지(초 포함)")[1])
+_t156 = {"156a": "케이크용 생일초", "156b": "LED 캔들 무드등", "156c": "케이크 토퍼", "156d": "향초"}
+with tempfile.TemporaryDirectory() as d:
+    _leg = lb.Legacy(os.path.join(HERE, "tests", "fake_engine"), d, allow_api=True)
+    _old156 = _leg.classify.understand_product
+    _leg.classify.understand_product = _leg.ucache.wrap(lambda name, text: {"dg_tg_match": None, "is_food": False, "contains_hazardous": False, "product_type": _t156[name[:4]]})
+    try:
+        for _id in _t156:
+            _leg.s3.DATA[_id] = {"product_name": _id + " 케이크 반지 생일 파티용품", "notices": [{"noticeCategoryDetailName": "품목", "content": "상세페이지 참조"}], "contents": []}
+            _leg.vision.DATA[_id] = []
+        _leg.index = _leg.s3.build_viid_index()
+        _q156 = {k[-1]: _leg.product({"viid": k}, {"switch": {}, "checks": {}, "exceptions": {}}) for k in _t156}
+    finally:
+        _leg.classify.understand_product = _old156
+        for _id in _t156:
+            _leg.s3.DATA.pop(_id, None)
+            _leg.vision.DATA.pop(_id, None)
+_f156 = {k: v["facts"].get("gate_DG") for k, v in _q156.items()}
+check("156 초로 파악했는데 품목명이 비어 있으면 위험물 검수 대상", _f156 == {"a": True, "b": False, "c": False, "d": True}
+      and "양초" in _q156["a"].get("legacy", {}).get("candle_note", "") and "candle_note" not in _q156["b"].get("legacy", {}), _f156)
+
+# 159. 가스버너에 올려 쓰는 불판·구이판은 고압가스 대상이 아니다 (가스버너 본체, 부탄가스가 같이 오는 상품은 그대로)
+_b159 = lb.burner_cookware
+check("159 가스버너용 조리도구 판단", _b159("삼겹살 곱창 오리 원형 가스버너 가정용고기", "고기 불판") == "불판" and _b159("가스버너 전용 구이판 33cm") == "구이판"
+      and _b159("원형 가스버너 가정용고기", "", "구이판/불판") == "구이판" and _b159("휴대용 가스버너", "가스버너") == "" and _b159("삼겹살 원형 불판 35cm", "고기 불판") == ""
+      and _b159("가스버너 전용 구이판", "구이판", "", "부탄가스 2개 증정") == "" and _b159("가스버너 불판", "불판", "", "", [{"gas_marking": True}]) == ""
+      and _b159("가스버너 불판", "불판", "", "", (), True) == "")
+_t159 = {"159a": ("삼겹살 곱창 오리 원형 가스버너 가정용고기", "고기 불판", ""), "159b": ("휴대용 가스버너 캠핑 버너", "휴대용 가스버너", ""),
+         "159c": ("가스버너 전용 구이판 부탄가스 2개 증정", "구이판", "부탄가스 포함")}
+with tempfile.TemporaryDirectory() as d:
+    _leg = lb.Legacy(os.path.join(HERE, "tests", "fake_engine"), d, allow_api=True)
+    _ou159, _oc159 = _leg.classify.understand_product, _leg.classify.classify_product
+    _leg.classify.understand_product = _leg.ucache.wrap(lambda name, text: {"dg_tg_match": None, "is_food": False, "product_type": _t159[name[:4]][1]})
+    _leg.classify.classify_product = lambda name, s3, vision, cfg, md: [("_understand", name), ("고압가스", "keyword:가스버너")]
+    try:
+        for _id, (_n, _p, _x) in _t159.items():
+            _leg.s3.DATA[_id] = {"product_name": _id + " " + _n, "notices": [{"noticeCategoryDetailName": "구성품", "content": "불판 본체 " + _x}], "contents": []}
+            _leg.vision.DATA[_id] = []
+        _leg.index = _leg.s3.build_viid_index()
+        _q159 = {k[-1]: _leg.product({"viid": k}, {"switch": {}, "checks": {}, "exceptions": {}}) for k in _t159}
+    finally:
+        _leg.classify.understand_product, _leg.classify.classify_product = _ou159, _oc159
+        for _id in _t159:
+            _leg.s3.DATA.pop(_id, None)
+            _leg.vision.DATA.pop(_id, None)
+_f159 = {k: v["facts"].get("gate_HPG") for k, v in _q159.items()}
+check("159 불판은 고압가스 대상에서 빠지고 기존 엔진의 근거를 메모에 남김", _f159 == {"a": False, "b": True, "c": True}
+      and "keyword:가스버너" in _q159["a"].get("legacy", {}).get("hpg_note", ""), _f159)
+_p159 = lambda n, t: pi.build({"name": n, "notices": {"구성품": "불판 본체"}, "image_texts": ["사용법 휴대용 버너"], "images_total": 1, "understand": {"product_type": t}})["facts"].get("gate_HPG")
+check("159 공개 페이지 경로도 같음", _p159("삼겹살 원형 가스버너 가정용고기", "고기 불판") is False and _p159("휴대용 가스버너", "가스버너") is True)
+
+# 160. 승인 단어(락스)는 상품명에 있고 AI가 고른 품목이 DG 검수 품목(세정제)이면 단일 품목 확인을 거친다
+_d160 = lambda i, n, t="", j=None: lb.dgtg_lookup(i, n, t, single_judge=j)
+_r160 = _d160("세정제", "○○락스 욕실청소용 대용량 스프레이형 900ml")
+check("160 AI가 세정제로 고른 락스 스프레이는 승인하지 않고 DG 검수", _r160["kind"] == "DG" and "단일 품목인지 확인하지 못함" in _r160["why"], _r160)
+check("160 원액·AI 단일 확인이면 승인", _d160("세정제", "○○락스 원액 3.5L")["kind"] == "APPROVE"
+      and _d160("세정제", "○○락스 욕실용", "", lambda w: {"label": "single"})["kind"] == "APPROVE"
+      and _d160("세정제", "○○락스 욕실용", "", lambda w: {"label": "mixed"})["kind"] == "DG"
+      and _d160("락스", "○○락스 원액 3.5L")["kind"] == "APPROVE")
+
+# 161. 락스는 단일 품목 근거(원액·100% 등)가 글자로 있을 때만 승인. 근거가 없으면 일반 락스도 DG 검수 (베이킹소다·구연산은 그대로)
+_r161 = _d160("락스", "○○락스 레귤러 3.5L")
+check("161 근거 없는 일반 락스는 DG 검수, 이유를 남김", _r161["kind"] == "DG" and "근거를 찾지 못함" in _r161["why"] and "품목표에 없는" not in _r161["why"]
+      and _d160("표백제", "○○락스 레귤러")["kind"] == "DG" and _d160("락스", "○○락스 욕실청소용 스프레이형")["kind"] == "DG", _r161)
+check("161 원액·100% 근거가 있으면 승인, 다른 성분 표기가 있으면 검수", _d160("락스", "○○락스 레귤러", "차아염소산나트륨 락스 100%")["kind"] == "APPROVE"
+      and _d160("표백제", "○○락스 원액 3.5L")["kind"] == "APPROVE" and _d160("락스", "락스 원액", "계면활성제 함유")["kind"] == "DG"
+      and _d160("베이킹소다", "베이킹소다 1kg")["kind"] == "APPROVE" and _d160("구연산", "구연산 1kg")["kind"] == "APPROVE")
+
+# 162·163. 비식품의 냉장·냉동 문장이 전부 '보관 방법이 아님'이면 냉장냉동 대상에서 뺀다 / 마카·마커는 수성·유성 표시로 품목을 정한다
+_m163 = lambda n, t="", i=None: lb.marker_item(n, i, t, False)[0]
+check("163 마카·마커 품목 판단", _m163("키친마카 펜 자석수납홀더 세트", "마카: 플라스틱, 잉크") == "마커" and _m163("수성 보드마카 12색") == "수성마커"
+      and _m163("유성매직 네임펜") == "유성마커" and _m163("화이트보드 마커", "수성 잉크 사용") == "수성마커" and _m163("페인트 마커 3mm") == "마커"
+      and _m163("마카롱 12개입") is None and _m163("페루산 마카 분말") is None and _m163("골프 볼마커") is None and _m163("마카 펜 세트", "", "방향제") == "방향제"
+      and lb.marker_item("마카 젤리", None, "", True)[0] is None)
+_k163 = lambda n: (lambda m: lb.dgtg_lookup(m, n, "")["kind"] if m else None)(_m163(n))
+check("163 품목표: 표시 없으면 DG 검수, 수성은 승인, 유성은 DG+TG", _k163("키친마카 세트") == "DG" and _k163("수성 보드마카 12색") == "APPROVE"
+      and lb.dgtg_lookup("유성마커", "유성매직", "")["tg"] is True and lb.dgtg_lookup("유성마카", "유성마카", "")["tg"] is True)
+_cold162 = ["자석 수납함으로 냉장고에 착! 보관 걱정 끝"] + [f"냉장고 메모 {i}번 활용 예시" for i in range(11)]
+_t162 = {"162a": ("키친마카 펜 자석수납홀더 세트", "자석 수납홀더", _cold162), "162b": ("밀폐 보관용기 세트", "보관용기", _cold162 + ["개봉 후 냉장 보관하세요"]),
+         "162c": ("자석 수납홀더", "자석 수납홀더", _cold162 + [f"냉동실 붙임 {i}" for i in range(25)])}
+
+
+def _ask162(prompt):
+    if "냉장·냉동·저온 말이 무엇에 대한" not in prompt:
+        return ""
+    return json.dumps({"answers": [{"n": int(n), "label": "product" if "냉장 보관하세요" in t else "other"}
+                                   for n, t in re.findall(r"^(\d+)\. (.*)$", prompt, re.M)]}, ensure_ascii=False)
+
+
+with tempfile.TemporaryDirectory() as d:
+    _leg = lb.Legacy(os.path.join(HERE, "tests", "fake_engine"), d, allow_api=True)
+    _ou162, _oc162, _om162 = _leg.classify.understand_product, _leg.classify.classify_product, _leg.md_ask
+    _leg.classify.understand_product = _leg.ucache.wrap(lambda name, text: {"dg_tg_match": None, "is_food": False, "product_type": _t162[name[:4]][1], "storage_cold": True})
+    _leg.classify.classify_product = lambda name, s3, vision, cfg, md: list(_oc162(name, s3, vision, cfg, md)) + [("냉장냉동", "keyword:냉장")]
+    _leg.md_ask = _ask162
+    try:
+        for _id, (_n, _p, _ls) in _t162.items():
+            _leg.s3.DATA[_id] = {"product_name": _id + " " + _n, "notices": [{"noticeCategoryDetailName": "구성품", "content": "본체"}],
+                                 "contents": [{"contentDetails": [{"detailType": "TEXT", "content": "<br>".join(_ls)}]}]}
+            _leg.vision.DATA[_id] = []
+        _leg.index = _leg.s3.build_viid_index()
+        _q162 = {k[-1]: _leg.product({"viid": k}, {"switch": {}, "checks": {}, "exceptions": {}}) for k in _t162}
+    finally:
+        _leg.classify.understand_product, _leg.classify.classify_product, _leg.md_ask = _ou162, _oc162, _om162
+        for _id in _t162:
+            _leg.s3.DATA.pop(_id, None)
+            _leg.vision.DATA.pop(_id, None)
+_g162 = {k: (v["facts"].get("gate_CF"), v["facts"].get("gate_DG")) for k, v in _q162.items()}
+check("162 냉장·냉동 문장이 전부 보관 방법이 아니면 냉장냉동 대상 아님, 진짜 보관 문장이 있거나 다 못 물었으면 그대로",
+      _g162 == {"a": (False, True), "b": (True, False), "c": (True, False)} and "storage_scope_clear" in _q162["a"].get("legacy", {})
+      and "37개 중 30개만" in _q162["c"].get("legacy", {}).get("storage_scope_cut", "") and "'마커'" in _q162["a"].get("legacy", {}).get("marker_note", ""), _g162)
+
+# 164. AI에 보낼 글: 앞에서 자르지 않고 근거 단어 주변을 보낸다. 다 담지 못하면 메모
+_t164 = "소개 " * 400 + " 여기서 화약을 사용합니다 " + "끝 " * 300
+_f164, _n164 = lb.ai_focus(_t164, lb.FIRE_WORD_RE, 1500)
+check("164 긴 글 뒤쪽의 근거도 AI에 보낸다", "화약을 사용합니다" in _f164 and len(_f164) <= 1500 + 20 and _n164 == "" and _t164[:800] .count("화약") == 0, (len(_f164), _n164))
+_f164b, _n164b = lb.ai_focus(" ".join(f"성분{i} 혼합" + "ㅁ" * 200 for i in range(30)), ["혼합"], 1000)
+check("164 근거 자리를 다 담지 못하면 메모, 짧은 글은 그대로", "30곳 중" in _n164b and lb.ai_focus("짧은 글", ["x"], 100) == ("짧은 글", "")
+      and "근거 단어가 없음" in lb.ai_focus("가" * 3000, ["없는말"], 500)[1] and wj.MAX_WORDS >= 20 and lb.SCOPE_MAX >= 30, _n164b)
 
 print()
 print(f"{'실패 ' + str(len(fails)) + '건: ' + ', '.join(fails) if fails else '전부 통과'}")

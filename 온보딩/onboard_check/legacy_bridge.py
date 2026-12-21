@@ -289,10 +289,72 @@ GAS_NAME_RE = re.compile(r"(?:(?<!논)(?<!논-)(?<!논 )에어로졸|에어졸|L
                          r"|(?:iso)?butane(?!diol)|propane(?!diol))" + _GAS_NOT, re.I)
 
 
+# ---- AI에 보낼 글 고르기 (수정 164) ----
+# 예전에는 긴 글을 앞에서 잘라(600·800·1500·2500자) 보내서, 근거가 뒤쪽에 있으면 AI가 보지 못했고 그런 일이 있었다는 기록도 없었다.
+# 이제 길면 근거 단어가 나온 곳 앞뒤를 모아 보내고, 다 담지 못하면 메모를 남긴다.
+SINGLE_FOCUS_WORDS = ("원액", "100%", "100 %", "단일", "성분", "원료", "혼합", "배합", "함유", "첨가", "계면활성제", "향료", "효소", "넣은", "추가")
+SCENT_FOCUS_WORDS = ("향", "오일", "에센셜", "프래그런스", "디퓨저", "포함", "구성", "별도", "무향")
+
+
+def ai_focus(text, words, limit, pad=80):
+    """AI에 보낼 글 → (글, 메모). limit보다 짧으면 그대로. 길면 words(단어 목록 또는 정규식)가 나온 곳 앞뒤 pad자씩을 모으고,
+    남는 자리에 글 앞부분을 채운다. 근거 자리를 다 담지 못했거나 근거 단어가 하나도 없으면 메모를 돌려준다."""
+    text = re.sub(r"\s+", " ", str(text or "")).strip()
+    if len(text) <= limit:
+        return text, ""
+    if hasattr(words, "finditer"):
+        found = [(m.start(), m.end()) for m in words.finditer(text)]
+    else:
+        found = [(m.start(), m.end()) for w in dict.fromkeys(x for x in words or () if x) for m in re.finditer(re.escape(str(w)), text)]
+    spans = []
+    for a, b in sorted((max(0, a - pad), min(len(text), b + pad)) for a, b in found):
+        if spans and a <= spans[-1][1]:
+            spans[-1] = (spans[-1][0], max(spans[-1][1], b))
+        else:
+            spans.append((a, b))
+    keep, used = [], 0
+    for a, b in spans:
+        if used + (b - a) > limit:
+            break
+        keep.append((a, b))
+        used += b - a
+    missed = len(spans) - len(keep)
+    room = limit - used
+    if room > 0:  # 남는 자리는 글 앞부분(상품 소개)으로 채운다
+        head_end = min(room, keep[0][0] if keep else room)
+        if head_end > 0:
+            keep.insert(0, (0, head_end))
+    out = " … ".join(text[a:b] for a, b in keep)
+    if not found:
+        return out, f"글 {len(text)}자 중 앞 {len(out)}자만 보냄 (근거 단어가 없음)"
+    if missed:
+        return out, f"글 {len(text)}자, 근거 자리 {len(spans)}곳 중 {len(spans) - missed}곳만 보냄 ({limit}자 제한)"
+    return out, ""
+
+
 def gas_text(text):
     """글자에서 찾은 가스 근거 하나. 없으면 빈 문자열."""
     m = GAS_NAME_RE.search(str(text or ""))
     return m.group(0).strip() if m else ""
+
+
+# 가스버너에 올려 쓰는 조리도구(불판·구이판)는 가스가 들어 있지 않다 (수정 159). 상품명의 '가스버너'는 쓰는 곳을 적은 말이다
+BURNER_WORD_RE = re.compile(r"가스\s*버너|버너|가스\s*레인지|가스\s*렌지")
+COOKWARE_RE = re.compile(r"불판|구이\s*판|그리들|그릴\s*팬|구이\s*팬|석쇠|철판|전골\s*팬|후라이\s*팬|프라이\s*팬|솥뚜껑")
+
+
+def burner_cookware(name, ptype="", category="", text="", images=(), gas_mark=False):
+    """가스버너용 조리도구이고 가스 근거가 없으면 그 조리도구 낱말, 아니면 ''.
+
+    버너라는 말이 상품명·상품 종류에 있고, 상품명·상품 종류·카테고리에 조리도구 낱말이 있을 때만.
+    가스 이름(부탄·LPG 등), 가스실린더 그림문자, 에어로졸 용기·가스 표기가 하나라도 있으면 그대로 둔다."""
+    head = f"{name} {ptype}"
+    m = COOKWARE_RE.search(f"{head} {category}")
+    if not m or not BURNER_WORD_RE.search(head):
+        return ""
+    if gas_mark or gas_text(f"{head} {text}") or any(x.get("aerosol_can") is True or x.get("gas_marking") is True for x in images or () if isinstance(x, dict)):
+        return ""
+    return m.group(0)
 
 
 # ---- 그림문자 종류: 도형 규칙(OpenCV) 대신 이미지 분석 AI에게 직접 묻는다 ----
@@ -774,6 +836,53 @@ PAINT_RE = re.compile(r"페인트|락카|래커|도료")
 PAINT_NOT_RE = re.compile(r"(?:페인트|락카|래커|도료)\s*(?:용\s*)?(?:붓|롤러|트레이|통|테이프|브러[쉬시]|건|믹서|교반|커버|보양|헤라|패드|작업복|장갑|볼|마커|펜|스크래퍼|제거제|리무버|희석제|시너|신나|컵|쉴드|거치|스텐실|북)"
                           r"|(?:페인트|락카|래커|도료)\s*(?:로|으로|칠|마감|도장|처리|코팅)(?![가-힣]*제)|페인팅|바디\s*페인트|페이스\s*페인트|네일|매니큐어")
 PAINT_ATTR_RE = re.compile(r"수성\s*/\s*유성(?:\s*타입)?\s*[:：]?\s*(수성|유성)")
+# 상품 파악 AI가 상품 종류를 초로 보고도 위험물 품목명을 비워 둔 경우를 메운다 (수정 156). 타는 초만: 전자초·워머·촛대·몰드·심지는 아니다. 캔들 만들기 키트는 초로 본다 (수정 158)
+CANDLE_TYPE_RE = re.compile(r"양초|생일\s*초|케이크\s*초|케익\s*초|숫자\s*초|파티\s*초|향초|아로마\s*초|캔들|티라이트")
+CANDLE_NOT_RE = re.compile(r"LED|엘이디|전자|건전지|충전|워머|홀더|촛대|받침|몰드|심지|조명|무드등|스너퍼|소등|가위|라이터", re.I)
+
+
+# 초가 주된 상품이 아니어도 구성에 들어 있으면 같다: "케이크 반지(초 포함)" (수정 157). '기초 포함'·'LED초 포함'·'초 미포함'은 아니다
+CANDLE_WITH_RE = re.compile(r"(?<![가-힣0-9A-Za-z])(?:양|생일|케이크|케익|숫자|파티|향)?초\s*(?:가\s*)?(?:포함|동봉|증정)|캔들\s*(?:포함|동봉|증정)")
+CANDLE_FAKE_RE = re.compile(r"LED|엘이디|전자|건전지|충전", re.I)
+
+
+def candle_item(item, ptype, name=""):
+    """품목명이 비어 있고 상품 종류가 타는 초이거나 초가 구성에 들어 있으면 ("양초", 근거), 아니면 ("", "")."""
+    ptype, name = str(ptype or ""), str(name or "")
+    if item:
+        return "", ""
+    m = CANDLE_WITH_RE.search(f"{ptype} / {name}")
+    if m and not CANDLE_FAKE_RE.search(f"{ptype} {name}"):
+        return "양초", f"'{m.group(0).strip()}' 표시"
+    if CANDLE_TYPE_RE.search(ptype) and not CANDLE_NOT_RE.search(ptype):
+        return "양초", f"상품 종류 '{ptype[:30]}'"
+    return "", ""
+
+
+# 마카·마커는 수성·유성 표시로 품목을 정한다. 표시가 없으면 위험물 검수(서류 요청)로 보낸다 (수정 163: 키친마카 + 자석 수납홀더 세트)
+MARKER_RE = re.compile(r"마카|마커|매직\s*펜|네임\s*펜")
+MARKER_NOT_RE = re.compile(r"마카롱|마카다미아|마카오|마카로니|마카\s*(?:분말|가루|뿌리|환|젤리|추출|파우더|캡슐|정)|볼\s*마커|골프\s*마커|마커\s*콘|북\s*마커|라인\s*마커|마커\s*(?:꽂이|거치대|홀더)(?!\s*세트)")
+MARKER_ITEMS = ("마커", "마카", "수성마커", "유성마커", "수성마카", "유성마카", "보드마카", "보드마커", "유성매직", "매직", "잉크", "마커펜", "키친마카")
+
+
+def marker_item(name, item, text="", is_food=None):
+    """마카·마커가 든 상품의 품목을 (품목명, 근거)로 정한다. 마커 상품이 아니거나 바꿀 것이 없으면 (item, '').
+
+    상품명·옵션에 '수성'·'유성'이 있으면 그것을, 없으면 상세 글의 '수성 잉크·유성 마커' 같은 표시를 본다. 아무 표시도 없으면 '마커'(서류로 확인)."""
+    name, text = str(name or ""), str(text or "")
+    if is_food or not MARKER_RE.search(name) or MARKER_NOT_RE.search(name) or (item and item not in MARKER_ITEMS):
+        return item, ""
+    if item in ("수성마커", "유성마커"):
+        return item, ""
+    water = "수성" in name or re.search(r"수성\s*(?:마커|마카|잉크|펜|매직)", text)
+    oil = "유성" in name or re.search(r"유성\s*(?:마커|마카|잉크|펜|매직)", text)
+    if water and not oil:
+        return "수성마커", "상품 정보에 '수성' 표시"
+    if oil and not water:
+        return "유성마커", "상품 정보에 '유성' 표시"
+    return "마커", ("수성·유성 표시가 둘 다 있음" if water else "수성·유성 표시가 없는 마카·마커") + " → 서류로 확인"
+
+
 PAINT_AI_ITEMS = ("페인트", "도료", "수성페인트", "유성페인트", "아크릴물감", "물감")
 
 
@@ -1439,7 +1548,21 @@ def dgtg_lookup(item, name="", text="", table=None, single_judge=None, scent_jud
                 out.update(kind="HOLD", why=f"'{w}': {row.get('note') or '조건 확인 필요'} (확인 못 함: {', '.join(need)})")
                 break
             # 상품명이 DG 검수 품목이기도 하면(예: '신발장 탈취제'인데 AI가 '제습제'로 고름) 승인하지 않고 DG 검수 (작업자 대조)
-            also = next(((r, _row_hit(r, name_s)) for r in t.get("dg") or [] if _row_hit(r, name_s) and _row_hit(r, name_s) not in w), None)
+            also = next(((r, _row_hit(r, name_s)) for r in t.get("dg") or [] if not r.get("item_only") and _row_hit(r, name_s) and _row_hit(r, name_s) not in w), None)
+            # 승인 단어는 상품명에서 찾았는데 AI가 고른 품목은 DG 검수 품목인 경우도 같다 (수정 160: '○○락스 욕실청소용 스프레이형'을 AI가 '세정제'로 고름)
+            if not also and row.get("single") and not _row_hit(row, item_s):
+                also = next(((r, _row_hit(r, item_s)) for r in t.get("dg") or [] if _row_hit(r, item_s)), None)
+            # 락스는 세정제가 기본이다: 단일 품목 근거(원액·100% 등)가 글자로 있을 때만 승인하고, 없으면 일반 락스도 DG 검수 (수정 161)
+            if not also and w in (row.get("always_check") or []):
+                one = next((s for s in row.get("single") or [] if s in ctx_s), "") or (
+                    (re.search(re.escape(w) + r"[^\n%]{0,10}100\s*%|100\s*%\s*" + re.escape(w), ctx_s) or [""])[0])
+                mix = next((s for s in row.get("mixed") or [] if s in ctx_s), "")
+                if one and not mix:
+                    out.update(kind="APPROVE", why=f"품목표 '검수 없이 승인' ({row['group']}: {w}) — 단일 품목 근거 '{one.strip()[:20]}' 확인")
+                else:
+                    out["why"] = (f"'{w}': 단일 품목 근거(원액·100% 등)가 있을 때만 승인인데 "
+                                  + (f"다른 성분 표기('{mix}')가 있음" if mix else "근거를 찾지 못함") + " → 세정제로 보고 DG 검수")
+                break
             if also:
                 # 단일 품목임을 알 수 있으면 승인, 모르면 서류로 검수 (락스 원액에 '세정제'라는 말만 붙은 상품)
                 one = next((s for s in row.get("single") or [] if s in ctx_s), "") or (
@@ -1450,15 +1573,15 @@ def dgtg_lookup(item, name="", text="", table=None, single_judge=None, scent_jud
                 if isinstance(ai, dict) and ai.get("label") in ("single", "mixed", "unclear"):
                     q = f" '{str(ai.get('quote') or '')[:30]}'" if ai.get("quote") else ""
                     if ai["label"] == "single":
-                        out.update(kind="APPROVE", why=f"품목표 '검수 없이 승인' ({row['group']}: {w}) — 상품명에 '{also[1]}'도 있지만 AI가 단일 품목으로 확인{q}")
+                        out.update(kind="APPROVE", why=f"품목표 '검수 없이 승인' ({row['group']}: {w}) — '{also[1]}'이기도 하지만 AI가 단일 품목으로 확인{q}")
                     else:
-                        out["why"] = (f"'{w}'(승인 품목)이지만 상품명이 '{also[1]}'({also[0]['group']})이기도 하고 "
+                        out["why"] = (f"'{w}'(승인 품목)이지만 '{also[1]}'({also[0]['group']})이기도 하고 "
                                       + (f"AI가 다른 성분이 든 혼합 제품으로 봄{q}" if ai["label"] == "mixed" else "단일 품목인지 확인하지 못함 (AI도 알 수 없다고 답함)") + " → DG 검수")
                     break
                 if one and not mix:
-                    out.update(kind="APPROVE", why=f"품목표 '검수 없이 승인' ({row['group']}: {w}) — 상품명에 '{also[1]}'도 있지만 단일 품목 근거 '{one.strip()[:20]}' 확인")
+                    out.update(kind="APPROVE", why=f"품목표 '검수 없이 승인' ({row['group']}: {w}) — '{also[1]}'이기도 하지만 단일 품목 근거 '{one.strip()[:20]}' 확인")
                     break
-                out["why"] = (f"'{w}'(승인 품목)이지만 상품명이 '{also[1]}'({also[0]['group']})이기도 하고 단일 품목인지 확인하지 못함"
+                out["why"] = (f"'{w}'(승인 품목)이지만 '{also[1]}'({also[0]['group']})이기도 하고 단일 품목인지 확인하지 못함"
                               + (f" ('{mix}' 표기)" if mix else "") + " → DG 검수") if row.get("single") else \
                     f"'{w}'(승인 품목)이지만 상품명이 '{also[1]}'({also[0]['group']})이기도 함 → DG 검수"
                 break
@@ -1469,7 +1592,7 @@ def dgtg_lookup(item, name="", text="", table=None, single_judge=None, scent_jud
             out["kind"] = "DG"
             if row:
                 out["why"] = (out["why"] + " / " if out["why"] else "") + f"품목표 'DG 검수' ({row['group']}: {_row_hit(row, item_s)})"
-            elif "이기도 함 → DG 검수" in out["why"] or "이기도 하고" in out["why"] or "AI 확인:" in out["why"]:
+            elif "이기도 함 → DG 검수" in out["why"] or "이기도 하고" in out["why"] or "AI 확인:" in out["why"] or "세정제로 보고 DG 검수" in out["why"]:
                 pass
             else:
                 out["why"] = (out["why"] + " / " if out["why"] else "") + f"품목표에 없는 품목 '{item}' → DG 검수"
@@ -1720,7 +1843,7 @@ def storage_mixed(text):
 # (예: '원료 특성에 따라 일반창고와 저온창고에 보관하여 꼼꼼히 관리 후 상품으로 제조합니다'는 상품 보관 지시가 아니다)
 # AI가 'process'(원료·제조 설명) 또는 'other'(보관 방법이 아닌 말: 수정 148)라고 답한 문장만 보관방법 판단에서 뺀다. 답을 못 받거나 애매하면 그대로 둔다 (지금까지와 같은 판단)
 SCOPE_WORD_RE = re.compile(r"냉장|냉동|저온|냉소|냉암")
-SCOPE_MAX = 8
+SCOPE_MAX = 30  # 한 번에 묻는 문장 수. 넘으면 메모에 남기고 '전부 보관 방법이 아님' 판단은 하지 않는다 (수정 162: 8개에서 늘림)
 SCOPE_AI_PROMPT = """상품 상세에서 읽은 문장들입니다. 각 문장의 냉장·냉동·저온 말이 무엇에 대한 것인지 보기 중 하나를 골라 JSON 하나만 답하세요.
 상품 종류: {ptype}
 문장:
@@ -1734,14 +1857,14 @@ SCOPE_AI_PROMPT = """상품 상세에서 읽은 문장들입니다. 각 문장�
 {{"answers": [{{"n": 문장 번호, "label": "보기 이름 하나"}}]}}"""
 
 
-def scope_candidates(lines):
-    """냉장·냉동·저온 말이 든 문장 목록 (중복 없이, 최대 SCOPE_MAX개)."""
+def scope_candidates(lines, limit=SCOPE_MAX):
+    """냉장·냉동·저온 말이 든 문장 목록 (중복 없이, 최대 limit개. limit=None이면 전부)."""
     out = []
     for x in lines:
         t = re.sub(r"\s+", " ", str(x or "")).strip()
         if t and len(t) >= 6 and SCOPE_WORD_RE.search(t) and t not in out:
             out.append(t)
-    return out[:SCOPE_MAX]
+    return out[:limit] if limit else out
 
 
 def scope_strip(parsed, drop):
@@ -2914,7 +3037,7 @@ class Legacy:
 
     def tf_answer(self, name, text):
         """화약을 쓰는 제품인지 AI에게 묻는다 (상품당 한 번, 결과 저장). {"kind","quote"} 또는 None."""
-        key = hashlib.md5(f"{name}\n{text[:800]}".encode("utf-8")).hexdigest()
+        key = hashlib.md5(f"{name}\n{text[:1600]}".encode("utf-8")).hexdigest()
         p = os.path.join(self.tf_dir, key + ".json")
         try:
             with open(p, encoding="utf-8") as f:
@@ -2924,7 +3047,7 @@ class Legacy:
         if not self.allow_api:
             return None
         try:
-            ans = _parse_vision({"result": self.md_ask(TF_PROMPT.format(name=name, text=text[:800])) or ""})
+            ans = _parse_vision({"result": self.md_ask(TF_PROMPT.format(name=name, text=text[:1600])) or ""})
         except Exception as e:
             MON.record(f"LLM(꽃불류): {type(e).__name__}")
             return None
@@ -2974,7 +3097,7 @@ class Legacy:
     def scent_item_ai(self, name, word, text):
         """석고·종이방향제에 향료(오일)가 같이 들어 있거나 이미 향이 입혀져 있는지 AI에게 묻는다.
         {"label": included|scented|none|other|unclear, "quote"} 또는 None(못 물음). 같은 상품·글은 다시 묻지 않는다."""
-        text = re.sub(r"\s+", " ", str(text or ""))[:2500]
+        text = re.sub(r"\s+", " ", str(text or ""))[:3200]
         p = os.path.join(self.storage_ai_dir, "scent_" + hashlib.md5(f"{name}\n{word}\n{text}\n{SCENT_AI_PROMPT}".encode("utf-8")).hexdigest() + ".json")
         try:
             with open(p, encoding="utf-8") as f:
@@ -3001,7 +3124,7 @@ class Legacy:
     def single_item_ai(self, name, word, text):
         """'락스 세정제'처럼 승인 품목 단어와 DG 검수 품목 단어가 같이 있는 상품이 단일 품목인지 AI에게 묻는다.
         {"label": single|mixed|unclear, "quote"} 또는 None(못 물음). 같은 상품·글은 다시 묻지 않는다."""
-        text = re.sub(r"\s+", " ", str(text or ""))[:2500]
+        text = re.sub(r"\s+", " ", str(text or ""))[:3200]
         p = os.path.join(self.storage_ai_dir, "single_" + hashlib.md5(f"{name}\n{word}\n{text}\n{SINGLE_AI_PROMPT}".encode("utf-8")).hexdigest() + ".json")
         try:
             with open(p, encoding="utf-8") as f:
@@ -3067,7 +3190,7 @@ class Legacy:
         """상세의 상품 설명·표시사항이 외국어로만 되어 있는지 AI에게 묻는다. {"kind","quote"} 또는 None.
 
         외국어 설명 문장이 여럿 보일 때만 부른다. foreign_label은 근거 문장이 원문에 있을 때만 인정한다."""
-        text = str(text or "")[:1500]
+        text = str(text or "")[:3000]  # 외국어 문장은 글 전체에서 이미 골라 온다. 넉넉히 보낸다 (수정 164: 1500자)
         p = os.path.join(self.lang_dir, hashlib.md5(f"{name}\n{text}".encode("utf-8")).hexdigest() + ".json")
         try:
             with open(p, encoding="utf-8") as f:
@@ -3097,7 +3220,10 @@ class Legacy:
         """단어로 걸린 것을 AI에게 문맥으로 다시 묻는다 (word_judge 참고). {단어: {"use","quote","cancel"}}. 못 물으면 {}.
 
         같은 상품·같은 단어는 한 번만 묻고 답을 저장한다. 걸린 단어가 있을 때만 부르므로 대부분의 상품은 호출이 없다."""
-        words = [w for w in dict.fromkeys(words) if w][:wj.MAX_WORDS]
+        _all_w = [w for w in dict.fromkeys(words) if w]
+        words = _all_w[:wj.MAX_WORDS]
+        if len(_all_w) > wj.MAX_WORDS:
+            MON.record(f"단어 문맥 확인: 단어 {len(_all_w)}개 중 {wj.MAX_WORDS}개만 물음 ({meaning[:20]})")
         if not words:
             return {}
         prompt = wj.build_prompt(name, ptype, meaning, words, text)
@@ -3142,7 +3268,7 @@ class Legacy:
 
     def md_item_answer(self, name, text, hits):
         """의료기기 품목인지 AI에게 묻는다 (상품당 한 번, 결과는 저장). MEDICAL / OTHER / UNSURE / None(못 물음)."""
-        key = hashlib.md5(f"{name}\n{text[:600]}\n{hits}".encode("utf-8")).hexdigest()
+        key = hashlib.md5(f"{name}\n{text[:2000]}\n{hits}".encode("utf-8")).hexdigest()
         p = os.path.join(self.md_dir, key + ".json")
         if os.path.exists(p):
             try:
@@ -3154,7 +3280,7 @@ class Legacy:
             return None
         try:
             ans = parse_md_answer(self.md_ask(MD_ITEM_PROMPT.format(
-                name=name, text=text[:600], items=", ".join(hits) or "(목록에서 못 찾음. 효능 문구만 있음)")))
+                name=name, text=text[:2000], items=", ".join(hits) or "(목록에서 못 찾음. 효능 문구만 있음)")))
         except Exception as e:
             MON.record(f"LLM(의료기기 품목): {type(e).__name__}")
             return None
@@ -3519,6 +3645,14 @@ class Legacy:
             if _paint != "수성페인트" and understanding.get("contains_hazardous") is False and not re.search(r"도구|용품|붓|롤러|세트\b", str(understanding.get("product_type") or "")):
                 understanding["contains_hazardous"] = True  # 페인트 내용물이 있는 상품이다
             out.setdefault("legacy", {})["paint_note"] = understanding["_paint_fix"]
+        _mk, _mk_why = marker_item(name, understanding.get("dg_tg_match"), f"{_attrs} {notices} {vision_text}", understanding.get("is_food")) if understanding else (None, "")
+        if _mk_why:
+            understanding = dict(understanding, dg_tg_match=_mk, contains_hazardous=True if _mk != "수성마커" else understanding.get("contains_hazardous"))
+            out.setdefault("legacy", {})["marker_note"] = f"마카·마커 품목 판단: '{_mk}' ({_mk_why})"
+        _cw = candle_item(understanding.get("dg_tg_match"), understanding.get("product_type"), name)[1] if understanding else ""
+        if _cw:
+            understanding = dict(understanding, dg_tg_match="양초", contains_hazardous=True)
+            out.setdefault("legacy", {})["candle_note"] = f"{_cw}인데 위험물 품목명이 비어 있어 '양초'로 봄 → DG 검수"
         self.ucache.forced = understanding
         try:
             categories = self.classify.classify_product(name, s3_data, vision_data, self.smart_cfg, self.md_items)
@@ -3588,7 +3722,10 @@ class Legacy:
         _sc_lines = [x for p in _sc_parsed for x in (p.get("texts") if isinstance(p.get("texts"), list) else [p.get("texts") or ""])]
         _sc_lines += [p.get(k) for p in _sc_parsed for k in ("storage", "storage_method", "storage_instructions") if isinstance(p.get(k), str)]
         _sc_lines += re.split(r"[\n。.]", re.sub(r"<[^>]+>|&nbsp;", "\n", plain))
-        _sc_cands = scope_candidates(_sc_lines)
+        _sc_all = scope_candidates(_sc_lines, None)
+        _sc_cands = _sc_all[:SCOPE_MAX]
+        if len(_sc_all) > SCOPE_MAX:
+            notes["storage_scope_cut"] = f"냉장·냉동 문장 {len(_sc_all)}개 중 {SCOPE_MAX}개만 AI로 확인함 (나머지는 보관방법 후보로 그대로 둠)"
         scope_drop = self.storage_scope_ai(_sc_cands, understanding.get("product_type", ""))
         legacy_scope = {"sentences": _sc_cands, "ours": dict(self.scope_last)}
         if scope_drop:
@@ -3631,6 +3768,15 @@ class Legacy:
             low_temp = next((m.group(0) for m in (LOW_TEMP_RE.search(x) for x in _st_fields + _st_lines) if m), "")
             if low_temp and not any(c[0] == "냉장냉동" for c in categories):
                 categories.append(("냉장냉동", f"저온보관:{low_temp}"))
+        # 비식품인데 냉장·냉동·저온 문장이 전부 AI 확인으로 '보관 방법이 아님'(냉장고에 붙이는 물건 등)이면 냉장냉동 대상에서 뺀다 (수정 162).
+        # 예전에는 문장만 빠지고, 기존 엔진이 글자·AI 답으로 붙인 냉장냉동 분류는 남아 '보관방법을 확인하지 못함'으로 보류됐다
+        if understanding.get("is_food") is False and not understanding.get("_pet_edible") and _sc_all and len(_sc_all) <= SCOPE_MAX \
+                and set(_sc_all) <= set(scope_drop) and not temp_hit and not (nf_storage and nf_storage[0] in ("DROP", "CONDITIONAL")):
+            _cf_old = [c for c in categories if c[0] == "냉장냉동"]
+            if _cf_old:
+                categories[:] = [c for c in categories if c[0] != "냉장냉동"]
+                notes["storage_scope_clear"] = (f"비식품이고 냉장·냉동 문장 {len(_sc_all)}개가 모두 보관 방법이 아님(AI 확인) → 냉장냉동 대상 아님"
+                                               f" [지운 분류: {', '.join(str(c[1])[:30] for c in _cf_old[:3])}]")
         # 먹는 반려동물용은 비식품이지만 보관방법은 확인해야 한다 → 냉장냉동 검수 대상으로 넣는다
         pet_edible = understanding.get("_pet_edible", "")
         if pet_edible and not any(c[0] == "냉장냉동" for c in categories):
@@ -4061,9 +4207,13 @@ class Legacy:
         # AI 질문은 오인 문구가 있을 때만 한다 (오인 문구가 없으면 답과 상관없이 통과라서).
         # 품목표에 없는 상품도 묻는다: 입벌림 방지 밴드, 무지외반 교정, 모유 착유기처럼 품목표 단어로 못 찾는 의료기기가 있음 (작업자 대조)
         md_ans, md_hold, md_dropped, md_wear = None, "", [], ""
+        # 의료기기 질문에 보낼 상세 글: 이미지 글자 앞 400자 대신, 품목 단어·오인 문구 주변을 상세 이미지·글 전체에서 모은다 (수정 164)
+        _md_view, _md_cut = ai_focus(f"{env['vision_text']} {env.get('sdp_text', '')}", list(md_hits) + list(md_words or []) + list(_mislead_list()), 1400)
+        if _md_cut and (md_hits or ctx["has_misleading"] or md_words):
+            out.setdefault("legacy", {}).setdefault("ai_input_cut", []).append("의료기기 품목·오인 문구: " + _md_cut)
         if md_hits and (ctx["has_misleading"] or md_words) and not md_marked:
             # 품목표 단어가 걸렸으면 사진으로 실제 그 물건인지 확인한다 (수정 108). 글자 질문 대신 하므로 호출 횟수는 같다
-            conf = self.md_item_confirm(env["name"], f"{md_text} {env['vision_text'][:400]}", md_hits, env["s3"],
+            conf = self.md_item_confirm(env["name"], f"{md_text} {_md_view}", md_hits, env["s3"],
                                         f"{env['name']} {md_text} {env.get('product_type', '')} {env['vision_text']} {env.get('sdp_text', '')}")
             if conf == "fail":
                 md_hold = "의료기기 품목(" + ", ".join(md_hits)[:60] + ")인지 사진으로 확인하지 못함 → 사람 확인"
@@ -4086,9 +4236,9 @@ class Legacy:
                                                    ("상세 글", env.get("sdp_text", ""))], extra=md_extra)
                     quote_txt = "; ".join(md_quotes + [f"AI 판단 \"{q}\"" for q in ai_quotes if q])
             else:  # 물을 수 없음(저장본 없음 + API 꺼짐) → 예전처럼 글자 질문의 저장본만 본다
-                md_ans = self.md_item_answer(env["name"], f"{md_text} {env['vision_text'][:400]}", md_hits)
+                md_ans = self.md_item_answer(env["name"], f"{md_text} {_md_view}", md_hits)
         elif ctx["has_misleading"] or md_words:
-            md_ans = self.md_item_answer(env["name"], f"{md_text} {env['vision_text'][:400]}", md_hits)
+            md_ans = self.md_item_answer(env["name"], f"{md_text} {_md_view}", md_hits)
         if not md_hits and not md_marked and not _md_notice0 and not _md_doc:
             # 품목표에 걸린 것이 없고 상품명이 '의료기기 품목이 아닌 것'(컴프레션 의류 등)이면 AI 답과 상관없이 품목 아님 (업무 기준)
             md_wear = not_device_wear(env["name"])
@@ -4162,9 +4312,16 @@ class Legacy:
                 ctx = dict(ctx, dg_tg_match="위험물 표시가 있는 상품")
         dg_hit = ctx["dg_tg_match"] is not None or "DG/TG" in cats
         positive("gate_DG", dg_hit, set() if dg_ruled_out else {"understand", "vision"})
-        positive("gate_HPG", "고압가스" in cats, {"understand", "vision"})
+        _hpg_rs = [c[1] for c in env["categories"] if c[0] == "고압가스"]
+        _cook = burner_cookware(env["name"], env.get("product_type", ""), env.get("rg_cat", ""), f"{blob} {env['tags']} {sdp_plain}",
+                                env["vision"], env.get("gas_mark")) if "고압가스" in cats else ""
+        if _cook:  # 불판·구이판: 상품명의 '가스버너'는 쓰는 곳일 뿐 가스가 들어 있지 않다 (수정 159)
+            out.setdefault("legacy", {})["hpg_note"] = (f"가스버너에 올려 쓰는 조리도구('{_cook}')이고 가스 근거가 없음 → 고압가스 대상 아님"
+                                                        f" [기존 엔진이 고압가스로 본 근거: {', '.join(str(r)[:40] for r in _hpg_rs[:3]) or '기록 없음'}]")
+            _hpg_rs = []
+        positive("gate_HPG", "고압가스" in cats and not _cook, {"understand", "vision"})
         hpg_decision, hpg_why = hpg_recheck(
-            [c[1] for c in env["categories"] if c[0] == "고압가스"], env["vision"], env["name"],
+            _hpg_rs, env["vision"], env["name"],
             f"{blob} {env['tags']}", failed.get("vision", ""), env["ghs_types"])
         put("hpg_plain_container", hpg_decision == "pass")
         positive("gate_food", ctx["is_food"], {"understand"})
@@ -4203,8 +4360,14 @@ class Legacy:
                                           failed.get("vision", ""), judge=judge))
         tg_settled = dg_ruled_out or "_dg_approve" in cats or "DG/TG_DROP" in cats
         # 품목표: TG는 지정 품목(유성페인트류, 자동차용품, 붕산·붕사, 자동차·오토바이 배터리)만 검사한다
-        _single = lambda w: self.single_item_ai(env["name"], w, f"{blob} {sdp_plain}")
-        _scent = lambda w: self.scent_item_ai(env["name"], w, f"{blob} {sdp_plain}")
+        # 단일 품목·향료 질문: 글 앞 2500자 대신 그 단어와 성분·향 말 주변을 보낸다 (수정 164)
+        def _ai_view(w, extra, what):
+            v, cut = ai_focus(f"{blob} {sdp_plain}", [w] + list(extra), 3000)
+            if cut:
+                out.setdefault("legacy", {}).setdefault("ai_input_cut", []).append(f"{what}({w}): {cut}")
+            return v
+        _single = lambda w: self.single_item_ai(env["name"], w, _ai_view(w, SINGLE_FOCUS_WORDS, "단일 품목 확인"))
+        _scent = lambda w: self.scent_item_ai(env["name"], w, _ai_view(w, SCENT_FOCUS_WORDS, "향료 확인"))
         dgtg = dgtg_lookup(ctx["dg_tg_match"], env["name"], f"{blob} {env['tags']}", single_judge=_single, scent_judge=_scent)
         if dgtg.get("need_images"):  # 무니코틴 표시는 상세 글에도 있을 수 있고, 이미지를 다 못 읽었으면 없다고 할 수 없다
             dgtg = dgtg_lookup(ctx["dg_tg_match"], env["name"], f"{blob} {env['tags']} {sdp_plain}", single_judge=_single, scent_judge=_scent)
@@ -4631,7 +4794,10 @@ class Legacy:
             if "꽃불류" not in cats and not hint:
                 return ("비화약류", "") if vision_ok else (None, failed["vision"])
             # 단어만으로 등록불가로 하지 않고, 화약을 쓰는지 AI에게 확인한다 (공기압·종이 폭죽, LED 봉은 화약 없음)
-            ans = self.tf_answer(env["name"], text)
+            _tf_text, _tf_cut = ai_focus(text, FIRE_WORD_RE, 1500)  # 앞에서 자르지 않고 꽃불류 단어 주변을 보낸다 (수정 164)
+            if _tf_cut:
+                out.setdefault("legacy", {}).setdefault("ai_input_cut", []).append("화약 사용 여부: " + _tf_cut)
+            ans = self.tf_answer(env["name"], _tf_text)
             if not ans:
                 return None, f"꽃불류 단어({hint or '화약류'})가 있으나 화약 사용 여부를 AI로 확인하지 못함"
             note = f"화약 사용 여부 AI 판단: {ans['kind']}" + (f" ({ans['quote'][:30]})" if ans["quote"] else "")

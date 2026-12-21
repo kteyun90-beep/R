@@ -29,14 +29,14 @@ NO_QUOTE_HOLD = "근거 문구 없음: 자료를 확인하지 못해 보류한 �
 
 # 검수 유형 → 그 유형을 설명하는 판정 메모 (legacy의 키)
 NOTE_BY_CHECK = {
-    "ALL_ROOT": ("label_match", "label_lines", "label_options", "sdp_note"),
+    "ALL_ROOT": ("ai_input_cut", "label_match", "label_lines", "label_options", "sdp_note"),
     "ML_ROOT": ("md_note", "md_dropped", "ml_where", "md_hint"),
     "MD_ROOT": ("md_gift", "md_parts", "md_labels", "md_scope", "md_note"),
-    "DG_ROOT": ("paint_note", "dg_name", "cosmetic_fragrance", "cosmetic_label", "quasi_drug", "dg_basis", "ghs_where", "dg_doc_first"),
+    "DG_ROOT": ("paint_note", "candle_note", "marker_note", "dg_name", "cosmetic_fragrance", "cosmetic_label", "quasi_drug", "dg_basis", "ghs_where", "dg_doc_first"),
     "TG_ROOT": ("dg_basis",),
     "HPG_ROOT": ("hpg_note",),
     "CF_ROOT": ("storage_food", "storage_nonfood", "storage_lowtemp", "storage_ai", "storage_alt", "storage_season", "storage_recommend", "storage_temp", "storage_sdp_text",
-                "storage_after_open", "storage_ignored", "storage_scope", "grain_note", "storage_banner", "banner_note"),
+                "storage_after_open", "storage_ignored", "storage_scope", "storage_scope_cut", "storage_scope_clear", "grain_note", "storage_banner", "banner_note"),
     "TF_ROOT": ("tf_note",),
     "SC_ROOT": ("sc_note", "sc_origin_ing"),
 }

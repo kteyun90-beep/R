@@ -22,7 +22,7 @@ import re
 
 USES = ("real", "other", "absent", "unclear")
 CANCEL = ("other", "absent")
-MAX_WORDS = 8
+MAX_WORDS = 20  # 한 번에 묻는 단어 수 (수정 164: 8개에서 늘림. 넘는 단어는 묻지 않고 걸린 그대로 둔다)
 
 PROMPT = '''상품 검수 중 아래 단어가 상품 글자에서 발견됐습니다. 각 단어가 이 상품에서 어떤 뜻으로 쓰였는지 판단해 JSON 하나만 답하세요.
 
