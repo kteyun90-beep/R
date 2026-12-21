@@ -20,7 +20,7 @@ from __future__ import annotations
 import re
 
 from .doc_rules import LICENSE_PHRASE_RE, find_license
-from .legacy_bridge import CF_RULEOUT_RE, FIRE_WORD_RE, foreign_phrases, foreign_described, NOTICE_MIN_HANGUL, storage_temp_rule, SDP_MIN_HANGUL, notice_hangul, DISINFECT_WORDS, FOREIGN_RE, NOT_DEVICE_RE, QUASI_DRUG_RE, FRAGRANCE_ITEMS, TARGET_GATES, dgtg_lookup, storage_not_rule, banner_grain, is_banner_text, own_storage, component_watch, always_device, grain_processed, md_item_hits, md_item_status, md_item_words, md_mislead_words, parse_md_answer, pet_status, watch_text
+from .legacy_bridge import CF_RULEOUT_RE, FIRE_WORD_RE, foreign_phrases, foreign_described, foreign_worth_asking, NOTICE_MIN_HANGUL, storage_temp_rule, SDP_MIN_HANGUL, notice_hangul, DISINFECT_WORDS, FOREIGN_RE, NOT_DEVICE_RE, QUASI_DRUG_RE, FRAGRANCE_ITEMS, TARGET_GATES, dgtg_lookup, storage_not_rule, banner_grain, is_banner_text, own_storage, component_watch, always_device, grain_processed, md_item_hits, md_item_status, md_item_words, md_mislead_words, parse_md_answer, pet_status, watch_text
 from .legacy_bridge import (CANCEL_RE, GIFT_WORDS, HANGUL_RE, HAZARD_RE, ORIGIN_RE,
                             PLEDGE_BLOCK_WORDS, SANCTIONED, load_out_of_scope, oos_key, oos_status)
 
@@ -212,16 +212,18 @@ def build(page: dict) -> dict:
 
     # 공통: 정보부족은 외국 사이트 상품처럼 상품 설명이 외국어 문장으로만 된 경우만 (수정 53, 업무 기준).
     # 상표·짧은 문구·글자 없는 사진뿐인 상세는 통과. understand.foreign_label=true 는 AI(또는 사람)가 '표시사항이 외국어'라고 본 것
+    # 수정 145 (업무 확인): 상세가 외국어 설명으로만 되어 있는지만 본다. 고시에 한글 정보가 있어도 외국어 설명만 있는 상세는 정보부족
     phrases = foreign_phrases(img_texts)
     if total == 0:
         put("sdp_quality", "SDP부족")
-    elif notice_hangul(notices.items()) >= NOTICE_MIN_HANGUL:
-        put("sdp_quality", "정상")  # 고시에 한글 정보가 있으면 통과
     elif len(HANGUL_RE.findall(img)) >= SDP_MIN_HANGUL:
         put("sdp_quality", "SDP부족" if len(phrases) >= 3 and u.get("foreign_label") else "정상")
     elif vision_why:
-        put("sdp_quality", None, vision_why)
-    elif foreign_described(phrases):
+        if notice_hangul(notices.items()) >= NOTICE_MIN_HANGUL:
+            put("sdp_quality", "정상")  # 이미지를 읽지 못했지만 고시에 한글 정보가 있음
+        else:
+            put("sdp_quality", None, vision_why)
+    elif foreign_described(phrases) or (u.get("foreign_label") is True and foreign_worth_asking(img)):
         put("sdp_quality", "SDP부족")
     else:
         put("sdp_quality", "정상")

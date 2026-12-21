@@ -24,6 +24,19 @@ _GENERIC = {"향", "맛", "색", "옵션", "본품", "리필", "리필용", "용
 MAX_NAMES = 60
 
 
+# 수량에 딸려 오는 물건만 붙은 값("4개+케이스", "2개 + 파우치 증정")은 수량과 같다: 라벨과 견줄 옵션이 아니다 (수정 154)
+_EXTRA_RE = re.compile(r"^\s*((휴대용?|전용|보관)\s*)?(케이스|보관함|보관통|파우치|사은품)\s*(\d+\s*개)?\s*(증정|포함)?\s*$")
+
+
+def qty_only(value):
+    """값이 수량뿐이거나 수량에 케이스·파우치 같은 딸린 물건만 붙었으면 True. 향·맛·종류 이름이 하나라도 있으면 False."""
+    if QTY_RE.match(str(value or "")):
+        return True
+    parts = [x for x in re.split(r"[+&/()\[\]]|및", str(value or "")) if x.strip()]
+    return (len(parts) > 1 and any(QTY_RE.match(x) for x in parts)
+            and all(QTY_RE.match(x) or _EXTRA_RE.match(x) for x in parts))
+
+
 def tokens(text):
     out = {t.lower() for t in _TOKEN_RE.findall(str(text or ""))}
     out = {re.sub(r"(?<=[가-힣]{2})향$", "", t) for t in out}
@@ -39,7 +52,7 @@ def my_options(name, attrs, item_name="", color=False):
     """이 상품의 옵션 → [(종류 "kind" | "type" | "color", 값)]. 상품명 쉼표 뒤의 말도 수량이 아니면 옵션으로 본다."""
     out = []
     for k, v in attr_rows(attrs):
-        if not v.strip() or _NONE_RE.match(v) or QTY_RE.match(v):
+        if not v.strip() or _NONE_RE.match(v) or qty_only(v):
             continue
         if COLOR_KEY_RE.search(k):
             if color:
@@ -50,7 +63,7 @@ def my_options(name, attrs, item_name="", color=False):
             out.append(("type", v.strip()))
     if not any(k == "kind" for k, _ in out):
         for p in [x for s in (item_name, ",".join(str(name or "").split(",")[1:])) for x in str(s or "").split(",")]:
-            if p.strip() and not QTY_RE.match(p) and not _NONE_RE.match(p) and tokens(p):
+            if p.strip() and not qty_only(p) and not _NONE_RE.match(p) and tokens(p):
                 out.append(("type", p.strip()))
     return list(dict.fromkeys(out))
 
@@ -75,6 +88,21 @@ def family_names(items):
     return list(dict.fromkeys(out)) or None
 
 
+def family_note(source, items, error=""):
+    """옵션 목록을 어디서 읽었고 무엇이 들어 있었는지, 못 읽었으면 왜인지 한 줄 (수정 143). 판정에는 쓰지 않고 결과표에 보여 주기만 한다."""
+    if error:
+        return f"옵션 목록을 읽지 못함 ({source}: {error})"
+    items = [it for it in items or [] if isinstance(it, (str, dict))]
+    if not items:
+        return f"옵션 목록 없음 ({source}에 옵션이 들어 있지 않음)"
+    names = family_names(items)
+    if names is None:
+        blank = sum(1 for it in items if family_names([it]) is None)
+        return f"옵션 목록을 쓰지 못함 ({source}의 옵션 {len(items)}개 가운데 {blank}개에 이름이 없음)"
+    more = f" 외 {len(names) - 5}개" if len(names) > 5 else ""
+    return f"옵션 목록 {len(names)}개 ({source}): " + ", ".join(n[:30] for n in names[:5]) + more
+
+
 def real_options(options, family):
     """전체 옵션 목록을 알면 옵션마다 달라지는 값만 남긴다 (모든 옵션에 똑같이 붙는 '스틱형'은 옵션이 아니다). 달라지는 값은 종류를 'kind'로 본다."""
     if not family:
@@ -92,6 +120,32 @@ def same_text(options, label_names, base_name):
     if not want:
         return ""
     return next((n for n in label_names if tokens(n) - base == want - base and want - base), "")
+
+
+def _squash(text):
+    return re.sub(r"[^0-9a-z가-힣]", "", str(text or "").lower())
+
+
+def label_in_name(options, attrs, label_names, name):
+    """라벨 제품명이 상품명에 통째로 들어 있으면 그 라벨 이름, 아니면 '' (수정 144).
+
+    업무 가이드(라벨 매칭 기준): 옵션명이 라벨 제품명을 포함하고 글자가 더 붙은 것은 같은 것으로 본다.
+    좁게 쓴다: 잡힌 옵션이 모두 '종류·타입·유형' 속성에서 온 값(옵션인지 설명인지 모르는 값)일 때만,
+    그리고 라벨 제품명(/·괄호로 나뉜 조각 하나)이 4자 이상이고 상품명의 첫 단어(브랜드·제품 이름)를 담고 있을 때만.
+    향·맛 같은 확실한 옵션, 색상, 상품명 쉼표 뒤에서 온 옵션이 있으면 쓰지 않는다 (전처럼 AI에게 묻는다)."""
+    desc = {v.strip() for k, v in attr_rows(attrs) if TYPE_KEY_RE.search(k) and not KIND_KEY_RE.search(k)}
+    if not options or any(k != "type" or v not in desc for k, v in options):
+        return ""
+    full = _squash(name)
+    head = _squash((str(name or "").split() or [""])[0])
+    if len(head) < 2:
+        return ""
+    for n in label_names:
+        for part in re.split(r"[/()\[\]]", str(n)):
+            sq = _squash(part)
+            if len(sq) >= 4 and head in sq and sq in full:
+                return n
+    return ""
 
 
 PROMPT = """판매자가 제출한 라벨이 이 상품의 라벨이 맞는지 이름으로 확인해 JSON 하나만 답하세요.

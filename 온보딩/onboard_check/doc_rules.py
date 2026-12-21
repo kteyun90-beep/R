@@ -472,6 +472,16 @@ def chem_pledge_state(details, ours, info=None):
                   + f"의 제조·수입사 '{labels[0]['maker'][:20]}' 확인 → 위험물에 해당하지 않는 것으로 처리")
 
 
+def chem_set_instead(details, ours, info=None, blocked=""):
+    """시험결과서·MSDS가 비위험물인데 동일제품확약서가 없거나 맞지 않을 때, 화학물질첨부확약서 + 라벨(제조·수입사) 세트가 완전하면 그 설명 (수정 155).
+
+    서류 세트는 셋 가운데 하나만 완전하면 된다. 확약서로 대신할 수 없는 경우(blocked에 이유)와 세트가 완전하지 않은 경우는 ''."""
+    if blocked:
+        return ""
+    st, why = chem_pledge_state(details, ours, info)
+    return why if st == "완전" else ""
+
+
 def tg_stated(details):
     """MSDS 15번 화학물질관리법 줄에 유해화학물질 해당이라고 적혔으면 그 원문."""
     for d in of_kind(details, "msds"):

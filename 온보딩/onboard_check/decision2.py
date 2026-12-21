@@ -22,7 +22,7 @@ Q_ML = "medical_claim"
 Q_NOTMD = "not_device_statement"
 Q_SCOPE = "storage_scope_"  # 뒤에 문장 번호가 붙는다
 NAMES = {Q_ML: "의료 효능 표방", Q_NOTMD: "의료기기 아님 소명 문장"}
-SCOPE_KO = {"product": "상품 보관 지시", "process": "원료·제조 설명", "unclear": "모름"}
+SCOPE_KO = {"product": "상품 보관 지시", "process": "원료·제조 설명", "other": "보관 방법 아님", "unclear": "모름"}
 YES, NO = "예", "아니오"
 
 
@@ -94,6 +94,7 @@ def questions(ask_notmd=False, sentences=()):
                               "instructions": f"다음 문장은 무엇에 대한 말인가? 문장: \"{str(s)[:200]}\"",
                               "criteria": {"product": "구매자가 이 상품을 어떻게 보관해야 하는지에 대한 말 (권장 포함)",
                                            "process": "제조사가 원료나 제품을 만들고 관리하는 과정에 대한 설명",
+                                           "other": "보관 방법에 대한 말이 아님 (냉장고에 붙이는 물건처럼 가전·장소 이름으로 쓴 말, 상품 기능·광고 문구)",
                                            "unclear": "어느 쪽인지 알 수 없음"}}
     return q
 

@@ -565,7 +565,7 @@ _kn = pi.build({"name": "수입 핸드크림", "notices": {"용량": "50ml", "�
                 "image_texts": ["HAND CREAM SHEA BUTTER NOURISHING"], "images_total": 1, "images_read": 1, "understand": {"product_type": "핸드크림"}})
 _kp = pi.build({"name": "수입 핸드크림", "notices": {"용량": "상품 상세페이지 참조", "제조국": "상세참조", "사용방법": "컨텐츠 참조"},
                 "image_texts": ["How to use: apply a small amount to clean hands", "Keep out of reach of children and store in a cool place"], "images_total": 1, "images_read": 1, "understand": {"product_type": "핸드크림"}})
-check("25 외국어 상세라도 고시에 한글 정보가 있으면 통과, '상세페이지 참조'만 있으면 반려",
+check("25 영문 상표·제품 이름뿐인 상세는 통과, 외국어 설명만 있으면 반려 (고시 한글과 상관없음: 수정 145)",
       _kn["facts"].get("sdp_quality") == "정상" and _kp["facts"].get("sdp_quality") == "SDP부족", (_kn["facts"].get("sdp_quality"), _kp["facts"].get("sdp_quality")))
 
 # 25-8. 입점취소 문구, 위험물 표시 부정 문맥, 보관 온도·찬 곳
@@ -1646,7 +1646,7 @@ _c104 = d2m.load(_w104({"enabled": True, "project": "p1"}))
 check("104 설정과 주소", _c104 and _c104["model"] == "gemini-decision-2" and d2m.url_of(_c104).endswith("/v1beta1/projects/p1/locations/global/decisions"), _c104)
 _q104 = d2m.questions(True, ["가 문장", "나 문장"])
 check("104 질문 묶음", list(_q104) == ["medical_claim", "not_device_statement", "storage_scope_1", "storage_scope_2"]
-      and _q104["medical_claim"]["type"] == "noul" and set(_q104["storage_scope_1"]["criteria"]) == {"product", "process", "unclear"}
+      and _q104["medical_claim"]["type"] == "noul" and set(_q104["storage_scope_1"]["criteria"]) == {"product", "process", "other", "unclear"}
       and list(d2m.questions()) == ["medical_claim"])
 _b104 = d2m.body_of(_c104, d2m.input_text("상품", "", "고시", "글" * 9000), _q104)
 check("104 글자만 보냄", [x["type"] for x in _b104["input"]] == ["text"] and len(_b104["input"][0]["text"]) <= d2m.MAX_TEXT)
@@ -2037,6 +2037,306 @@ check("140 동물 전용 상품", all(lb.pet_only(n, t) for n, t in (("반려견
 _g140 = lambda t: lb.gift_owner(t, lb.gift_device(t))
 check("140 증정품이 누구 것인지", _g140("반려동물 전용 혈압계 구매 시 강아지용 체온계 증정") == "pet" and _g140("반려동물 전용 혈압계 구매 시 사람용 체온계 증정") == "human"
       and _g140("반려동물 전용 혈압계 구매 시 체온계 증정") == "" and _g140("동물용 체온계 증정") == "pet")
+
+# 142. 페인트: 수성·유성 표시로 품목을 정하고, 표시가 없으면 위험물 검수
+_p142 = lambda n, i=None, at="", t="": lb.paint_item(n, i, at, t)[0]
+check("142 페인트 품목", _p142("가나 아크릴 레더 페인트 black") == "페인트" and _p142("가나 핑거페인트 4색", None, "수성/유성 타입: 수성") == "수성페인트"
+      and _p142("가나 수성 페인트 1L") == "수성페인트" and _p142("가나 유성 페인트 1L") == "유성페인트" and _p142("가나 페인트", "도료", "수성/유성 타입: 수성") == "수성페인트"
+      and _p142("가나 페인트", "유성페인트", "수성/유성 타입: 수성") == "페인트" and _p142("가나 페인트", None, "수성/유성 타입: 유성") == "유성페인트"
+      and _p142("가나 페인트", None, "", "친환경 수성 페인트입니다") == "수성페인트")
+check("142 페인트가 아닌 것은 그대로", _p142("페인트 붓 3종") is None and _p142("페인트 롤러 세트") is None and _p142("바디 페인트 스틱") is None and _p142("페인트 마커 12색") is None
+      and _p142("가나 방향제", "방향제") == "방향제" and _p142("가나 페인트 제거제", "제거제") == "제거제" and _p142("스프레이 페인트로 마감된 유리 구슬") is None and lb.paint_item("가나 페인트 장식 구슬", None, "", "", "유리 구슬")[0] is None
+      and lb.paint_item("가나 레더 페인트", None, "", "", "가죽용 아크릴 페인트")[0] == "페인트" and _p142("유아 미술 가운") is None and lb.paint_item("가나 수성 페인트", "수성페인트")[1] == "")
+
+# 143. 옵션 목록을 어디서 읽었는지, 못 읽었으면 왜인지 남긴다
+_fn143 = _lm138.family_note
+check("143 옵션 목록 출처와 사유", _fn143("상품 파일", [{"itemName": "라일락"}, {"itemName": "장미"}, {"itemName": "바다"}]) == "옵션 목록 3개 (상품 파일): 라일락, 장미, 바다"
+      and "2개 가운데 1개에 이름이 없음" in _fn143("상품 파일", [{"itemName": "라일락"}, {"itemName": ""}]) and "옵션이 들어 있지 않음" in _fn143("상품 파일", [])
+      and _fn143("상품 파일", None, "연결 실패") == "옵션 목록을 읽지 못함 (상품 파일: 연결 실패)" and _fn143("상품 자료", ["가1", "나1", "다1", "라1", "마1", "바1", "사1"]).endswith("외 2개"),
+      _fn143("상품 파일", [{"itemName": "라일락"}, {"itemName": ""}]))
+
+
+class _S143:
+    def __init__(self, data):
+        self.data = data
+
+    def _fetch_product_json(self, fname):
+        if isinstance(self.data, Exception):
+            raise self.data
+        return self.data
+
+
+_L143 = lb.Legacy.__new__(lb.Legacy)
+_L143.index, _L143.s3 = {}, _S143(None)
+_r143 = [_L143.option_family("1", {})]
+_n143 = [_L143._family_notes["1"]]
+_L143.index = {"1": {"file": "a.json"}}
+for _d in (None, RuntimeError("boom"), {"oSellerProduct": {"items": []}},
+           {"oSellerProduct": {"items": [{"vendorItemId": "1", "itemName": "라일락"}, {"vendorItemId": "2", "itemName": "장미"}]}},
+           {"oSellerProduct": {"items": [{"vendorItemId": "9", "itemName": "라일락"}, {"vendorItemId": "2", "itemName": "장미"}]}}):
+    _L143.s3 = _S143(_d)
+    _r143.append(_L143.option_family("1", {}))
+    _n143.append(_L143._family_notes["1"])
+_r143.append(_L143.option_family("1", {"option_names": ["라일락", "장미"], "option_name": "라일락"}))
+_n143.append(_L143._family_notes["1"])
+check("143 옵션 목록을 못 읽은 까닭이 남는다", [r[0] for r in _r143[:4]] == [None] * 4 and "색인에" in _n143[0] and "받지 못했거나" in _n143[1]
+      and _n143[2].startswith("옵션 목록을 읽지 못함 (상품 파일: ") and "옵션이 들어 있지 않음" in _n143[3], _n143[:4])
+check("143 읽은 옵션 목록이 남는다", _r143[4] == (["라일락", "장미"], "라일락") and _n143[4] == "옵션 목록 2개 (상품 파일): 라일락, 장미"
+      and _r143[5][1] == "" and _n143[5].endswith("이 상품 번호가 목록에 없음") and _r143[6] == (["라일락", "장미"], "라일락") and "(상품 자료)" in _n143[6], (_r143[4:], _n143[4:]))
+
+_L143.s3, _L143.extra_dir, _L143.allow_api = _S143(RuntimeError("boom")), os.path.join(tempfile.gettempdir(), "onboard_selftest_143_none"), False
+_e143 = {"details": [dr.clean_detail({"kind": "label", "product_names": ["다라 폼드레싱"]})], "s3": {"attrs": [{"attributeName": "종류", "attributeValue": "습윤"}]}, "name": "가나 폼드레싱 15x20cm"}
+_v143 = _L143.label_match(_e143, "1", False)
+check("143 옵션 목록을 몰라 보류하면 까닭이 사유에 붙는다", _v143[0] is None and "옵션 목록을 읽지 못함 (상품 파일: " in _v143[1], _v143)
+
+# 144. 설명용 속성만 옵션으로 잡혔고 라벨 제품명이 상품명에 그대로 들어 있으면 맞는 라벨
+_a144 = [{"attributeName": "종류", "attributeValue": "습윤"}, {"attributeName": "타입", "attributeValue": "재생"}]
+_o144 = _lm138.my_options("가나폼 보더 플렉스 15x20cm (5매/세트) [대]", _a144)
+_in144 = lambda labels, name="가나폼 보더 플렉스 15x20cm (5매/세트) [대]", o=_o144, a=_a144: _lm138.label_in_name(o, a, labels, name)
+check("144 라벨 제품명이 상품명에 들어 있으면 인정", _o144 == [("type", "습윤"), ("type", "재생")] and _in144(["2차치유폼제창상피복제/가나폼보더플렉스"]) == "2차치유폼제창상피복제/가나폼보더플렉스"
+      and _in144(["가나폼 보더 플렉스"]) and _in144(["드레싱 (가나폼 보더)"]), _o144)
+check("144 다른 제품·흔한 말·확실한 옵션은 전처럼", not _in144(["다라폼보더플렉스"]) and not _in144(["보더 플렉스"]) and not _in144(["가나"]) and not _in144(["2차치유폼제창상피복제"])
+      and not _in144(["가나폼 보더 플렉스 라이트"]) and not _in144(["가나 디퓨저"], "가나 디퓨저, 라일락, 1개", _lm138.my_options("가나 디퓨저, 라일락, 1개", []), [])
+      and not _in144(["가나 디퓨저"], "가나 디퓨저 200ml", [("kind", "라일락")], [{"attributeName": "향", "attributeValue": "라일락"}])
+      and not _in144(["가나 디퓨저"], "가나 디퓨저 200ml", [("type", "스틱형"), ("color", "빨강")], [{"attributeName": "종류", "attributeValue": "스틱형"}]))
+_e144 = {"details": [dr.clean_detail({"kind": "label", "product_names": ["2차치유폼제창상피복제/가나폼보더플렉스"]})], "s3": {"attrs": _a144}, "name": "가나폼 보더 플렉스 15x20cm (5매/세트) [대]"}
+_v144 = _L143.label_match(_e144, "1", False)
+_e144b = dict(_e144, details=[dr.clean_detail({"kind": "label", "product_names": ["다라폼보더플렉스"]})])
+check("144 옵션 목록을 몰라도 맞는 라벨은 보류하지 않는다", _v144[0] is False and "상품명에 그대로" in _v144[1] and _L143.label_match(_e144b, "1", False)[0] is None, _v144)
+
+# 145. 상세가 외국어 설명으로만 되어 있으면 고시에 한글이 있어도 정보부족. 규칙이 못 세는 외국어는 AI에게 묻는다
+_de145 = ["#AbsolutRepair", "77% Weniger Schädigung der Haaroberfläche", "7x Mehr Glanz", "Schwereloses Haargefühl", "Vorher"]
+_zh145 = ["耐脏底部", "内层加厚羊羔绒"]
+_kr145 = {"용량": "50ml", "제조국": "독일", "사용방법": "적당량을 덜어 모발에 펴 바릅니다"}
+check("145 AI에게 물어볼 만한 외국어", lb.foreign_worth_asking(" ".join(_de145)) and lb.foreign_worth_asking(" ".join(_zh145)) and lb.foreign_amount("Schädigung 耐脏") == (10, 2)
+      and lb.foreign_quote_in("内层加厚 羊羔绒", "耐脏底部 内层加厚羊羔绒") and not lb.foreign_quote_in("防水面料", "耐脏底部 内层加厚羊羔绒") and lb.foreign_quote_in("Weniger Schädigung", "77% Weniger Schädigung der")
+      and not lb.foreign_worth_asking("NIKE AIR 2024") and not lb.foreign_worth_asking("탄력 크림 50ml") and not lb.foreign_described(lb.foreign_phrases(_de145 + _zh145)))
+_b145 = lambda texts, notices=_kr145, **u: pi.build({"name": "수입 헤어 트리트먼트", "notices": notices, "image_texts": texts, "images_total": 2, "images_read": 2,
+                                                   "understand": dict({"product_type": "트리트먼트"}, **u)})["facts"].get("sdp_quality")
+check("145 고시에 한글이 있어도 외국어 설명만 있는 상세는 정보부족",
+      _b145(["How to use: apply a small amount to clean hands", "Keep out of reach of children and store in a cool place"]) == "SDP부족"
+      and _b145(_de145, foreign_label=True) == "SDP부족" and _b145(_zh145, foreign_label=True) == "SDP부족")
+check("145 상표·배경 글자·사진뿐인 상세는 전처럼 통과", _b145(["HAND CREAM SHEA BUTTER NOURISHING"]) == "정상" and _b145(_de145) == "정상" and _b145(["NIKE"], foreign_label=True) == "정상"
+      and _b145(["2", "S M L"]) == "정상" and _b145(_de145 + ["모발 손상을 줄여 주고 윤기를 더해 주는 헤어 트리트먼트입니다. 젖은 모발에 바르고 헹궈 주세요"], foreign_label=True) == "정상")
+_fs145, _fv145 = sys.modules.get("engine.collect.s3_fetcher"), sys.modules.get("engine.analyze.vision")
+with tempfile.TemporaryDirectory() as d:
+    _leg = lb.Legacy(os.path.join(HERE, "tests", "fake_engine"), d, allow_api=True)
+    _n145 = [{"noticeCategoryDetailName": k, "content": v} for k, v in _kr145.items()]
+    for _id, _t in (("145a", _de145), ("145b", _de145), ("145c", ["NIKE"]), ("145d", _zh145)):
+        _leg.s3.DATA[_id] = {"product_name": f"수입 헤어 트리트먼트 {_id}", "notices": _n145, "contents": [{"contentDetails": [{"detailType": "IMAGE", "content": f"x/image/{_id}.jpg"}]}]}
+        _leg.vision.DATA[_id] = [{"cdn_path": f"{_id}.jpg", "result": json.dumps({"texts": _t}, ensure_ascii=False)}]
+    _leg.index = _leg.s3.build_viid_index()
+    _asked145 = []
+    _ans145 = {"v": '{"kind": "foreign_label", "quote": "Weniger Schädigung der Haaroberfläche"}'}
+
+    def _ask145(q):
+        _asked145.append(q)
+        return _ans145["v"]
+    _leg.md_ask = _ask145
+    _S145 = {"switch": {"sdp_quality": {"nodes": ["ALL_SDP_CHECK"]}}, "checks": {}, "exceptions": {}}
+    _pa = _leg.product({"viid": "145a"}, _S145)
+    _n_a = len([q for q in _asked145 if "상세 글자" in q])
+    _ans145["v"] = '{"kind": "brand_only", "quote": ""}'
+    _pb = _leg.product({"viid": "145b"}, _S145)
+    _pc = _leg.product({"viid": "145c"}, _S145)
+    _n_c = len([q for q in _asked145 if "상세 글자" in q])
+    _ans145["v"] = '{"kind": "foreign_label", "quote": "内层加厚羊羔绒"}'
+    _pd = _leg.product({"viid": "145d"}, _S145)
+    for _id in ("145a", "145b", "145c", "145d"):
+        _leg.s3.DATA.pop(_id, None)
+        _leg.vision.DATA.pop(_id, None)
+check("145 독일어·짧은 한자 상세: AI가 외국어 설명이라고 하면 고시에 한글이 있어도 정보부족", _pa["facts"].get("sdp_quality") == "SDP부족" and _n_a == 1
+      and "AI 판단" in _pa["legacy"].get("sdp_note", "") and _pd["facts"].get("sdp_quality") == "SDP부족", (_pa["facts"].get("sdp_quality"), _pa["legacy"].get("sdp_note"), _n_a, _pd["facts"].get("sdp_quality"), _pd["legacy"].get("sdp_note"), _pd.get("unknown", {}).get("sdp_quality")))
+check("145 AI가 상표·배경 글자라고 하면 통과, 짧은 상표뿐이면 묻지 않음", _pb["facts"].get("sdp_quality") == "정상" and "상표·배경" in _pb["legacy"].get("sdp_note", "")
+      and _pc["facts"].get("sdp_quality") == "정상" and _n_c == _n_a + 1, (_pb["facts"].get("sdp_quality"), _pb["legacy"].get("sdp_note"), _pc["facts"].get("sdp_quality"), _n_c))
+
+# 146. 의료기기 구성품이 여러 개인 세트는 구성품마다 라벨이 있어야 한다 (2개면 2개, 3개면 3개. 의약외품은 세지 않음)
+_n146 = "미드미 혈당측정기+시험지100매+ 침100개+솜100매"
+_i146 = ["제품상세정보 제조품목허가번호 | 체외제허10-94호 품목명 | 개인용혈당측정기 혈당측정검사지 보관온도 2~30 이 제품은 의료기기이며",
+         "바른케어 채혈침 30G [제품명] 일회용수동랜싯 [품목허가번호] 수인 14-2455호 [수입허가번호] 제 1401호 케어센스 채혈침 30G [제조인증번호] 제인 15-4094호 본품은 일회용 멸균 의료기기",
+         "알코올솜 의약외품 분류번호 46000 바른케어 스왑"]
+_c146 = lambda labs, name=_n146, imgs=_i146: lb.md_label_count(name, imgs, labs)
+check("146 상품명에서 의료기기 구성품을 센다 (의약외품·들어 있지 않은 것은 뺌)",
+      [x for x, _ in lb.md_label_parts(_n146)] == ["혈당측정기", "혈당시험지", "랜싯·채혈침"]
+      and [x for x, _ in lb.md_label_parts("미드미 혈당 측정기 체크기 시험지 100매 + 채혈침")] == ["혈당측정기", "혈당시험지", "랜싯·채혈침"]
+      and [x for x, _ in lb.md_label_parts("케어센스 혈당측정기 전용 시험지 50매")] == ["혈당시험지"]
+      and lb.md_label_parts("침대 프레임 1200") == [] and lb.md_label_parts("알콜솜 100매 소독솜") == []
+      and _c146([], "혈당측정기 단품") is None and _c146([], "혈당시험지 50매 2박스") is None)
+_r146 = _c146([])
+check("146 같은 구성품이 두 제품(허가번호 2개)이면 라벨도 2개", _r146["need"] == 4 and _r146["have"] == 0
+      and _r146["missing"] == ["혈당측정기", "혈당시험지", "랜싯·채혈침"] and _r146["rows"][2][3] == ["수인14-2455", "제인15-4094"], _r146)
+_r146 = _c146(["CareSens Lancets 제인15-4094호 의료기기"])
+check("146 구성품 하나의 라벨로 다른 구성품까지 인정하지 않는다", _r146["have"] == 1 and _r146["missing"] == ["혈당측정기", "혈당시험지", "랜싯·채혈침"]
+      and "랜싯·채혈침 1/2" in lb.md_label_count_note(_r146), _r146)
+check("146 구성품 수만큼 라벨이 있으면 통과 (어느 구성품 것인지 못 맞춘 라벨은 모자란 자리에 채움)",
+      _c146(["케어센스 란셋 제인 15-4094", "바른케어 랜싯 수인14-2455호", "미드미 혈당측정기 체외제허 10-94호", "미드미 혈당측정검사지"])["missing"] == []
+      and _c146(["라벨1", "라벨2", "라벨3", "라벨4"])["missing"] == [] and _c146(["라벨1", "라벨2", "라벨3"])["missing"] == ["랜싯·채혈침"])
+_lp146 = lambda n: [x for x, _ in lb.md_label_parts(n)]
+check("146 콜레스테롤·당화혈색소·케톤·혈액응고 세트도 구성품마다 센다",
+      _lp146("콜레스테롤 측정기 + 콜레스테롤 검사지 25매 + 채혈침") == ["콜레스테롤 측정기", "콜레스테롤 검사지", "랜싯·채혈침"]
+      and _lp146("혈당측정기+혈당시험지50매+케톤시험지10매") == ["케톤 검사지", "혈당측정기", "혈당시험지"]
+      and _lp146("당화혈색소측정기 세트 당화혈색소 검사지 10T") == ["당화혈색소 측정기", "당화혈색소 검사지"]
+      and _lp146("혈액응고 측정기+검사지") == ["혈액응고 측정기", "혈액응고 검사지"]
+      and _lp146("혈당 케톤 겸용 측정기 + 혈당시험지 + 케톤스트립") == ["케톤 검사지", "혈당측정기", "혈당시험지"]
+      and _lp146("콜레스테롤 측정기 전용 검사지") == ["콜레스테롤 검사지"] and _lp146("케톤 다이어트 식단 도시락") == []
+      and _c146([], "콜레스테롤 검사지 25매") is None and _c146([], "혈액응고 측정기+검사지", [])["need"] == 2)
+check("146 보완 파일에 목록과 예외", "혈당측정기" in lb.load_md_label_parts() and "알콜솜" not in json.dumps(lb.load_md_label_parts(), ensure_ascii=False)
+      and "EXC_MD_LABEL_COUNT" in open(os.path.join(HERE, "rules", "legacy_patch.json"), encoding="utf-8").read())
+with tempfile.TemporaryDirectory() as d:
+    _leg = lb.Legacy(os.path.join(HERE, "tests", "fake_engine"), d, allow_api=False)
+    _mk146 = lambda kind: [{"cdn_path": f"146_{i}.jpg", "result": json.dumps(dict({"texts": [t]}, **({"medical_mark": True, "md_label": kind} if "의료기기" in t and "의약외품" not in t else {})), ensure_ascii=False)}
+                           for i, t in enumerate(_i146)]
+    _real146 = _mk146("text") + [{"cdn_path": f"146_r{i}.jpg", "result": json.dumps({"texts": [t], "medical_mark": True, "md_label": "real"}, ensure_ascii=False)}
+                                 for i, t in enumerate(["혈당측정기 의료기기 체외제허10-94호", "혈당측정검사지 체외진단의료기기", "바른케어 랜싯 의료기기 수인 14-2455호", "CareSens Lancets 의료기기 제인 15-4094호"])]
+    for _id, _v in (("146a", _mk146("text")), ("146b", _real146), ("146c", _real146[:-1]), ("146d", _mk146("unclear"))):
+        _leg.s3.DATA[_id] = {"product_name": _n146, "notices": [{"noticeCategoryDetailName": "품명 및 모델명", "content": "상품 상세페이지 참조"}],
+                             "contents": [{"contentDetails": [{"detailType": "IMAGE", "content": f"x/image/{_id}_{i}.jpg"} for i in range(len(_v))]}]}
+        _leg.vision.DATA[_id] = [dict(x, cdn_path=f"{_id}_{i}.jpg") for i, x in enumerate(_v)]
+    _leg.index = _leg.s3.build_viid_index()
+    _S146 = {"switch": {}, "checks": {}, "exceptions": {"EXC_MD_LABEL_COUNT": {}}}
+    _q146 = {k: _leg.product({"viid": "146" + k}, _S146) for k in "abcd"}
+    for _id in ("146a", "146b", "146c", "146d"):
+        _leg.s3.DATA.pop(_id, None)
+        _leg.vision.DATA.pop(_id, None)
+_f146 = {k: (v["facts"].get("EXC_MD_LABEL_COUNT"), v.get("legacy", {}).get("md_labels", ""), v.get("unknown", {}).get("EXC_MD_LABEL_COUNT", "")) for k, v in _q146.items()}
+check("146 글자 표로만 적힌 세트는 반려, 어느 구성품 라벨이 없는지 적는다", _f146["a"][0] is True and "4개가 필요한데 0개만" in _f146["a"][1] and "혈당시험지" in _f146["a"][1], _f146["a"])
+check("146 실물 라벨 사진이 구성품 수만큼 있으면 통과, 하나 모자라면 반려", _f146["b"][0] is False and "랜싯·채혈침 2/2" in _f146["b"][1]
+      and _f146["c"][0] is True and "라벨이 없는 구성품: 랜싯·채혈침" in _f146["c"][1], (_f146["b"], _f146["c"]))
+check("146 실물 사진인지 구분하지 못하면 반려하지 않고 사람 확인", _f146["d"][0] is None and "확인하지 못함" in _f146["d"][2], _f146["d"])
+
+# 147. '냉장고에 착!', '냉장고 옆면에 부착'의 냉장고는 붙이는 곳이지 보관 온도가 아니다 (자석 수납홀더가 냉장 보관으로 잡히던 것)
+_nl147 = lb.nonfood_storage_line
+check("147 붙이는 곳으로 쓴 '냉장고'는 냉장 보관이 아니다",
+      _nl147("자석 수납함으로 냉장고에 착!! 보관 걱정 끝 물로도, 주방세제로도 깨끗하게") is None and _nl147("냉장고 옆면에 부착해 키친타올을 보관하세요") is None
+      and _nl147("냉장고 문에 붙여 메모를 보관") is None and _nl147("강력 자석이라 냉장고에 보관함을 붙일 수 있어요") is None
+      and lb.nonfood_storage(["자석 수납함으로 냉장고에 착!! 보관 걱정 끝", "실온 보관"])[0] == "APPROVE")
+check("147 냉장고에 넣어 보관하라는 문장은 그대로 등록불가",
+      all(_nl147(x)[0] == "DROP" for x in ("냉장고에 보관하세요", "냉장고에 넣어 보관하세요", "개봉 전 냉장고 보관 필수", "냉장 보관", "자석 홀더, 내용물은 냉장 보관")))
+
+# 148. 냉장·냉동 문장이 보관 방법이 아닌 말(냉장고에 붙이는 물건 등)이면 AI 답 'other'로 보관방법 판단에서 뺀다
+_c148 = lb.scope_candidates(["자석 수납함으로 냉장고에 착!! 보관 걱정 끝", "개봉 후 냉장 보관하세요"])
+_L101.reply = '{"answers": [{"n": 1, "label": "other"}, {"n": 2, "label": "product"}]}'
+_l148 = _L101()
+_d148 = lb.Legacy.storage_scope_ai(_l148, _c148, "자석 수납홀더")
+check("148 AI가 보관 방법이 아니라고 한 문장만 뺀다", _d148 == [_c148[0]] and _l148.scope_last == {_c148[0]: "other", _c148[1]: "product"}
+      and "other" in lb.SCOPE_AI_PROMPT and "냉장고" in lb.SCOPE_AI_PROMPT, (_d148, _l148.scope_last))
+
+# 149. 품목표 26.12.11 기준: 과학시험교구 등록불가, 불꽃색변환제·나프탈렌 TG, 황·질산염 외 비료 승인, 수처리제는 살균소독제만 등록불가
+_k149 = lambda t: (lambda r: (r["kind"], r["tg"]))(lb.dgtg_lookup(t, t, t))
+check("149 품목표 새 기준", _k149("과학시험교구") == ("DROP", False) and _k149("과학실험 키트 시약") == ("DG", False)
+      and _k149("불꽃색 변환제") == ("DG", True) and _k149("오로라가루 불멍") == ("DG", True) and _k149("매직 파우더") == ("DG", True)
+      and _k149("나프탈렌 좀약") == ("DG", True) and _k149("복합비료 20kg") == ("APPROVE", False) and _k149("유황비료")[0] == "DROP"
+      and _k149("질산칼슘 비료")[0] == "DROP" and _k149("살충제 겸용 비료")[0] == "DG"
+      and _k149("수처리제 살균소독제")[0] == "DROP" and _k149("수영장 수처리제 pH 조절")[0] == "DG" and _k149("황산구리 수처리")[0] == "DROP",
+      [_k149(t) for t in ("과학시험교구", "불꽃색 변환제", "나프탈렌 좀약", "복합비료 20kg", "수처리제 살균소독제", "수영장 수처리제 pH 조절")])
+_s149 = lambda t: [(x[1], x[2]) for x in lb.naphthalene_stated([("x", t)])]
+check("149 나프탈렌 함량을 글에서 읽는다 (다른 것의 %는 읽지 않음)", _s149("나프탈렌 99%") == [("99%", True)] and _s149("나프탈렌(91-20-3) 20~24%") == [("20~24%", False)]
+      and _s149("나프탈렌 25% 미만") == [("25% 미만", False)] and _s149("99.9% 나프탈렌") == [("99.9%", True)] and _s149("나프탈렌 함량: 99.5% 이상")[0][1] is True
+      and _s149("나프탈렌 무첨가 100% 천연") == [] and _s149("나프탈렌 대신 100% 편백") == [] and _s149("파라디클로로벤젠 99%, 나프탈렌 없음") == [])
+_w149 = json.load(open(os.path.join(HERE, "rules", "legacy_patch.json"), encoding="utf-8"))["checks"]["HPG_ROOT"]["triggers"][1]["when"]["text_any"]["words"]
+_h149 = lambda n: any(w.lower() in n.lower() for w in _w149)
+check("149 자동팽창식 구조제품(CO2 카트리지·봄베)은 고압가스 확인 대상", _h149("자동팽창식 구명조끼 성인용") and _h149("구명조끼 교체용 CO2 카트리지 33g") and _h149("CO2 봄베 리필")
+      and not _h149("자동팽창 캠핑 매트") and not _h149("봄베이 원목 서랍장") and not _h149("프린터 잉크 카트리지"))
+with tempfile.TemporaryDirectory() as d:
+    _leg = lb.Legacy(os.path.join(HERE, "tests", "fake_engine"), d, allow_api=False)
+    _t149 = {"149a": ("나프탈렌 좀약 옷장 방충제", "성분 나프탈렌 99%"), "149b": ("나프탈렌 좀약 옷장 방충제", "성분 나프탈렌 10%"),
+             "149c": ("나프탈렌 좀약 옷장 방충제", "옷장에 넣어 두세요"), "149d": ("유성페인트 1L", "나프탈렌 0.1% 미만")}
+    for _id, (_n, _t) in _t149.items():
+        _leg.s3.DATA[_id] = {"product_name": _n, "notices": [{"noticeCategoryDetailName": "품명 및 모델명", "content": "상품 상세페이지 참조"}],
+                             "contents": [{"contentDetails": [{"detailType": "IMAGE", "content": f"x/image/{_id}_0.jpg"}]}]}
+        _leg.vision.DATA[_id] = [{"cdn_path": f"{_id}_0.jpg", "result": json.dumps({"texts": [_t]}, ensure_ascii=False)}]
+    _leg.index = _leg.s3.build_viid_index()
+    _q149 = {k[-1]: _leg.product({"viid": k}, {"switch": {"cas_tg_result": {}}, "checks": {}, "exceptions": {}}) for k in _t149}
+    for _id in _t149:
+        _leg.s3.DATA.pop(_id, None)
+        _leg.vision.DATA.pop(_id, None)
+_f149 = {k: v["facts"].get("cas_tg_result") for k, v in _q149.items()}
+check("149 상세·서류에 적힌 나프탈렌 함량으로 판단 (25% 이상 유해, 미만 비해당, 안 적혔으면 MSDS 요청, 다른 TG 품목은 MSDS 필요)",
+      _f149 == {"a": "유해1%이상", "b": "비해당", "c": "MSDS없음", "d": "MSDS없음"} and "나프탈렌 함량 확인" in json.dumps(_q149["a"].get("legacy", {}), ensure_ascii=False), _f149)
+
+# 150. 락스·베이킹소다·구연산이 세정제 이름과 같이 있으면: 단일 품목 근거가 있으면 승인, 없으면 서류로 검수
+_k150 = lambda item, text="": lb.dgtg_lookup(item, item, text)
+check("150 단일 품목인지 알면 승인, 모르면 DG 검수", _k150("유한락스 레귤러 3.5L")["kind"] == "APPROVE"
+      and _k150("락스 세정제 3L")["kind"] == "DG" and "단일 품목인지 확인하지 못함" in _k150("락스 세정제 3L")["why"]
+      and _k150("락스 세정제 3L", "락스 원액 차아염소산나트륨")["kind"] == "APPROVE" and "단일 품목 근거" in _k150("락스 세정제 3L", "락스 원액")["why"]
+      and _k150("구연산 세정제 1kg", "구연산 100%")["kind"] == "APPROVE" and _k150("베이킹소다 세정제", "100% 베이킹소다")["kind"] == "APPROVE"
+      and _k150("욕실 세정제 락스 스프레이", "락스 원액에 계면활성제 첨가")["kind"] == "DG" and _k150("구연산 세정제 1kg", "천연 100% 유래")["kind"] == "DG"
+      and _k150("락스 세정제 3L", "락스 원액에 효소를 넣은 세정제")["kind"] == "DG" and _k150("락스 세정제", "락스 원액 + 단백질 분해 효소")["kind"] == "DG"
+      and _k150("쥐덫 끈끈이")["kind"] == "DG", [_k150("락스 세정제 3L"), _k150("락스 세정제 3L", "락스 원액")])
+
+# 151. 단일 품목인지는 AI에게 먼저 묻고, 못 물으면 단어 규칙으로 정한다
+_j151 = lambda lab, q="": (lambda w: {"label": lab, "quote": q})
+_k151 = lambda text, judge: lb.dgtg_lookup("락스 세정제 3L", "락스 세정제 3L", text, single_judge=judge)
+check("151 AI 답에 따라 승인·서류 요청", _k151("락스 원액", _j151("single", "락스 원액"))["kind"] == "APPROVE" and "AI가 단일 품목으로 확인" in _k151("", _j151("single"))["why"]
+      and _k151("락스 원액", _j151("mixed", "효소 배합"))["kind"] == "DG" and "혼합 제품" in _k151("락스 원액", _j151("mixed"))["why"]
+      and _k151("락스 원액", _j151("unclear"))["kind"] == "DG" and _k151("락스 원액", lambda w: None)["kind"] == "APPROVE"
+      and _k151("", lambda w: None)["kind"] == "DG" and lb.dgtg_lookup("쥐덫 끈끈이", "쥐덫 끈끈이", "", single_judge=_j151("single"))["kind"] == "DG")
+_l151 = _L101()
+_L101.reply, _n151 = '{"label": "mixed", "quote": "효소"}', _L101.asked
+_a151 = [lb.Legacy.single_item_ai(_l151, "락스 세정제", "락스", "락스 원액에 효소를 넣은") for _ in range(2)]
+_L101.reply = '{"label": "single", "quote": "원문에 없는 말"}'
+_b151 = lb.Legacy.single_item_ai(_l151, "락스 세정제 B", "락스", "깨끗한 세정")
+_L101.reply = "모르겠음"
+check("151 AI 질문: 같은 상품은 한 번만 묻고, 근거가 원문에 없는 single은 믿지 않으며, 답이 이상하면 None", _a151[0] == _a151[1] == {"label": "mixed", "quote": "효소"}
+      and _L101.asked == _n151 + 2 and _b151["label"] == "unclear" and lb.Legacy.single_item_ai(_l151, "락스 세정제 C", "락스", "x") is None, (_a151, _b151))
+
+# 152. '자가검사번호'(생활화학제품 신고번호)는 의료기기 자가검사가 아니다
+check("152 자가검사번호는 의료기기 품목 후보가 아니다", lb.md_item_hits("유한락스 거품세정제 600ml", "세정제 자가검사번호 : F-A01B-H002005-A15 자가검사 번호 E-A01B") == []
+      and lb.md_item_hits("코로나 자가검사키트 2개입", "자가검사번호 없음") != [] and lb.md_item_hits("임신 자가검사", "") != [])
+
+# 153. 석고·종이방향제: 향료(오일)가 같이 들어 있거나 이미 향이 입혀져 있는지 AI에게 먼저 묻고, 못 물으면 단어로 정한다
+_j153 = lambda lab, q="": (lambda w: {"label": lab, "quote": q})
+_k153 = lambda item, name, text="", judge=None: lb.dgtg_lookup(item, name, text, scent_judge=judge)
+_t153 = "플라워 석고 방향제 오일을 몇방울 떨궈주면 *오일은 제품 구성에 포함되지 않습니다. 디퓨저입니다."
+check("153 AI 답에 따라 승인·서류 요청", _k153("석고방향제", "석고꽃 오너먼트", _t153, _j153("none", "오일은 제품 구성에 포함되지"))["kind"] == "APPROVE"
+      and _k153("디퓨저", "석고꽃 오너먼트", _t153, _j153("none"))["kind"] == "APPROVE" and "들어 있지 않다고 확인" in _k153("디퓨저", "석고꽃 오너먼트", _t153, _j153("none"))["why"]
+      and _k153("석고방향제", "석고방향제", "", _j153("included", "오일 10ml"))["kind"] == "DG" and "구성에 들어 있음" in _k153("석고방향제", "석고방향제", "", _j153("included"))["why"]
+      and _k153("석고방향제", "석고방향제 블랙체리향", "", _j153("scented"))["kind"] == "DG" and _k153("석고방향제", "석고방향제", "", _j153("unclear"))["kind"] == "DG"
+      and _k153("디퓨저", "리드 디퓨저 200ml", "석고방향제 증정", _j153("other"))["kind"] == "DG" and "품목표 'DG 검수'" in _k153("디퓨저", "리드 디퓨저 200ml", "석고방향제 증정", _j153("other"))["why"])
+check("153 AI에게 못 물으면 단어 규칙", _k153("석고방향제", "석고방향제 (오일 미포함)", "", lambda w: None)["kind"] == "APPROVE" and _k153("디퓨저", "석고꽃 오너먼트", _t153, lambda w: None)["kind"] == "DG"
+      and _k153("석고방향제", "석고방향제 + 프래그런스 오일 10ml 세트")["kind"] == "DG" and _k153("석고방향제", "향이 스며든 석고방향제")["kind"] == "DG"
+      and _k153("석고방향제", "석고방향제 발향 오일 함께 드려요")["kind"] == "DG" and _k153("석고방향제", "석고방향제 2개")["kind"] == "APPROVE")
+_l153 = _L101()
+_L101.reply, _n153 = '{"label": "none", "quote": "오일은 제품 구성에 포함되지 않습니다"}', _L101.asked
+_a153 = [lb.Legacy.scent_item_ai(_l153, "석고꽃 오너먼트", "석고 방향제", _t153) for _ in range(2)]
+_L101.reply = '{"label": "none", "quote": "원문에 없는 말"}'
+check("153 AI 질문: 같은 상품은 한 번만, 근거가 원문에 없는 '향료 없음'은 믿지 않는다", _a153[0] == _a153[1] and _a153[0]["label"] == "none" and _L101.asked == _n153 + 1
+      and lb.Legacy.scent_item_ai(_l153, "석고방향제 B", "석고방향제", "예쁜 석고")["label"] == "unclear", _a153)
+
+# 154. 라벨 대조: "4개+케이스"처럼 수량에 딸린 물건만 붙은 값은 옵션이 아니다 (향·맛 이름이 있으면 그대로 옵션)
+from onboard_check import label_match as _lm154  # noqa: E402
+_n154 = "슬림 이갈이 방지 마우스가드 수면용"
+check("154 수량+케이스는 옵션에서 뺌", all(_lm154.qty_only(x) for x in ("2개", "4개+케이스", "4개 + 케이스 1개", "2개 (파우치 증정)", "4개+휴대용 케이스"))
+      and not any(_lm154.qty_only(x) for x in ("케이스", "라벤더+케이스", "4개+리필", "블랙 케이스", "민트 2개+케이스", ""))
+      and _lm154.my_options(_n154 + ", 4개+케이스", [], "") == [] and _lm154.my_options(_n154, [], "4개+케이스") == []
+      and _lm154.my_options(_n154 + ", 라벤더+케이스", [], "") == [("type", "라벤더+케이스")]
+      and _lm154.my_options(_n154, [{"attributeName": "향", "attributeValue": "4개+케이스"}], "") == [])
+
+# 155. 시험결과서·MSDS가 비위험물인데 동일제품확약서가 없을 때: 화학물질첨부확약서 + 라벨(제조·수입사) 세트가 완전하면 통과
+_M155 = {"kind": "msds", "msds15_dg": "not_applicable", "msds15_dg_text": "해당없음"}
+_T155 = {"kind": "dg_test", "test_result": "non_dangerous"}
+_L155 = {"kind": "label", "maker": "가나화학"}
+_C155 = lambda i: {"kind": "chem_pledge", "seal": "stamp", "ids": [i], "maker": "가나화학", "pages_complete": "yes"}
+_c155 = {"155a": ("실내 탈취제 500ml", [_M155, "C", _L155]), "155b": ("실내 탈취제 500ml", [_M155, _L155]), "155c": ("실내 탈취제 500ml", [_T155, "C", _L155]),
+         "155d": ("유성페인트 1L", [_T155, "C", _L155]), "155e": ("착화제 500g", [_M155, "C", _L155]), "155f": ("실내 탈취제 500ml", [_M155, "C", {"kind": "label"}])}
+with tempfile.TemporaryDirectory() as d:
+    _leg = lb.Legacy(os.path.join(HERE, "tests", "fake_engine"), d, allow_api=False)
+    _leg.doc_parse = {}
+    for _id, (_n, _ds) in _c155.items():
+        _leg.s3.DATA[_id] = {"product_name": _n, "notices": [{"noticeCategoryDetailName": "품명 및 모델명", "content": _n}], "contents": []}
+        _leg.vision.DATA[_id] = []
+        _docs = [{"path": f"{_id}_{_k}.pdf", "parse": {"detail": _C155(_id) if _x == "C" else _x}} for _k, _x in enumerate(_ds)]
+        _leg.doc_parse[_id] = {"viid": _id, "docs": _docs, "count": len(_docs)}
+    _leg.index = _leg.s3.build_viid_index()
+    _q155 = {k[-1]: _leg.product({"viid": k}, {"switch": {"hazard_test_result": {}, "msds_section15": {}}, "checks": {}, "exceptions": {}}) for k in _c155}
+    for _id in _c155:
+        _leg.s3.DATA.pop(_id, None)
+        _leg.vision.DATA.pop(_id, None)
+_f155 = {k: (v["facts"].get("hazard_test_result") if k in "cd" else v["facts"].get("msds_section15")) for k, v in _q155.items()}
+check("155 동일제품확약서가 없어도 화학물질첨부확약서 세트가 완전하면 통과 (TG 품목·착화제·제조사 없는 라벨·확약서 없음은 요청)",
+      _f155 == {"a": "비위험물", "b": "동일확약서요청", "c": "비위험물", "d": "동일확약서요청", "e": "동일확약서요청", "f": "동일확약서요청"}
+      and "위험물에 해당하지 않는 것으로 처리" in dr.chem_set_instead([dr.clean_detail(_C155("1")), dr.clean_detail(_L155)], ["1"])
+      and dr.chem_set_instead([dr.clean_detail(_C155("1")), dr.clean_detail(_L155)], ["1"], None, "유해물질(TG) 지정 품목") == "", _f155)
 
 print()
 print(f"{'실패 ' + str(len(fails)) + '건: ' + ', '.join(fails) if fails else '전부 통과'}")
