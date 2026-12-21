@@ -2475,6 +2475,46 @@ _c165 = lambda t: lb.candle_item(None, t, "")[0]
 check("165 몰드·심지가 든 캔들 키트도 양초", _c165("캔들 만들기 키트(몰드·심지 포함)") == "양초" and _c165("캔들 DIY 키트 심지 몰드 왁스") == "양초"
       and _c165("실리콘 캔들 몰드") == "" and _c165("캔들 심지 100개") == "" and _c165("LED 캔들 만들기 키트") == "" and _c165("캔들 홀더 만들기 키트") == "")
 
+# 166. 기존 엔진처럼 분류가 상품 이해를 자기 캐시에서 먼저 꺼내도, 바로잡은 품목(초·마카·페인트)이 분류까지 전달된다
+_t166 = {"166a": ("케이크 반지 초 포함", "케이크용 생일초"), "166b": ("키친마카 펜 세트", "주방용 마커"), "166c": ("실리콘 주걱", "주방 도구")}
+with tempfile.TemporaryDirectory() as d:
+    _leg = lb.Legacy(os.path.join(HERE, "tests", "fake_engine"), d, allow_api=True)
+    _ou166, _oc166 = _leg.classify.understand_product, _leg.classify.classify_product
+    _cache166 = _leg.classify._understand_cache
+
+    def _orig166(name, text):  # 기존 엔진처럼 AI 원래 답을 자기 캐시에 넣는다
+        u = {"dg_tg_match": None, "is_food": False, "contains_hazardous": False, "product_type": _t166[name[:4]][1]}
+        _cache166[name] = u
+        return u
+
+    def _cls166(name, s3, vision, cfg, md):  # 기존 엔진처럼 캐시를 먼저 본다
+        u = _cache166.get(name) or _leg.classify.understand_product(name, name)
+        cats = [("_understand", name)]
+        if u.get("dg_tg_match"):
+            cats.append(("DG/TG", "dg_match:" + u["dg_tg_match"]))
+        elif u.get("contains_hazardous") is False:
+            cats.append(("_dg_no_hazard", "위험물 없음"))
+        return cats
+
+    _leg.classify.understand_product = _leg.ucache.wrap(_orig166)
+    _leg.classify.classify_product = _cls166
+    try:
+        for _id, (_n, _p) in _t166.items():
+            _leg.s3.DATA[_id] = {"product_name": _id + " " + _n, "notices": [{"noticeCategoryDetailName": "구성품", "content": "본체"}], "contents": []}
+            _leg.vision.DATA[_id] = []
+        _leg.index = _leg.s3.build_viid_index()
+        _q166 = {k[-1]: _leg.product({"viid": k}, {"switch": {}, "checks": {}, "exceptions": {}}) for k in _t166}
+        _w166 = _cls166("166a 케이크 반지 초 포함", None, None, None, None)  # 캐시에 바로잡은 상품 이해가 들어갔는지
+    finally:
+        _leg.classify.understand_product, _leg.classify.classify_product = _ou166, _oc166
+        _cache166.clear()
+        for _id in _t166:
+            _leg.s3.DATA.pop(_id, None)
+            _leg.vision.DATA.pop(_id, None)
+_g166 = {k: v["facts"].get("gate_DG") for k, v in _q166.items()}
+check("166 캐시를 먼저 보는 분류에도 바로잡은 품목이 전달됨 (초·마카는 위험물 검수, 도구는 그대로)",
+      _g166 == {"a": True, "b": True, "c": False} and ("DG/TG", "dg_match:양초") in _w166 and "candle_note" in _q166["a"].get("legacy", {}), (_g166, _w166))
+
 print()
 print(f"{'실패 ' + str(len(fails)) + '건: ' + ', '.join(fails) if fails else '전부 통과'}")
 sys.exit(1 if fails else 0)

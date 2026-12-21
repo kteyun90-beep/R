@@ -3639,7 +3639,9 @@ class Legacy:
         for x in parsed:
             if x.get("product_summary"):
                 combined += " " + str(x["product_summary"])
+        _uc_before = set(self.classify._understand_cache)
         understanding = self.classify.understand_product(name, combined) or {}
+        _u_orig_item = understanding.get("dg_tg_match")
         # 페인트는 수성·유성 표시로 품목을 정한다. 표시가 없으면 위험물 검수로 보낸다 (수정 142)
         _attrs = " ".join(f"{a.get('attributeName') or ''}: {a.get('attributeValue') or ''}" for a in s3_data.get("attrs") or [] if isinstance(a, dict))
         _paint, _paint_why = paint_item(name, understanding.get("dg_tg_match"), f"{_attrs} {s3_data.get('_attrs_text') or ''}", f"{notices} {vision_text}", understanding.get("product_type"))
@@ -3657,10 +3659,23 @@ class Legacy:
             understanding = dict(understanding, dg_tg_match="양초", contains_hazardous=True)
             out.setdefault("legacy", {})["candle_note"] = f"{_cw}인데 위험물 품목명이 비어 있어 '양초'로 봄 → DG 검수"
         self.ucache.forced = understanding
+        # 기존 엔진의 분류는 상품 이해를 자기 캐시(_understand_cache)에서 먼저 꺼낸다. 위에서 AI를 부를 때 원래 답이 그 캐시에 들어가므로,
+        # 바로잡은 상품 이해(페인트·마카·초)를 캐시에도 넣어야 분류까지 전달된다 (수정 166: 랩탑에서 확인한 원인)
+        if understanding:
+            for _k in (set(self.classify._understand_cache) - _uc_before) | {viid, str(s3_data.get("viid", "")), name}:
+                if _k:
+                    self.classify._understand_cache[_k] = understanding
         try:
             categories = self.classify.classify_product(name, s3_data, vision_data, self.smart_cfg, self.md_items)
         finally:
             self.ucache.forced = None
+        # 그래도 분류에 바로잡은 품목이 빠졌으면(기존 엔진이 다른 길로 상품 이해를 읽은 경우) 분류를 직접 맞춘다
+        _u_item = understanding.get("dg_tg_match") if understanding else None
+        if _u_item and _u_item != _u_orig_item and not any(c[0] in ("DG/TG", "DG/TG_DROP", "_dg_approve") for c in categories):
+            _dropped = [c for c in categories if c[0] == "_dg_no_hazard"]
+            categories = [c for c in categories if c[0] != "_dg_no_hazard"] + [("DG/TG", f"dg_match:{_u_item}")]
+            out.setdefault("legacy", {})["dg_fix_note"] = (f"바로잡은 품목 '{_u_item}'이 기존 엔진 분류에 빠져 있어 위험물 분류를 직접 넣음"
+                                                          + (" ('위험물 없음' 분류는 지움)" if _dropped else ""))
         if self.ucache.last_failed:
             # 원인을 결과표에서 바로 보이게: 호출 오류가 기록됐으면 그 말을, 없으면 응답을 읽지 못한 것
             why = sorted({f for f in fails[mark:] if f.startswith("LLM")})
