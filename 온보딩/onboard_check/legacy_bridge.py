@@ -145,6 +145,7 @@ def label_hazard_text(details, docs):
     return " / ".join(x for x in out if x)
 SANCTIONED = list(wl.words("sanctioned"))  # 단어 목록은 rules/word_lists.json
 ORIGIN_RE = re.compile(r"(원산지|제조국)\s*[:：]?\s*([^\n,;]{1,20})")
+ORIGIN_HINT_RE = re.compile(r"원산지|제조국|생산국|made\s*in|country\s*of\s*origin", re.I)
 # 상품명의 'OO산'. '북한산'은 산 이름이기도 해서(북한산 등산 양말) 상품명만으로는 정하지 않는다
 SANCTION_NAME_RE = re.compile(r"(?<![가-힣])(" + "|".join(re.escape(w) for w in SANCTIONED if re.search(r"[가-힣]", w) and w != "북한") + r")\s*산(?![가-힣])")
 # 원재료 줄의 'OO산' 원산지: '석류착즙액 40%(튀르키예산, 석류 100%)', '석류농축액(이란산)'.
@@ -296,7 +297,12 @@ SINGLE_FOCUS_WORDS = ("원액", "100%", "100 %", "단일", "성분", "원료", "
 SCENT_FOCUS_WORDS = ("향", "오일", "에센셜", "프래그런스", "디퓨저", "포함", "구성", "별도", "무향")
 
 
-def ai_focus(text, words, limit, pad=80):
+# AI 질문에 보내는 글의 한도 (수정 170). 상세페이지는 이미지마다 나눠 읽으므로 합쳐도 대개 이보다 짧다.
+# 한도 안이면 읽은 글자 전체를 보내고(문맥을 다 보고 판단), 넘을 때만 근거 단어 주변으로 줄인다.
+AI_TEXT_MAX = 12000
+
+
+def ai_focus(text, words, limit=AI_TEXT_MAX, pad=80):
     """AI에 보낼 글 → (글, 메모). limit보다 짧으면 그대로. 길면 words(단어 목록 또는 정규식)가 나온 곳 앞뒤 pad자씩을 모으고,
     남는 자리에 글 앞부분을 채운다. 근거 자리를 다 담지 못했거나 근거 단어가 하나도 없으면 메모를 돌려준다."""
     text = re.sub(r"\s+", " ", str(text or "")).strip()
@@ -3023,6 +3029,8 @@ class Legacy:
             again = old and "has_label" not in saved and old.get("kind") != "label" and LABEL_HINT_RE.search(hint)
             # 파일째로 못 읽어 글자로만 읽어 둔 답(직인 확인 못 함)도 한 번은 파일로 다시 읽어 본다. 그때 호출 한도에 걸렸던 것일 수 있다
             again = again or (old and saved.get("_from_text") and not saved.get("_retried"))
+            # 예전 답에는 라벨 아닌 서류의 원산지 칸(doc_origin)이 없다. 요약에 원산지·제조국 말이 있으면 한 번 다시 읽는다 (수정 171)
+            again = again or (old and "doc_origin" not in saved and old.get("kind") != "label" and ORIGIN_HINT_RE.search(hint))
             if not (again and self.allow_api):
                 return old
         except (OSError, ValueError):
@@ -3095,7 +3103,7 @@ class Legacy:
 
     def tf_answer(self, name, text):
         """화약을 쓰는 제품인지 AI에게 묻는다 (상품당 한 번, 결과 저장). {"kind","quote"} 또는 None."""
-        key = hashlib.md5(f"{name}\n{text[:1600]}".encode("utf-8")).hexdigest()
+        key = hashlib.md5(f"{name}\n{text[:AI_TEXT_MAX]}".encode("utf-8")).hexdigest()
         p = os.path.join(self.tf_dir, key + ".json")
         try:
             with open(p, encoding="utf-8") as f:
@@ -3105,7 +3113,7 @@ class Legacy:
         if not self.allow_api:
             return None
         try:
-            ans = _parse_vision({"result": self.md_ask(TF_PROMPT.format(name=name, text=text[:1600])) or ""})
+            ans = _parse_vision({"result": self.md_ask(TF_PROMPT.format(name=name, text=text[:AI_TEXT_MAX])) or ""})
         except Exception as e:
             MON.record(f"LLM(꽃불류): {type(e).__name__}")
             return None
@@ -3155,7 +3163,7 @@ class Legacy:
     def scent_item_ai(self, name, word, text):
         """석고·종이방향제에 향료(오일)가 같이 들어 있거나 이미 향이 입혀져 있는지 AI에게 묻는다.
         {"label": included|scented|none|other|unclear, "quote"} 또는 None(못 물음). 같은 상품·글은 다시 묻지 않는다."""
-        text = re.sub(r"\s+", " ", str(text or ""))[:3200]
+        text = re.sub(r"\s+", " ", str(text or ""))[:AI_TEXT_MAX]
         p = os.path.join(self.storage_ai_dir, "scent_" + hashlib.md5(f"{name}\n{word}\n{text}\n{SCENT_AI_PROMPT}".encode("utf-8")).hexdigest() + ".json")
         try:
             with open(p, encoding="utf-8") as f:
@@ -3181,7 +3189,7 @@ class Legacy:
 
     def item_pick_ai(self, name, ptype, cands, text):
         """후보 품목 중 이 상품이 무엇인지 AI에게 고르게 한다 → {"item": 후보|"해당 없음"|"모름", "quote"} 또는 None(못 물음)."""
-        text = re.sub(r"\s+", " ", str(text or ""))[:3200]
+        text = re.sub(r"\s+", " ", str(text or ""))[:AI_TEXT_MAX]
         p = os.path.join(self.storage_ai_dir, "item_" + hashlib.md5(f"{name}\n{ptype}\n{cands}\n{text}\n{ITEM_PICK_PROMPT}".encode("utf-8")).hexdigest() + ".json")
         try:
             with open(p, encoding="utf-8") as f:
@@ -3233,7 +3241,7 @@ class Legacy:
         words = [w for _, w in cands]
         where = " / ".join(x for x in (f"상품 종류 '{ptype[:20]}'" if table_hits(ptype) else "", f"상품명" if table_hits(name) else "") if x)
         head = (f"AI 품목명 '{item}'(품목표에 없음)" if item else "AI 품목명은 비었지만") + f" {where}에 품목표 단어({', '.join(words[:4])})"
-        view, _cut = ai_focus(f"{name} {ptype} {text}", words, 2500)
+        view, _cut = ai_focus(f"{name} {ptype} {text}", words)  # 읽은 글자 전체 (수정 170)
         ans = self.item_pick_ai(name, ptype, words, view)
         pick = (ans or {}).get("item")
         q = f" '{str((ans or {}).get('quote') or '')[:30]}'" if (ans or {}).get("quote") else ""
@@ -3249,7 +3257,7 @@ class Legacy:
     def single_item_ai(self, name, word, text):
         """'락스 세정제'처럼 승인 품목 단어와 DG 검수 품목 단어가 같이 있는 상품이 단일 품목인지 AI에게 묻는다.
         {"label": single|mixed|unclear, "quote"} 또는 None(못 물음). 같은 상품·글은 다시 묻지 않는다."""
-        text = re.sub(r"\s+", " ", str(text or ""))[:3200]
+        text = re.sub(r"\s+", " ", str(text or ""))[:AI_TEXT_MAX]
         p = os.path.join(self.storage_ai_dir, "single_" + hashlib.md5(f"{name}\n{word}\n{text}\n{SINGLE_AI_PROMPT}".encode("utf-8")).hexdigest() + ".json")
         try:
             with open(p, encoding="utf-8") as f:
@@ -3315,7 +3323,7 @@ class Legacy:
         """상세의 상품 설명·표시사항이 외국어로만 되어 있는지 AI에게 묻는다. {"kind","quote"} 또는 None.
 
         외국어 설명 문장이 여럿 보일 때만 부른다. foreign_label은 근거 문장이 원문에 있을 때만 인정한다."""
-        text = str(text or "")[:3000]  # 외국어 문장은 글 전체에서 이미 골라 온다. 넉넉히 보낸다 (수정 164: 1500자)
+        text = str(text or "")[:AI_TEXT_MAX]  # 외국어 문장은 글 전체에서 이미 골라 온다 (수정 170: 읽은 글자 전체)
         p = os.path.join(self.lang_dir, hashlib.md5(f"{name}\n{text}".encode("utf-8")).hexdigest() + ".json")
         try:
             with open(p, encoding="utf-8") as f:
@@ -3393,7 +3401,7 @@ class Legacy:
 
     def md_item_answer(self, name, text, hits):
         """의료기기 품목인지 AI에게 묻는다 (상품당 한 번, 결과는 저장). MEDICAL / OTHER / UNSURE / None(못 물음)."""
-        key = hashlib.md5(f"{name}\n{text[:2000]}\n{hits}".encode("utf-8")).hexdigest()
+        key = hashlib.md5(f"{name}\n{text[:AI_TEXT_MAX]}\n{hits}".encode("utf-8")).hexdigest()
         p = os.path.join(self.md_dir, key + ".json")
         if os.path.exists(p):
             try:
@@ -3405,7 +3413,7 @@ class Legacy:
             return None
         try:
             ans = parse_md_answer(self.md_ask(MD_ITEM_PROMPT.format(
-                name=name, text=text[:2000], items=", ".join(hits) or "(목록에서 못 찾음. 효능 문구만 있음)")))
+                name=name, text=text[:AI_TEXT_MAX], items=", ".join(hits) or "(목록에서 못 찾음. 효능 문구만 있음)")))
         except Exception as e:
             MON.record(f"LLM(의료기기 품목): {type(e).__name__}")
             return None
@@ -4275,7 +4283,9 @@ class Legacy:
                 origin, origin_src = n.get("content") or "", "고시"
                 break
         origin = origin or str(env["s3"].get("product_origin") or "")
-        label_origins = [m.group(2) for m in ORIGIN_RE.finditer(blob)]
+        # 상세 글(HTML 표 등)에 적힌 '원산지: ○○' 줄도 본다 (수정 171. 예전에는 상세 이미지 글자와 고시만 봤다)
+        _sdp_plain = re.sub(r"<[^>]+>|&nbsp;", " ", " ".join(_sdp_texts(env["s3"])))
+        label_origins = [m.group(2) for m in ORIGIN_RE.finditer(f"{blob} {_sdp_plain}")]
         sanction_hit = "제재국가" in cats or any(w in o for o in [origin] + label_origins for w in SANCTIONED)
         # 상품명에 적힌 'OO산'도 원산지로 본다 (가이드 '제재국가여부 확인'). '이란'만 있으면 조사일 수 있어 '산'이 붙은 것만
         _nm = SANCTION_NAME_RE.search(env["name"])
@@ -4284,6 +4294,11 @@ class Legacy:
             out.setdefault("legacy", {})["sc_note"] = f"상품명에 제재국가 원산지 표기: '{_nm.group(0).strip()}'"
         # 제출한 라벨의 원산지가 상세·고시보다 우선한다
         doc_origins = [d["label_origin"] for d in of_kind(details, "label") if d["label_origin"]]
+        # 라벨이 아닌 서류(확약서·시험성적서 등)에 적힌 원산지·제조국, 그 서류 안에 함께 들어 있는 라벨의 원산지 (수정 171)
+        other_doc_origins = [str(o) for d in details if d.get("kind") != "label" for o in (d.get("doc_origin"), d.get("label_origin")) if o]
+        if any(w in o for o in other_doc_origins for w in SANCTIONED) and not doc_origins:
+            sanction_hit = True
+            out.setdefault("legacy", {})["sc_note"] = f"제출 서류에 제재국가 원산지 표기: '{next(o for o in other_doc_origins if any(w in o for w in SANCTIONED))[:20]}'"
         if any(w in o for o in doc_origins for w in SANCTIONED):
             sanction_hit = True
         elif doc_origins and sanction_hit:
@@ -4293,11 +4308,10 @@ class Legacy:
         main_item = next((w for w in MAIN_ORIGIN_ITEMS if w in env["name"]), "") if ctx.get("is_food") else ""
         # 원재료 줄에 적힌 'OO산'도 원산지 표기로 본다 (예: '석류착즙액 40%(튀르키예산)'). 주재료가 있으면 그 원료 옆의 표기만
         # 상세의 글(HTML 표 등)에 적힌 원재료 줄도 본다 (예: 상세 하단 '원재료 및 함량' 표가 이미지가 아니라 글인 경우)
-        _sdp_plain = re.sub(r"<[^>]+>", " ", " ".join(_sdp_texts(env["s3"])))
         ing_origins = ingredient_origins(f"{blob} {_sdp_plain}", main_item)
         if ing_origins and any(w in o for o in ing_origins for w in SANCTIONED) and not doc_origins:
             sanction_hit = True
-        known_origins = [o for o in [origin] + label_origins + doc_origins + ing_origins
+        known_origins = [o for o in [origin] + label_origins + doc_origins + other_doc_origins + ing_origins
                          if o.strip() and not o.strip().startswith(ORIGIN_NOINFO)]
         if ing_origins and main_item:
             out.setdefault("legacy", {})["sc_origin_ing"] = f"원재료 줄의 {main_item} 원산지: {', '.join(ing_origins)[:30]}"
@@ -4353,7 +4367,7 @@ class Legacy:
         # 품목표에 없는 상품도 묻는다: 입벌림 방지 밴드, 무지외반 교정, 모유 착유기처럼 품목표 단어로 못 찾는 의료기기가 있음 (작업자 대조)
         md_ans, md_hold, md_dropped, md_wear = None, "", [], ""
         # 의료기기 질문에 보낼 상세 글: 이미지 글자 앞 400자 대신, 품목 단어·오인 문구 주변을 상세 이미지·글 전체에서 모은다 (수정 164)
-        _md_view, _md_cut = ai_focus(f"{env['vision_text']} {env.get('sdp_text', '')}", list(md_hits) + list(md_words or []) + list(_mislead_list()), 1400)
+        _md_view, _md_cut = ai_focus(f"{env['vision_text']} {env.get('sdp_text', '')}", list(md_hits) + list(md_words or []) + list(_mislead_list()))
         if _md_cut and (md_hits or ctx["has_misleading"] or md_words):
             out.setdefault("legacy", {}).setdefault("ai_input_cut", []).append("의료기기 품목·오인 문구: " + _md_cut)
         if md_hits and (ctx["has_misleading"] or md_words) and not md_marked:
@@ -4507,7 +4521,7 @@ class Legacy:
         # 품목표: TG는 지정 품목(유성페인트류, 자동차용품, 붕산·붕사, 자동차·오토바이 배터리)만 검사한다
         # 단일 품목·향료 질문: 글 앞 2500자 대신 그 단어와 성분·향 말 주변을 보낸다 (수정 164)
         def _ai_view(w, extra, what):
-            v, cut = ai_focus(f"{blob} {sdp_plain}", [w] + list(extra), 3000)
+            v, cut = ai_focus(f"{blob} {sdp_plain}", [w] + list(extra))
             if cut:
                 out.setdefault("legacy", {}).setdefault("ai_input_cut", []).append(f"{what}({w}): {cut}")
             return v
@@ -4939,7 +4953,7 @@ class Legacy:
             if "꽃불류" not in cats and not hint:
                 return ("비화약류", "") if vision_ok else (None, failed["vision"])
             # 단어만으로 등록불가로 하지 않고, 화약을 쓰는지 AI에게 확인한다 (공기압·종이 폭죽, LED 봉은 화약 없음)
-            _tf_text, _tf_cut = ai_focus(text, FIRE_WORD_RE, 1500)  # 앞에서 자르지 않고 꽃불류 단어 주변을 보낸다 (수정 164)
+            _tf_text, _tf_cut = ai_focus(text, FIRE_WORD_RE)  # 읽은 글자 전체, 아주 길 때만 꽃불류 단어 주변 (수정 164·170)
             if _tf_cut:
                 out.setdefault("legacy", {}).setdefault("ai_input_cut", []).append("화약 사용 여부: " + _tf_cut)
             ans = self.tf_answer(env["name"], _tf_text)
@@ -4963,7 +4977,7 @@ class Legacy:
                     return None, failed["vision"]
                 out.setdefault("legacy", {})["sc_note"] = f"주재료({main_item}) 원산지를 고시·상세·라벨에서 찾지 못함"
                 return "확인불가", ""
-            if origin or label_origins:
+            if origin or label_origins or doc_origins or other_doc_origins:
                 return "비제재국가", ""
             return ("확인불가", "") if vision_ok else (None, failed["vision"])
 

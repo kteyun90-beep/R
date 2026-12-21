@@ -209,6 +209,8 @@ def collect(env, out):
         add("HPG_CERT_CHECK", d.get("pressure_text"), "상용압력", only=("doc",))
         if d.get("label_origin"):
             add("SC_ROOT", d["label_origin"], "제출 라벨의 원산지", only=("doc",))
+        if d.get("doc_origin"):
+            add("SC_ROOT", d["doc_origin"], "제출 서류의 원산지", only=("doc",))
     # 고압가스
     for kind, label, body in src:
         for name, rx in HPG_PHRASES if kind != "doc" else ():

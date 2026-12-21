@@ -36,6 +36,7 @@ DOC_PROMPT = '''첨부한 서류(또는 라벨 사진)를 읽고 아래 JSON만 
  "label_dg_text": 라벨에 '제4류 제3석유류', '위험등급 III'처럼 위험물안전관리법에 따른 위험물 표기가 적혀 있으면 그 원문 (없으면 빈 값. 성분표의 성분별 유별은 넣지 않음),
  "label_ghs": 라벨에 위험 그림문자(빨간 마름모)가 있으면 true, "label_md_mark": 라벨에 '의료기기' 또는 '체외진단의료기기' 글자가 있으면 true,
  "license_no": 의료기기 허가·인증·신고 번호 원문, "label_origin": 라벨에 적힌 원산지·제조국,
+ "doc_origin": 라벨이 아닌 서류 본문(확약서·시험성적서·MSDS·수입신고서 등)에 이 제품의 원산지·제조국으로 적힌 것 원문 (제조사 주소로 짐작하지 말 것. 없으면 빈 값),
  "ext_maker": (소화기) 업체명, "ext_type": 소화기 유형·형식, "ext_approval_no": 형식승인번호, "ext_agent_weight": 소화약제 중량 원문,
  "room_temp_quote": 실온·상온 보관(유통)이 가능하다는 문장 원문, "no_report_phrase": '품목제조보고서 없음' 뜻의 문장이 있으면 true,
  "not_medical_quote": 의료기기가 아니라는 문장 원문
@@ -63,7 +64,7 @@ _ENUMS = {
     "label_kind": (("real", "design", "unclear"), "unclear"),
 }
 _STRS = ("maker", "seller", "issuer", "msds15_dg_text", "chem_law_text", "flash_text", "pressure_text", "gas_reason",
-         "license_no", "label_origin", "ext_maker", "ext_type", "ext_approval_no", "ext_agent_weight", "room_temp_quote",
+         "license_no", "label_origin", "doc_origin", "ext_maker", "ext_type", "ext_approval_no", "ext_agent_weight", "room_temp_quote",
          "not_medical_quote", "label_maker", "label_dg_text", "label_product")
 _LISTS = ("ids", "product_names")
 _NUMS = ("flash_c", "pressure_mpa")

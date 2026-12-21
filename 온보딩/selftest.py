@@ -2581,6 +2581,36 @@ if flask:
 else:
     print("SKIP 168 연결 서버 (이 PC에 flask 없음)")
 
+# 170. AI 질문에는 읽은 글자 전체를 보낸다 (한도 AI_TEXT_MAX를 넘을 때만 근거 주변으로)
+_t170 = "차량용 방향제 공병 케이스입니다. " + "내용물 없는 빈 용기, 리필은 별도 구매. " * 60
+_v170, _n170 = lb.ai_focus(_t170, ["방향제"])
+check("170 보통 길이의 상세 글은 자르지 않고 전체를 보냄", lb.AI_TEXT_MAX >= 10000 and _v170 == re.sub(r"\s+", " ", _t170).strip() and _n170 == ""
+      and len(lb.ai_focus("가" * 20000, ["없는말"])[0]) == lb.AI_TEXT_MAX, (len(_t170), len(_v170)))
+
+# 171. 원산지: 상세 글(HTML)의 '원산지:' 줄과 라벨 아닌 서류의 원산지도 본다 (라벨 원산지가 있으면 라벨 우선)
+_SDP171 = lambda txt: [{"contentDetails": [{"detailType": "TEXT", "content": txt}]}]
+_c171 = {"171a": (_SDP171("<table><tr><td>원산지: 이란</td></tr></table>"), []),
+         "171b": ([], [{"kind": "chem_pledge", "doc_origin": "이란"}]),
+         "171c": (_SDP171("<p>원산지: 이란</p>"), [{"kind": "label", "label_origin": "대한민국"}]),
+         "171d": (_SDP171("<p>원산지: 베트남</p>"), [])}
+with tempfile.TemporaryDirectory() as d:
+    _leg = lb.Legacy(os.path.join(HERE, "tests", "fake_engine"), d, allow_api=False)
+    _leg.doc_parse = {}
+    for _id, (_ct, _ds) in _c171.items():
+        _leg.s3.DATA[_id] = {"product_name": "시험용 건과일 500g", "notices": [{"noticeCategoryDetailName": "품명", "content": "건과일"}], "contents": _ct}
+        _leg.vision.DATA[_id] = []
+        _docs = [{"path": f"{_id}_{_k}.pdf", "parse": {"detail": _x}} for _k, _x in enumerate(_ds)]
+        if _docs:
+            _leg.doc_parse[_id] = {"viid": _id, "docs": _docs, "count": len(_docs)}
+    _leg.index = _leg.s3.build_viid_index()
+    _q171 = {k[-1]: _leg.product({"viid": k}, {"switch": {"cate5_origin": {}}, "checks": {}, "exceptions": {}}) for k in _c171}
+    for _id in _c171:
+        _leg.s3.DATA.pop(_id, None)
+        _leg.vision.DATA.pop(_id, None)
+_f171 = {k: v["facts"].get("cate5_origin") for k, v in _q171.items()}
+check("171 상세 글·다른 서류의 원산지도 보고, 라벨 원산지가 우선", _f171 == {"a": "제재국가", "b": "제재국가", "c": "비제재국가", "d": "비제재국가"}
+      and "doc_origin" in dr.clean_detail({"kind": "chem_pledge", "doc_origin": "베트남"}) and bool(lb.ORIGIN_HINT_RE.search("Made in Vietnam")), _f171)
+
 print()
 print(f"{'실패 ' + str(len(fails)) + '건: ' + ', '.join(fails) if fails else '전부 통과'}")
 sys.exit(1 if fails else 0)
