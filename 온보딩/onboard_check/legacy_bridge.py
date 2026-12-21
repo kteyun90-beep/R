@@ -1471,6 +1471,61 @@ def dg_basis_note(item, ptype, categories, dgtg, ruled_out):
     return f"위험물·유해물질(DG/TG) 확인: {seen} → {concl} / {tg}"
 
 
+# ---- 위험물 품목 판단 새 방식 (수정 167) ----
+# 예전: AI가 적은 위험물 품목명 한 칸만 봤다. 비우면 통과(생일초·키친마카), 품목표에 없는 말을 적으면 서류 요청(시멘트).
+# 새 방식: AI 품목명 + AI가 적은 상품 종류 + 상품명을 품목표와 맞춘다.
+#   - AI 품목명이 비었는데 상품 종류·상품명에 품목표 단어가 있으면, 후보 목록을 주고 AI에게 고르게 한다 (자유롭게 적게 하지 않음)
+#   - AI 품목명이 품목표에 없으면, 위험물 근거(위험물 표시·위험 그림문자·인화성 표기)가 있을 때만 검수한다
+# 규칙 파일(rules/dgtg_items.json)의 "match_mode"가 "old"이면 예전 방식 그대로.
+HAZARD_WORD_RE = re.compile(r"(?<![비불난])(?<![비불난]\s)(?:인화성|가연성)(?!\s*(?:없|아님|아닌|아닙))|(?<![비불])발화성|(?<![비불])폭발성|(?<!non-)(?<!non )flammable", re.I)
+HAZARD_GHS = {"flame", "flame_over_circle", "skull", "health_hazard"}
+ITEM_PICK_PROMPT = """상품 검수 중입니다. 이 상품(또는 함께 들어 있는 구성품)이 아래 후보 품목 중 무엇에 해당하는지 하나를 골라 JSON 하나만 답하세요.
+상품명: {name}
+상품 종류: {ptype}
+읽은 글:
+{text}
+
+후보 품목: {cands}
+- 해당 없음: 후보 품목이 아님. 그 품목을 담는 빈 용기·케이스·리필 병·도구·거치대이거나, 그 말이 다른 뜻으로 쓰였거나('접착제 없이', '초콜릿'), 들어 있지 않다는 뜻
+- 모름: 위 글만으로 판단할 수 없음
+이 상품이나 구성품에 그 물질·제품이 실제로 들어 있으면 그 품목을 고르세요. 확실하지 않으면 모름.
+답: {{"item": "후보 품목 이름 그대로, 해당 없음, 모름 중 하나", "quote": "근거가 된 원문 한 구절"}}"""
+
+
+def match_mode(table=None):
+    t = table if table is not None else load_dgtg()
+    return str((t or {}).get("match_mode") or "new").lower()
+
+
+def table_hits(text, table=None, with_item_only=False):
+    """글에서 찾은 품목표 단어 → [(구분, 단어)] (drop·approve·dg·tg, 중복 없이). item_only 줄(표시 없는 마커)은 기본으로 빼고 찾는다."""
+    t = table if table is not None else load_dgtg()
+    key = _scrub(text, t)
+    out = []
+    if not key.strip():
+        return out
+    for kind in ("drop", "approve", "dg", "tg"):
+        for row in t.get(kind) or []:
+            if row.get("item_only") and not with_item_only:
+                continue
+            w = _row_hit(row, key)
+            if w and w not in [x[1] for x in out]:
+                out.append((kind if not (kind == "approve" and w in (row.get("always_check") or [])) else "check", w))
+    return out
+
+
+def hazard_evidence(text, name="", ghs_types=None):
+    """위험물 근거 한 가지 (위험물 표시 > 위험 그림문자 > 인화성 표기). 없으면 ''."""
+    m = product_hazard_mark(text, name)
+    if m:
+        return f"위험물 표시 '{m[:30]}'"
+    g = sorted(HAZARD_GHS & set(ghs_types or ()))
+    if g:
+        return "위험 그림문자 " + ", ".join(GHS_DANGER.get(x, x) for x in g)
+    w = HAZARD_WORD_RE.search(str(text or ""))
+    return f"'{w.group(0)}' 표기" if w else ""
+
+
 SINGLE_AI_PROMPT = """상품명과 상세에서 읽은 글입니다. 이 상품이 '{word}' 한 가지 물질로만 된 단일 품목인지 보기 중 하나를 골라 JSON 하나만 답하세요.
 상품명: {name}
 읽은 글:
@@ -3124,6 +3179,73 @@ class Legacy:
             json.dump(ans, f, ensure_ascii=False)
         return ans
 
+    def item_pick_ai(self, name, ptype, cands, text):
+        """후보 품목 중 이 상품이 무엇인지 AI에게 고르게 한다 → {"item": 후보|"해당 없음"|"모름", "quote"} 또는 None(못 물음)."""
+        text = re.sub(r"\s+", " ", str(text or ""))[:3200]
+        p = os.path.join(self.storage_ai_dir, "item_" + hashlib.md5(f"{name}\n{ptype}\n{cands}\n{text}\n{ITEM_PICK_PROMPT}".encode("utf-8")).hexdigest() + ".json")
+        try:
+            with open(p, encoding="utf-8") as f:
+                return json.load(f)
+        except (OSError, ValueError):
+            pass
+        if not self.allow_api:
+            return None
+        try:
+            raw = _parse_vision({"result": self.md_ask(ITEM_PICK_PROMPT.format(name=name, ptype=ptype or "-", cands=", ".join(cands), text=text or "-")) or ""})
+        except Exception as e:
+            MON.record(f"LLM(위험물 품목 고르기): {type(e).__name__}")
+            return None
+        if not isinstance(raw, dict) or not raw.get("item"):
+            return None
+        pick, quote = str(raw.get("item")).strip(), str(raw.get("quote") or "")
+        flat = lambda x: re.sub(r"\s+", "", str(x))
+        pick = next((c for c in cands if flat(c) == flat(pick)), pick)
+        if pick not in cands and pick not in ("해당 없음", "모름"):
+            pick = "모름"
+        # 해당 없음(푸는 쪽)은 근거 구절이 원문에 있어야 믿는다
+        if pick == "해당 없음" and not (quote.strip() and flat(quote) in flat(f"{name} {ptype} {text}")):
+            pick = "모름"
+        ans = {"item": pick, "quote": quote[:120]}
+        os.makedirs(self.storage_ai_dir, exist_ok=True)
+        with open(p, "w", encoding="utf-8") as f:
+            json.dump(ans, f, ensure_ascii=False)
+        return ans
+
+    def item_match(self, u, name, text, ghs_types=None, fixed=False):
+        """새 방식의 위험물 품목 판단 (수정 167) → (바로잡은 상품 이해, 메모). 바꿀 것이 없으면 (u, '')."""
+        if not u or fixed or u.get("is_food") is True or match_mode() == "old":
+            return u, ""
+        item, ptype = u.get("dg_tg_match"), str(u.get("product_type") or "")
+        if item and table_hits(item, with_item_only=True):
+            return u, ""  # 품목표에 있는 품목명: 그대로
+        cands = [(k, w) for k, w in table_hits(ptype) + table_hits(name)]
+        cands = [c for i, c in enumerate(cands) if c[1] not in [x[1] for x in cands[:i]]]
+        # 초 규칙이 이미 제외한 것(LED·전자 초, 홀더·워머·촛대 등)은 후보에서 뺀다
+        if CANDLE_FAKE_RE.search(f"{ptype} {name}") or (CANDLE_KIT_NOT_RE if CANDLE_KIT_RE.search(ptype) else CANDLE_NOT_RE).search(ptype):
+            cands = [c for c in cands if not CANDLE_TYPE_RE.search(c[1])]
+        if item and not cands:
+            ev = hazard_evidence(text, name, ghs_types)
+            if ev:
+                return u, f"AI가 적은 품목 '{item}'은 품목표에 없지만 {ev}가 있어 위험물 검수"
+            return dict(u, dg_tg_match=None), f"AI가 적은 품목 '{item}'은 품목표에 없고 위험물 근거(위험물 표시·위험 그림문자·인화성 표기)도 없음 → 위험물 대상 아님"
+        if not cands or all(k == "approve" for k, _ in cands):
+            return u, ""  # 후보가 없거나 검수 없이 승인 품목뿐이면 결과가 같다 (AI를 부르지 않음)
+        words = [w for _, w in cands]
+        where = " / ".join(x for x in (f"상품 종류 '{ptype[:20]}'" if table_hits(ptype) else "", f"상품명" if table_hits(name) else "") if x)
+        head = (f"AI 품목명 '{item}'(품목표에 없음)" if item else "AI 품목명은 비었지만") + f" {where}에 품목표 단어({', '.join(words[:4])})"
+        view, _cut = ai_focus(f"{name} {ptype} {text}", words, 2500)
+        ans = self.item_pick_ai(name, ptype, words, view)
+        pick = (ans or {}).get("item")
+        q = f" '{str((ans or {}).get('quote') or '')[:30]}'" if (ans or {}).get("quote") else ""
+        if pick in words:
+            kind = dict((w, k) for k, w in cands)[pick]
+            return dict(u, dg_tg_match=pick, contains_hazardous=True if kind != "approve" else u.get("contains_hazardous")), f"{head} → AI가 후보 중 '{pick}'로 고름{q}"
+        if pick == "해당 없음":
+            return dict(u, dg_tg_match=None), f"{head} → AI 확인: 해당 없음{q} → 위험물 대상 아님"
+        first = next(w for k, w in cands if k != "approve")
+        why = "AI가 판단하지 못함" if ans else "AI로 확인하지 못함"
+        return dict(u, dg_tg_match=first, contains_hazardous=True), f"{head} → {why}, '{first}'로 보고 검수"
+
     def single_item_ai(self, name, word, text):
         """'락스 세정제'처럼 승인 품목 단어와 DG 검수 품목 단어가 같이 있는 상품이 단일 품목인지 AI에게 묻는다.
         {"label": single|mixed|unclear, "quote"} 또는 None(못 물음). 같은 상품·글은 다시 묻지 않는다."""
@@ -3658,6 +3780,11 @@ class Legacy:
         if _cw:
             understanding = dict(understanding, dg_tg_match="양초", contains_hazardous=True)
             out.setdefault("legacy", {})["candle_note"] = f"{_cw}인데 위험물 품목명이 비어 있어 '양초'로 봄 → DG 검수"
+        # 새 방식의 위험물 품목 판단 (수정 167). 페인트·마카·초 규칙으로 이미 정한 상품은 그대로 둔다
+        understanding, _im_note = self.item_match(understanding, name, f"{notices} {vision_text} {' '.join(_sdp_texts(s3_data))}", ghs_types,
+                                                  fixed=bool(_paint_why or _mk_why or _cw))
+        if _im_note:
+            out.setdefault("legacy", {})["item_note"] = _im_note
         self.ucache.forced = understanding
         # 기존 엔진의 분류는 상품 이해를 자기 캐시(_understand_cache)에서 먼저 꺼낸다. 위에서 AI를 부를 때 원래 답이 그 캐시에 들어가므로,
         # 바로잡은 상품 이해(페인트·마카·초)를 캐시에도 넣어야 분류까지 전달된다 (수정 166: 랩탑에서 확인한 원인)

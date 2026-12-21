@@ -32,7 +32,7 @@ NOTE_BY_CHECK = {
     "ALL_ROOT": ("ai_input_cut", "label_match", "label_lines", "label_options", "sdp_note"),
     "ML_ROOT": ("md_note", "md_dropped", "ml_where", "md_hint"),
     "MD_ROOT": ("md_gift", "md_parts", "md_labels", "md_scope", "md_note"),
-    "DG_ROOT": ("paint_note", "candle_note", "marker_note", "dg_fix_note", "dg_name", "cosmetic_fragrance", "cosmetic_label", "quasi_drug", "dg_basis", "ghs_where", "dg_doc_first"),
+    "DG_ROOT": ("paint_note", "candle_note", "marker_note", "item_note", "dg_fix_note", "dg_name", "cosmetic_fragrance", "cosmetic_label", "quasi_drug", "dg_basis", "ghs_where", "dg_doc_first"),
     "TG_ROOT": ("dg_basis",),
     "HPG_ROOT": ("hpg_note",),
     "CF_ROOT": ("storage_food", "storage_nonfood", "storage_lowtemp", "storage_ai", "storage_alt", "storage_season", "storage_recommend", "storage_temp", "storage_sdp_text",

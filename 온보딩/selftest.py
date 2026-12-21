@@ -2515,6 +2515,42 @@ _g166 = {k: v["facts"].get("gate_DG") for k, v in _q166.items()}
 check("166 캐시를 먼저 보는 분류에도 바로잡은 품목이 전달됨 (초·마카는 위험물 검수, 도구는 그대로)",
       _g166 == {"a": True, "b": True, "c": False} and ("DG/TG", "dg_match:양초") in _w166 and "candle_note" in _q166["a"].get("legacy", {}), (_g166, _w166))
 
+# 167. 위험물 품목 판단 새 방식: AI 품목명 + 상품 종류 + 상품명을 품목표와 맞추고, 엇갈리면 후보 목록에서 AI가 고른다
+check("167 품목표 단어 찾기·위험물 근거", lb.table_hits("차량용 방향제") == [("dg", "방향제")] and lb.table_hits("미장용 시멘트 몰탈") == []
+      and ("check", "락스") in lb.table_hits("락스 세정제") and lb.hazard_evidence("비가연성 안전", "x", set()) == ""
+      and lb.hazard_evidence("비 가연성", "x", set()) == "" and "인화성" in lb.hazard_evidence("인화성 액체", "x", set())
+      and "불꽃" in lb.hazard_evidence("", "x", {"flame"}) and "제4류" in lb.hazard_evidence("제4류 제2석유류", "x", set()))
+with tempfile.TemporaryDirectory() as d:
+    _leg = lb.Legacy(os.path.join(HERE, "tests", "fake_engine"), d, allow_api=True)
+    _r167 = {}
+    _leg.md_ask = lambda prompt: _r167.get("r", "")
+
+    def _m167(u, name, text="", ghs=None, r="", fixed=False):
+        _r167["r"] = r
+        u2, note = _leg.item_match(u, name, text, ghs, fixed)
+        return u2.get("dg_tg_match"), note
+
+    _a167 = _m167({"dg_tg_match": "시멘트", "product_type": "미장용 몰탈"}, "레미탈 시멘트 몰탈 25kg", "비가연성 안전")
+    _b167 = _m167({"dg_tg_match": "시멘트", "product_type": "미장용 몰탈"}, "급결 시멘트", "인화성 액체 포함")
+    _c167 = _m167({"dg_tg_match": None, "product_type": "차량용 방향제"}, "차량용 방향제 송풍구", "", None, '{"item": "방향제", "quote": "차량용 방향제"}')
+    _d167 = _m167({"dg_tg_match": None, "product_type": "방향제 케이스"}, "방향제 공병 케이스", "빈 용기입니다", None, '{"item": "해당 없음", "quote": "빈 용기입니다"}')
+    _e167 = _m167({"dg_tg_match": None, "product_type": "방향제 케이스"}, "방향제 공병 케이스", "", None, '{"item": "해당 없음", "quote": "원문에 없는 말"}')
+    _f167 = _m167({"dg_tg_match": None, "product_type": "접착 후크"}, "접착제 없이 붙이는 후크")
+    _g167 = _m167({"dg_tg_match": None, "product_type": "LED 캔들 무드등"}, "LED 캔들")
+    _h167 = _m167({"dg_tg_match": None, "product_type": "주방 도구"}, "베이킹소다 1kg")
+    _i167 = _m167({"dg_tg_match": "페인트", "product_type": "페인트"}, "페인트", "", None, "", True)
+    _tb167 = lb.load_dgtg()
+    _tb167["match_mode"] = "old"
+    try:
+        _j167 = _m167({"dg_tg_match": "시멘트", "product_type": "미장용 몰탈"}, "레미탈 시멘트 몰탈", "")
+    finally:
+        _tb167["match_mode"] = "new"
+check("167 품목표에 없는 품목명은 위험물 근거가 있을 때만 검수", _a167[0] is None and "품목표에 없고" in _a167[1] and _b167[0] == "시멘트" and "인화성" in _b167[1], (_a167, _b167))
+check("167 AI가 비운 품목은 후보 목록에서 고르게 함 (해당 없음은 근거 구절이 원문에 있어야, 못 물으면 검수)", _c167[0] == "방향제" and _d167[0] is None
+      and _e167[0] == "방향제" and _f167[0] == "접착제" and "확인하지 못함" in _f167[1], (_c167, _d167, _e167, _f167))
+check("167 초 규칙의 제외(LED)·승인 품목뿐·규칙으로 이미 정한 품목은 그대로, old면 예전 방식", _g167 == (None, "") and _h167 == (None, "") and _i167 == ("페인트", "")
+      and _j167 == ("시멘트", ""), (_g167, _h167, _i167, _j167))
+
 print()
 print(f"{'실패 ' + str(len(fails)) + '건: ' + ', '.join(fails) if fails else '전부 통과'}")
 sys.exit(1 if fails else 0)
