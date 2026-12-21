@@ -38,8 +38,12 @@ def _validate(a):
 
 
 def _run(a):
+    from . import applied as ap
     from . import explain
+    st = ap.ensure(a.rules)   # 규칙 파일이 오래됐으면 다시 만든다 (수정 176)
     eng = Engine.from_file(a.rules)
+    eng.applied = ap.line(st)
+    print(eng.applied)
     counts, n = {}, 0
     with open(a.products, encoding="utf-8") as fin, open(a.out, "w", encoding="utf-8") as fout:
         for lineno, line in enumerate(fin, 1):
@@ -213,6 +217,8 @@ def _convert(a):
         with open(a.patch, encoding="utf-8") as f:
             patch = json.load(f)
     rules, report, facts = cc.convert(text, patch, version=a.version)
+    from . import applied as ap
+    ap.stamp(rules, a.cypher, a.patch)   # 무엇으로 언제 만들었는지 (수정 176: 오래된 규칙을 알아내는 근거)
     base = os.path.splitext(a.out)[0]
     summary = cc.report_text(rules, report, facts)
     _write(a.out, json.dumps(rules, ensure_ascii=False, indent=1))

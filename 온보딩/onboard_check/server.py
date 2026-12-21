@@ -89,7 +89,11 @@ class Judge:
 
     def __init__(self, engine_root, rules_path, facts_path, cache_dir, allow_api=True):
         self.leg = lb.Legacy(engine_root, cache_dir, allow_api=allow_api)
+        from . import applied as ap
+        self.applied = ap.line(ap.ensure(rules_path, engine_root))   # 규칙 파일이 오래됐으면 다시 만든다 (수정 176)
+        print(self.applied)
         self.eng = Engine.from_file(rules_path)
+        self.eng.applied = self.applied
         with open(facts_path, encoding="utf-8") as f:
             self.spec = json.load(f)
         self.lock = threading.Lock()

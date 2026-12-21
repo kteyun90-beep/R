@@ -254,6 +254,7 @@ class Engine:
         validate_rules(rules)
         self.rules = rules
         self.checks = rules["checks"]
+        self.applied = ""   # 적용 상태 한 줄 (수정 176). 실행하는 쪽이 채우면 결과마다 들어간다
         try:
             self.stale = stale_rules(rules)
         except Exception:
@@ -381,6 +382,8 @@ class Engine:
             "degraded": any(r.degraded for r in results),
             "rules_version": self.rules.get("version", ""),
         }
+        if self.applied:
+            result["applied"] = self.applied
         if self.stale:  # 판정은 그대로 두고, 규칙이 빠진 채 판정했다는 것을 결과마다 알린다 (판정 메모 맨 앞에도 들어감)
             result["rules_warning"] = ("판정 규칙이 오래됨: 새 규칙 " + str(len(self.stale)) + "개(" + ", ".join(self.stale[:4])
                                        + (" 등" if len(self.stale) > 4 else "") + ")가 빠진 채 판정함 → convert로 local/rules.json을 다시 만들어야 함")

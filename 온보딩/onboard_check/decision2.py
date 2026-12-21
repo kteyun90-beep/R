@@ -22,6 +22,10 @@ Q_ML = "medical_claim"
 Q_NOTMD = "not_device_statement"
 Q_SCOPE = "storage_scope_"  # 뒤에 문장 번호가 붙는다
 NAMES = {Q_ML: "의료 효능 표방", Q_NOTMD: "의료기기 아님 소명 문장"}
+# AI 전체 점검(수정 173)과 같은 질문 6가지 (수정 174). 디시전 2는 답마다 확률을 주므로, 전체 점검 지적을 믿을지 정하는 데 쓴다
+Q_REV = "review_"
+REVIEW_KO = {"dg_item": "AI 점검: 위험물 품목", "gas": "AI 점검: 고압가스", "cold": "AI 점검: 냉장냉동",
+             "medical": "AI 점검: 의료기기·오인광고", "firework": "AI 점검: 꽃불류", "sanction": "AI 점검: 제재국가 원산지"}
 SCOPE_KO = {"product": "상품 보관 지시", "process": "원료·제조 설명", "other": "보관 방법 아님", "unclear": "모름"}
 YES, NO = "예", "아니오"
 
@@ -99,6 +103,20 @@ def questions(ask_notmd=False, sentences=()):
     return q
 
 
+def review_questions(items=()):
+    """AI 전체 점검과 같은 6가지를 예/아니오로 묻는다 → {review_칸: 질문}."""
+    q = {
+        "dg_item": "이 상품이나 함께 들어 있는 구성품이 다음 위험물·유해화학 품목 중 하나에 해당하는가? 품목: " + ", ".join(items)[:1500],
+        "gas": "가스가 충전된 제품(에어로졸 캔, 분사제로 뿜는 캔, 부탄·LPG·CO2 등 가스 용기, 가스 라이터)인가? "
+               "펌프·트리거 분무기, 빈 용기, 가스버너 위에 올리는 조리도구는 아니다.",
+        "cold": "이 상품(완성품)을 냉장·냉동·저온으로 보관하거나 배송해야 하는가? 냉장고에 붙이는 물건, 냉동실에 넣는 용기는 아니다.",
+        "medical": "의료기기 품목이거나, 질병·증상의 치료·완화·예방 효과가 있는 것처럼 광고하는가?",
+        "firework": "화약을 쓰는 폭죽·꽃불·신호기인가? 화약 없는 공기압·종이 폭죽, LED 봉은 아니다.",
+        "sanction": "원산지·제조국이 이란, 북한, 쿠바 같은 제재국가로 적혀 있는가?",
+    }
+    return {Q_REV + k: {"type": "noul", "instructions": v} for k, v in q.items()}
+
+
 def input_text(name, category="", notices="", detail=""):
     return (f"상품명: {name}\n카테고리: {category or '-'}\n고시 내용: {str(notices or '-')[:1500]}\n"
             f"상세 글자: {str(detail or '-')}")[:MAX_TEXT]
@@ -169,7 +187,7 @@ def ask(cfg, text, qs, cache_dir=None, allow_api=True):
     return got, ""
 
 
-def compare(got, ours_ml=None, ours_notmd=None, sentences=(), ours_scope=None):
+def compare(got, ours_ml=None, ours_notmd=None, sentences=(), ours_scope=None, ours_review=None):
     """디시전 2의 답과 지금 엔진의 답을 나란히 → [{"question", "target", "ours", "d2", "p", "same"}].
 
     ours_ml·ours_notmd: True/False/None(엔진이 답을 못 냄). ours_scope: {문장: product|process|unclear}.
@@ -191,6 +209,13 @@ def compare(got, ours_ml=None, ours_notmd=None, sentences=(), ours_scope=None):
         o = (ours_scope or {}).get(s, "")
         rows.append({"question": "보관 문장 구분", "target": str(s)[:120], "ours": SCOPE_KO.get(o, ""), "d2": SCOPE_KO.get(a["answer"], a["answer"]),
                      "p": a["p"], "same": "" if not o or "unclear" in (o, a["answer"]) else ("O" if o == a["answer"] else "X")})
+    for k, name in REVIEW_KO.items():  # AI 전체 점검 질문: '지금 엔진 답'은 규칙 엔진이 그 유형을 대상으로 봤는지
+        a = got.get(Q_REV + k)
+        if not a:
+            continue
+        ours = (ours_review or {}).get(k)
+        rows.append({"question": name, "target": "", "ours": yn(ours), "d2": a["answer"], "p": a["p"],
+                     "same": "" if ours is None else ("O" if yn(ours) == a["answer"] else "X")})
     return rows
 
 

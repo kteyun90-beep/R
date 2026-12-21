@@ -200,6 +200,7 @@ h2,h3,h4,p,ul,ol{margin:0;padding:0}
 a{color:var(--accent)}
 .btn{border:1px solid #c5ced8;background:#fff;border-radius:6px;padding:5px 11px;font-size:13px;white-space:nowrap}
 .btn:hover{border-color:var(--accent);color:var(--accent)}
+.applied{font-size:11.5px;opacity:.75}.applied.old{color:#b42318;opacity:1;font-weight:600}
 .head{background:var(--panel);display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:16px;align-items:center;padding:14px 18px 10px;flex:none}
 .verdict{font-size:21px;font-weight:800;color:#fff;padding:9px 18px;border-radius:8px;white-space:nowrap}
 .v-DROP{background:#b42318}.v-REJECT{background:#c4560b}.v-HOLD{background:#946200}.v-APPROVE{background:#1d7a3e}.v-NA{background:#5a6776}
@@ -448,7 +449,7 @@ if (typeof customElements !== "undefined" && !customElements.get("ob-review")) c
     const keep = [...app.querySelectorAll("[data-keep]")].map(e => [e.dataset.keep, e.scrollTop, e.scrollLeft]);
     app.className = "app" + (s.why ? "" : " nowhy");
     app.innerHTML = `<div class="head"><span class="verdict v-${obEsc(v)}">${obEsc(x.verdict_ko || OB_KO[v] || v)}</span>
-        <div><h2 class="title">${obEsc(this.name || "상품명 없음")}</h2><p class="meta">${obEsc(r.id || "")}${x.scope ? " · " + obEsc(x.scope) : ""}</p></div>
+        <div><h2 class="title">${obEsc(this.name || "상품명 없음")}</h2><p class="meta">${obEsc(r.id || "")}${x.scope ? " · " + obEsc(x.scope) : ""}</p>${r.applied ? `<p class="meta applied${/오래됨|읽지 못함/.test(r.applied) ? " old" : ""}">${obEsc(r.applied)}</p>` : ""}</div>
         <button type="button" class="btn" data-act="full">${full ? "전체 화면 닫기" : "전체 화면으로 보기"}</button></div>
       <div class="tabs" role="tablist">${OB_TABS.map(([k, ko]) => `<button type="button" class="tab" role="tab" data-act="tab" data-tab="${k}" aria-selected="${s.tab === k}">${ko}${count[k]
         ? `<span class="n">${count[k][0]}</span>${count[k][1] ? `<span class="n bad">${count[k][1]}</span>` : ""}` : ""}</button>`).join("")}</div>

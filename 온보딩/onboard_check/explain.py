@@ -29,7 +29,7 @@ NO_QUOTE_HOLD = "근거 문구 없음: 자료를 확인하지 못해 보류한 �
 
 # 검수 유형 → 그 유형을 설명하는 판정 메모 (legacy의 키)
 NOTE_BY_CHECK = {
-    "ALL_ROOT": ("ai_input_cut", "label_match", "label_lines", "label_options", "sdp_note"),
+    "ALL_ROOT": ("ai_applied", "ai_missed", "ai_differs", "ai_review_error", "ai_input_cut", "label_match", "label_lines", "label_options", "sdp_note"),
     "ML_ROOT": ("md_note", "md_dropped", "ml_where", "md_hint"),
     "MD_ROOT": ("md_gift", "md_parts", "md_labels", "md_scope", "md_note"),
     "DG_ROOT": ("paint_note", "candle_note", "marker_note", "item_note", "dg_fix_note", "dg_name", "cosmetic_fragrance", "cosmetic_label", "quasi_drug", "dg_basis", "ghs_where", "dg_doc_first"),

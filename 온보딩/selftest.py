@@ -2611,6 +2611,96 @@ _f171 = {k: v["facts"].get("cate5_origin") for k, v in _q171.items()}
 check("171 상세 글·다른 서류의 원산지도 보고, 라벨 원산지가 우선", _f171 == {"a": "제재국가", "b": "제재국가", "c": "비제재국가", "d": "비제재국가"}
       and "doc_origin" in dr.clean_detail({"kind": "chem_pledge", "doc_origin": "베트남"}) and bool(lb.ORIGIN_HINT_RE.search("Made in Vietnam")), _f171)
 
+# 172. 우레탄폼(발포 폴리우레탄 충진제)은 분사제(가스)로 뿜는 캔 제품 → 고압가스. 폼건·커터·2액형·원액·폼 보드·스펀지는 제외
+_fc172 = lb.foam_can
+check("172 우레탄폼 이름 판단", bool(_fc172("가나 폼 폴리우레탄 단열 충진제 1BOX (15ea)")) and bool(_fc172("다라폼 건용 750ml 폴리우레탄폼"))
+      and bool(_fc172("마바 우레탄 폼본드 건타입 750ml")) and bool(_fc172("단열재", "우레탄 폼")) and _fc172("우레탄폼건 보급형") == ""
+      and _fc172("폼 건 벨브 폼건용 무세척") == "" and _fc172("2액형 발포 우레탄 원액 세트") == "" and _fc172("우레탄 폼 보드 50T 단열재") == ""
+      and _fc172("우레탄 폼 스펀지 매트") == "")
+_n172 = {"172a": "시험용 폼 폴리우레탄 단열 충진제 1BOX (15ea)", "172b": "시험용 우레탄폼건 보급형"}
+with tempfile.TemporaryDirectory() as d:
+    _leg = lb.Legacy(os.path.join(HERE, "tests", "fake_engine"), d, allow_api=False)
+    for _id, _n in _n172.items():
+        _leg.s3.DATA[_id] = {"product_name": _n, "notices": [{"noticeCategoryDetailName": "품명", "content": _n}], "contents": []}
+        _leg.vision.DATA[_id] = []
+    _leg.index = _leg.s3.build_viid_index()
+    _q172 = {k[-1]: _leg.product({"viid": k}, {"switch": {}, "checks": {}, "exceptions": {}}) for k in _n172}
+    for _id in _n172:
+        _leg.s3.DATA.pop(_id, None)
+        _leg.vision.DATA.pop(_id, None)
+_f172 = {k: (v["facts"].get("gate_HPG"), v["facts"].get("hpg_status")) for k, v in _q172.items()}
+check("172 우레탄폼은 고압가스 대상(등록불가 쪽), 폼건은 아님", _f172["a"] == (True, "에어로졸/라이터/가스") and _f172["b"][0] is not True
+      and "우레탄폼" in _q172["a"].get("legacy", {}).get("hpg_note", ""), _f172)
+
+# 173. AI 전체 점검(기록 모드): 상품마다 모든 검수유형을 한 번에 묻고, 규칙이 놓친 것을 기록만 한다 (판정은 그대로)
+from onboard_check import ai_review as air  # noqa: E402
+_it173 = air.item_list(lb.load_dgtg())
+_a173 = air.clean({"dg_item": "방향제", "dg_quote": "차량용 방향제", "gas": "yes", "gas_quote": "원문에 없는 말", "cold": "no", "medical": "maybe"}, _it173, "차량용 방향제 송풍구")
+check("173 답 검사: 목록 밖 품목·근거 없는 yes는 모름으로", _a173["dg_item"][0] == "방향제" and _a173["gas"][0] == "unclear" and _a173["medical"][0] == "unclear"
+      and "방향제" in _it173 and "베이킹소다" not in _it173 and air.mode() in ("record", "off"), _a173)
+_m173, _o173 = air.compare({"dg_item": ("방향제", "방향제"), "gas": ("yes", "캔"), "cold": ("no", ""), "medical": ("yes", "통증")},
+                           {"gate_DG": False, "gate_HPG": False, "gate_CF": True}, {"gate_ML": "이미지 못 읽음"})
+check("173 대조: 규칙이 놓친 것만 기록, 규칙이 보류(모름)인 유형은 빼고, 반대 방향은 따로", len(_m173) == 2 and "위험물" in _m173[0] and "고압가스" in _m173[1]
+      and _o173 == ["AI 점검 — 냉장냉동: 규칙은 대상, AI는 대상 아님"], (_m173, _o173))
+with tempfile.TemporaryDirectory() as d:
+    _leg = lb.Legacy(os.path.join(HERE, "tests", "fake_engine"), d, allow_api=True)
+    _leg.md_ask = lambda prompt: ('{"dg_item": "해당 없음", "gas": "yes", "gas_quote": "750ml 캔", "cold": "no", "medical": "no", "firework": "no", "sanction": "no"}'
+                                  if "상품 입점 검수 중입니다" in prompt else "")
+    _leg.s3.DATA["173a"] = {"product_name": "시험용 틈새 충진재 750ml 캔", "notices": [{"noticeCategoryDetailName": "품명", "content": "충진재"}], "contents": []}
+    _leg.vision.DATA["173a"] = []
+    _leg.index = _leg.s3.build_viid_index()
+    _q173 = _leg.product({"viid": "173a"}, {"switch": {}, "checks": {}, "exceptions": {}})
+    _leg.s3.DATA.pop("173a", None)
+    _leg.vision.DATA.pop("173a", None)
+_l173 = _q173.get("legacy", {})
+check("173 판정 흐름: 규칙이 고압가스로 안 본 상품을 AI가 근거와 함께 고압가스로 보면 기록, 판정 값은 그대로",
+      any("고압가스" in x and "750ml 캔" in x for x in _l173.get("ai_missed", [])) and _q173["facts"].get("gate_HPG") is not True
+      and _l173.get("ai_review", {}).get("gas", {}).get("answer") == "yes", (_l173.get("ai_missed"), _l173.get("ai_review_error"), _q173["facts"].get("gate_HPG")))
+
+# 174. 디시전 2에도 AI 전체 점검 6가지를 같은 호출로 묻고, 확률을 기록에 붙인다 (판정은 그대로)
+from onboard_check import decision2 as _d2_174  # noqa: E402
+_rq174 = _d2_174.review_questions(["방향제", "양초"])
+_rows174 = _d2_174.compare({"review_gas": {"answer": "예", "p": 0.93, "p_yes": 0.93}, "review_cold": {"answer": "아니오", "p": 0.9, "p_yes": 0.1}},
+                            ours_review={"gas": False, "cold": None})
+check("174 디시전 2 질문 6가지와 비교 줄 (엔진이 모름이면 일치 칸 비움)", len(_rq174) == 6 and all(q["type"] == "noul" for q in _rq174.values())
+      and "방향제" in _rq174["review_dg_item"]["instructions"] and [r["same"] for r in _rows174] == ["X", ""]
+      and _rows174[0]["question"] == "AI 점검: 고압가스", _rows174)
+_m174a, _ = air.compare({"gas": ("yes", "750ml 캔")}, {"gate_HPG": False}, {}, {"gas": 0.93})
+_m174b, _ = air.compare({"gas": ("no", ""), "cold": ("unclear", "")}, {"gate_HPG": False, "gate_CF": False}, {}, {"gas": 0.9, "cold": 0.5})
+check("174 전체 점검 지적에 디시전 2 확률을 붙이고, 디시전 2만 0.8 이상으로 본 것은 따로 적음",
+      _m174a == ["AI 점검 — 고압가스: 규칙은 대상 아님, AI는 대상 — 근거 \"750ml 캔\" (디시전 2 확률 0.93)"]
+      and _m174b == ["AI 점검(디시전 2만) — 고압가스: 규칙은 대상 아님, 디시전 2 확률 0.90"], (_m174a, _m174b))
+
+# 176. 적용 상태: 수정 번호·커밋·규칙 파일이 최신인지 한 줄로, 규칙 파일이 오래된 까닭 알아내기
+import tempfile as _tf176  # noqa: E402
+from onboard_check import applied as ap  # noqa: E402
+with _tf176.TemporaryDirectory() as _d176:
+    _p1, _p2, _n176 = os.path.join(_d176, "a.json"), os.path.join(_d176, "b.json"), os.path.join(_d176, "n.md")
+    with open(_p1, "wb") as _f:
+        _f.write(b'{"nodes": {}}\r\n')
+    with open(_p2, "wb") as _f:
+        _f.write(b'{"nodes": {}}\n')
+    with open(_n176, "w", encoding="utf-8") as _f:
+        _f.write("# 변경 내용 (176가지 수정)\n")
+    _r176 = ap.stamp({"version": "from-cypher", "checks": []}, "", _p1)
+    _old176 = (ap.why_old({"version": "from-cypher"}, _p1), ap.why_old(_r176, _p2), ap.why_old({"version": "example"}, _p1))
+    with open(_p2, "wb") as _f:
+        _f.write(b'{"nodes": {"X": 1}}\n')
+    _old176 += (ap.why_old(_r176, _p2),)
+    _fix176 = ap.fix_count(_n176)
+check("176 규칙 파일이 오래된 까닭: 만든 기록 없음 / 줄바꿈만 다르면 최신 / 예제 규칙은 안 봄 / 보완 파일이 바뀌면 오래됨",
+      _old176 == ("만든 때 기록이 없는 예전 규칙 파일", "", "", "규칙 보완 파일이 바뀜") and _fix176 == 176 and ap.fix_count() >= 176, (_old176, _fix176))
+_l176 = (ap.line({"fix": 176, "commit": "abc1234", "rules": "최신", "built": "12-21 19:40", "why": ""}),
+         ap.line({"fix": 176, "commit": "", "rules": "오래됨", "built": "", "why": "규칙 보완 파일이 바뀜. 다시 만들지 못함: 파일 없음"}),
+         ap.line({"fix": 0, "commit": "", "rules": "", "built": "", "why": ""}))
+check("176 적용 상태 한 줄", _l176 == ("적용 상태: 수정 176까지 · 커밋 abc1234 · 판정 규칙 최신 (12-21 19:40 생성)",
+                                 "적용 상태: 수정 176까지 · 판정 규칙 오래됨 (규칙 보완 파일이 바뀜. 다시 만들지 못함: 파일 없음)", "적용 상태: 수정 번호 모름"), _l176)
+_no176 = "applied" in ENG.run(CLEAN)
+ENG.applied = _l176[0]
+_yes176 = ENG.run(CLEAN).get("applied")
+ENG.applied = ""
+check("176 엔진: 적용 상태를 채우면 결과에 들어가고, 안 채우면 없다", _no176 is False and _yes176 == _l176[0], (_no176, _yes176))
+
 print()
 print(f"{'실패 ' + str(len(fails)) + '건: ' + ', '.join(fails) if fails else '전부 통과'}")
 sys.exit(1 if fails else 0)

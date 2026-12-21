@@ -116,7 +116,7 @@ def legacy_reasons(product):
 
 # 판정 메모: 왜 그렇게 판단했는지 엔진이 남긴 설명 (예: '상세 한글 230자로 한글 설명이 충분함 → 통과').
 # 결과 파일(results.jsonl)의 'notes', 결과표의 '판정 메모' 열, why 명령에 나온다
-NOTE_KEYS = ("ai_input_cut", "paint_note", "candle_note", "marker_note", "item_note", "dg_fix_note", "sdp_note", "md_note", "md_dropped", "hpg_note", "tf_note", "sc_note", "ml_quote", "storage_alt", "storage_season", "storage_recommend",
+NOTE_KEYS = ("ai_applied", "ai_missed", "ai_differs", "ai_review_error", "ai_input_cut", "paint_note", "candle_note", "marker_note", "item_note", "dg_fix_note", "sdp_note", "md_note", "md_dropped", "hpg_note", "tf_note", "sc_note", "ml_quote", "storage_alt", "storage_season", "storage_recommend",
              "storage_food", "storage_ai", "storage_temp", "storage_nonfood", "storage_lowtemp", "storage_ignored", "storage_scope", "storage_scope_cut", "storage_scope_clear", "storage_sdp_text", "md_scope", "md_labels", "ml_where", "grain_note", "storage_banner", "banner_note", "label_match", "label_lines", "label_options", "md_gift", "md_parts", "cosmetic_label",
              "cosmetic_fragrance", "quasi_drug", "dg_name", "dg_basis", "sc_origin_ing", "doc_note", "gate_note", "word_note", "md_hint",
              "ghs_where")
@@ -572,7 +572,8 @@ def summary_data(results, rows, workers=None):
         b = by_final.setdefault(r.get("새엔진", ""), [0, 0])
         b[0] += 1
         b[1] += r.get("일치") == "O"
-    return {"total": len(rows), "finals": {k: sum(1 for r in rows if r.get("새엔진") == k) for k in ("DROP", "REJECT", "HOLD", "APPROVE")},
+    applied = next((r.get("applied") for r in results.values() if r.get("applied")), "")
+    return {"applied": applied, "total": len(rows), "finals": {k: sum(1 for r in rows if r.get("새엔진") == k) for k in ("DROP", "REJECT", "HOLD", "APPROVE")},
             "missing": sum(1 for r in rows if r.get("못 읽은 자료")), "types": [(names[k], by_type[k]) for k in names],
             "top": sorted(top.items(), key=lambda kv: -len(kv[1]))[:12],
             "work": (len(work), sum(1 for r in work if r.get("일치") == "O")), "by_final": by_final,
@@ -605,6 +606,8 @@ def _summary_sheet(ws, d, openpyxl):
     W = (56, 12, 12, 12, 12, 12)
     for col, w in zip("ABCDEF", W):
         ws.column_dimensions[col].width = w
+    if d.get("applied"):  # 이 결과를 만든 도구의 적용 상태 (수정 176)
+        put([d["applied"]], bold="오래됨" in d["applied"], ink="B42318" if "오래됨" in d["applied"] else None)
     title("판정")
     put(["판정", "건수", "비율"], head=True)
     for k in order:

@@ -43,6 +43,7 @@ import sys
 import time
 
 from . import explain
+from . import ai_review as air
 from . import word_judge as wj
 from . import banner as bn
 from . import chem_lookup as chem
@@ -540,12 +541,28 @@ def metal_can(x):
 AXIAL_RE = re.compile(r"축압식|(?<![A-Za-z])ABC(?![A-Za-z])|분말")
 
 
+# 우레탄폼(발포 폴리우레탄 충진제)은 캔 안의 분사제(가스)로 뿜어내는 제품이라 고압가스 대상이다 (수정 172).
+# 폼건·커터 같은 도구, 2액형·원액(주입식)은 가스 캔이 아니므로 뺀다
+HPG_FOAM_RE = re.compile(r"(?:폴리)?우레탄\s*폼|PU\s*폼|폼\s*(?:폴리)?우레탄|우레탄\s*(?:단열\s*)?충[진전]|발포\s*우레탄|(?:단열|틈새)\s*충[진전]\s*폼", re.I)
+HPG_FOAM_NOT_RE = re.compile(r"폼\s*건(?!\s*(?:용|타입|형))|건\s*세척|커터|노즐|2\s*액|이액|원액|[AB]\s*액|주입식|스펀지|매트|폼\s*(?:보드|패널|시트|판)|단열\s*(?:보드|판재)|[0-9]+\s*T\b", re.I)
+
+
+def foam_can(name, ptype=""):
+    """우레탄폼 캔 제품이면 찾은 말, 아니면 ''."""
+    name, ptype = str(name or ""), str(ptype or "")
+    m = HPG_FOAM_RE.search(name) or HPG_FOAM_RE.search(ptype)
+    return m.group(0).strip() if m and not HPG_FOAM_NOT_RE.search(f"{name} {ptype}") else ""
+
+
 def hpg_suspect(name, und, images, attrs=""):
     """용기를 확인해야 하는 상품인지. 이유(빈 문자열이면 아님)."""
     if any(wl_has(w, name) for w in ("라이터", "소화기")):
         return ""  # 전용 규칙이 있다
     if any(wl_has(w, name) for w in HPG_WATCH_NOT):
         return ""
+    foam = foam_can(name, (und or {}).get("product_type"))
+    if foam:
+        return f"분사제로 뿜는 캔 제품 '{foam}'"
     m = CAN_WORD_RE.search(f"{name} {attrs}")
     if m:
         return f"상품 속성·상품명에 '{m.group(0)}'"
@@ -3647,6 +3664,11 @@ class Legacy:
                         self.decision2_compare(env, out)
                     except Exception as e:
                         out["legacy"]["decision2_error"] = f"{type(e).__name__}: {e}"
+                if air.mode() != "off":  # AI 전체 점검(놓친 것 찾기). 기록만 하고 판정은 바꾸지 않는다 (수정 173)
+                    try:
+                        self.ai_review_record(env, out)
+                    except Exception as e:
+                        out["legacy"]["ai_review_error"] = f"{type(e).__name__}: {e}"
                 try:  # 근거 문구의 위치 찾기. 실패해도 판정에는 영향 없음
                     out["evidence"] = explain.collect(env, out)
                     out["image_view"] = image_view_rows(env, getattr(self.config, "CDN_BASE", "") or "")
@@ -3659,6 +3681,55 @@ class Legacy:
                 out["unknown"] = {k: why for k in _all_fact_keys(facts_spec)}
         return out
 
+    def ai_review_ask(self, name, ptype, text, out=None):
+        """AI 전체 점검 질문 한 번 → 검사한 답 {칸: (값, 근거)} 또는 None(못 물음). 같은 글은 다시 묻지 않는다."""
+        text = str(text or "")[:AI_TEXT_MAX]
+        items = air.item_list(load_dgtg())
+        prompt = air.PROMPT.format(name=name or "", ptype=ptype or "-", text=text or "-", items=", ".join(items))
+        p = os.path.join(self.storage_ai_dir, "review_" + hashlib.md5(prompt.encode("utf-8")).hexdigest() + ".json")
+        raw = None
+        try:
+            with open(p, encoding="utf-8") as f:
+                raw = json.load(f)
+        except (OSError, ValueError):
+            pass
+        if raw is None:
+            if not self.allow_api:
+                return None
+            try:
+                raw = _parse_vision({"result": self.md_ask(prompt) or ""})
+            except Exception as e:
+                MON.record(f"LLM(AI 전체 점검): {type(e).__name__}")
+                if out is not None:
+                    out.setdefault("legacy", {})["ai_review_error"] = f"AI에게 묻지 못함: {type(e).__name__}"
+                return None
+            if not isinstance(raw, dict):
+                if out is not None:
+                    out.setdefault("legacy", {})["ai_review_error"] = "AI 답 형식이 다름"
+                return None
+            os.makedirs(self.storage_ai_dir, exist_ok=True)
+            with open(p, "w", encoding="utf-8") as f:
+                json.dump(raw, f, ensure_ascii=False)
+        return air.clean(raw, items, f"{name} {text}")
+
+    def ai_review_record(self, env, out):
+        """AI 전체 점검: 읽은 글자 전체로 모든 검수유형을 한 번에 묻고, 규칙이 놓친 것을 기록한다.
+        적용 모드에서 상품 파악 때 이미 물었으면 그 답을 쓴다 (다시 묻지 않음)."""
+        ans = env.get("ai_review_ans")
+        if ans is None:
+            text = air.build_text(env.get("notices", ""), env.get("vision_text", ""), env.get("sdp_text", ""), env.get("doc_text", ""))
+            ans = self.ai_review_ask(env.get("name", ""), env.get("product_type", ""), text, out)
+        if not ans:
+            return
+        items = None
+        missed, other = air.compare(ans, out.get("facts") or {}, out.get("unknown") or {}, out.get("legacy", {}).get("ai_review_d2"))
+        leg = out.setdefault("legacy", {})
+        leg["ai_review"] = {k: {"answer": v, "quote": q} for k, (v, q) in ans.items()}
+        if missed:
+            leg["ai_missed"] = missed
+        if other:
+            leg["ai_differs"] = other
+
     def decision2_compare(self, env, out):
         """판단 전용 AI에 같은 질문을 물어 지금 엔진의 답과 나란히 적는다 → out["legacy"]["decision2"]. 글자만 보낸다."""
         facts = out.get("facts") or {}
@@ -3666,13 +3737,23 @@ class Legacy:
         sentences = list(sc.get("sentences") or [])
         ask_notmd = bool(env.get("said_not_md") or facts.get("gate_MD") is True)
         qs = d2.questions(ask_notmd, sentences)
+        if air.mode() != "off":  # AI 전체 점검과 같은 6가지도 같은 호출로 묻는다 (수정 174)
+            qs.update(d2.review_questions(air.item_list(load_dgtg())))
         text = d2.input_text(env.get("name", ""), "", env.get("notices", ""), f"{env.get('vision_text', '')} {env.get('sdp_text', '')}".strip())
         got, why = d2.ask(self.d2_cfg, text, qs, self.d2_dir, self.allow_api)
         if why:
             out["legacy"]["decision2_error"] = why
         ml = facts.get("gate_ML")
+        unknown = out.get("unknown") or {}
+        ours_review = {}
+        for key, _, _ in air.TYPES:
+            yes, unk = air.rule_state(key, facts, unknown)
+            ours_review[key] = None if unk else yes
         rows = d2.compare(got, ml if isinstance(ml, bool) else None, bool(env.get("said_not_md")) if ask_notmd else None,
-                          sentences, sc.get("ours") or {})
+                          sentences, sc.get("ours") or {}, ours_review)
+        rev = {k[len(d2.Q_REV):]: a.get("p_yes") for k, a in got.items() if k.startswith(d2.Q_REV) and a.get("p_yes") is not None}
+        if rev:
+            out["legacy"]["ai_review_d2"] = rev
         if rows:
             out["legacy"]["decision2"] = rows
 
@@ -3793,6 +3874,15 @@ class Legacy:
                                                   fixed=bool(_paint_why or _mk_why or _cw))
         if _im_note:
             out.setdefault("legacy", {})["item_note"] = _im_note
+        # AI 전체 점검을 판정에 반영 (수정 175, 적용 모드). 위험물 품목명이 비었으면 AI가 근거와 함께 고른 품목으로
+        _ar, _ar_applied = None, []
+        if air.mode() == "apply" and understanding:
+            _ar = self.ai_review_ask(name, understanding.get("product_type", ""),
+                                     air.build_text(notices, vision_text, " ".join(_sdp_texts(s3_data))), out)
+            _ari, _arq = (_ar or {}).get("dg_item", ("", ""))
+            if _ari and _ari not in ("해당 없음", "모름") and not understanding.get("dg_tg_match") and "해당 없음" not in (_im_note or ""):
+                understanding = dict(understanding, dg_tg_match=_ari, contains_hazardous=True)
+                _ar_applied.append(f"위험물 품목 '{_ari}'" + (f" — 근거 \"{_arq[:50]}\"" if _arq else ""))
         self.ucache.forced = understanding
         # 기존 엔진의 분류는 상품 이해를 자기 캐시(_understand_cache)에서 먼저 꺼낸다. 위에서 AI를 부를 때 원래 답이 그 캐시에 들어가므로,
         # 바로잡은 상품 이해(페인트·마카·초)를 캐시에도 넣어야 분류까지 전달된다 (수정 166: 랩탑에서 확인한 원인)
@@ -3811,6 +3901,14 @@ class Legacy:
             categories = [c for c in categories if c[0] != "_dg_no_hazard"] + [("DG/TG", f"dg_match:{_u_item}")]
             out.setdefault("legacy", {})["dg_fix_note"] = (f"바로잡은 품목 '{_u_item}'이 기존 엔진 분류에 빠져 있어 위험물 분류를 직접 넣음"
                                                           + (" ('위험물 없음' 분류는 지움)" if _dropped else ""))
+        if _ar:  # 고압가스·냉장냉동·꽃불류·제재국가: AI가 근거와 함께 '대상'이면 그 유형으로 분류한다 (수정 175)
+            for _k, _cat, _nm in air.APPLY_CATS:
+                _v, _q = _ar.get(_k, ("", ""))
+                if _v == "yes" and not any(c[0] == _cat for c in categories):
+                    categories = list(categories) + [(_cat, f"ai_review:{_q[:40]}")]
+                    _ar_applied.append(f"{_nm}" + (f" — 근거 \"{_q[:50]}\"" if _q else ""))
+        if _ar_applied:
+            out.setdefault("legacy", {})["ai_applied"] = ["AI 점검 반영 — 규칙이 놓친 " + x for x in _ar_applied]
         if self.ucache.last_failed:
             # 원인을 결과표에서 바로 보이게: 호출 오류가 기록됐으면 그 말을, 없으면 응답을 읽지 못한 것
             why = sorted({f for f in fails[mark:] if f.startswith("LLM")})
@@ -4211,6 +4309,7 @@ class Legacy:
                 "ai_md": understanding.get("medical_device"), "ghs_types": ghs_types, "und": understanding,
                 "pet_edible": pet_edible, "pet_unsure": understanding.get("_pet_unsure", ""), "storage": storage_comparison,
                 "has_banner": has_banner, "doc_storage": doc_storage, "viid": viid,
+                "ai_review_ans": _ar,
                 "banner_state": self.banner_state(vision_data) if has_banner and understanding.get("is_food") and not doc_storage and banner_grain(name) else ("", "")}
 
     # ---- fact 계산 ----
@@ -5278,7 +5377,9 @@ class Legacy:
         elif env.get("hpg_suspect"):
             decision, why = hpg_container(env["vision"], f"{env['name']} {blob} {env['tags']} {re.sub(r'<[^>]+>', ' ', env.get('sdp_text', ''))}",
                                           env.get("attrs_text", ""), env.get("doc_text", ""), env["ghs_types"])
-            if env.get("gas_mark_two"):  # AI와 도형 검사가 모두 가스실린더 그림문자를 봄
+            if str(env.get("hpg_suspect") or "").startswith("분사제로 뿜는 캔 제품"):
+                decision, why = "drop", "우레탄폼은 캔 안의 분사제(가스)로 뿜어내는 제품 → 고압가스 대상 (수정 172)"
+            elif env.get("gas_mark_two"):  # AI와 도형 검사가 모두 가스실린더 그림문자를 봄
                 decision, why = "drop", "가스실린더 그림문자 확인 (AI와 도형 검사 모두) → 고압가스 대상"
             elif env.get("gas_mark") and decision != "drop":
                 decision, why = "hold", "가스실린더 그림문자가 보임 (AI 판독). 맞으면 고압가스 등록불가이므로 그림을 확인"
