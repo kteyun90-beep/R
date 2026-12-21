@@ -844,6 +844,9 @@ CANDLE_NOT_RE = re.compile(r"LED|엘이디|전자|건전지|충전|워머|홀더
 # 초가 주된 상품이 아니어도 구성에 들어 있으면 같다: "케이크 반지(초 포함)" (수정 157). '기초 포함'·'LED초 포함'·'초 미포함'은 아니다
 CANDLE_WITH_RE = re.compile(r"(?<![가-힣0-9A-Za-z])(?:양|생일|케이크|케익|숫자|파티|향)?초\s*(?:가\s*)?(?:포함|동봉|증정)|캔들\s*(?:포함|동봉|증정)")
 CANDLE_FAKE_RE = re.compile(r"LED|엘이디|전자|건전지|충전", re.I)
+# 캔들 만들기 키트에는 몰드·심지가 같이 들어 있는 경우가 많다. 키트이면 몰드·심지는 제외 단어로 보지 않는다 (수정 165)
+CANDLE_KIT_RE = re.compile(r"만들기|DIY|키트|kit", re.I)
+CANDLE_KIT_NOT_RE = re.compile(r"LED|엘이디|전자|건전지|충전|워머|홀더|촛대|받침|조명|무드등|스너퍼|소등|가위|라이터", re.I)
 
 
 def candle_item(item, ptype, name=""):
@@ -854,7 +857,7 @@ def candle_item(item, ptype, name=""):
     m = CANDLE_WITH_RE.search(f"{ptype} / {name}")
     if m and not CANDLE_FAKE_RE.search(f"{ptype} {name}"):
         return "양초", f"'{m.group(0).strip()}' 표시"
-    if CANDLE_TYPE_RE.search(ptype) and not CANDLE_NOT_RE.search(ptype):
+    if CANDLE_TYPE_RE.search(ptype) and not (CANDLE_KIT_NOT_RE if CANDLE_KIT_RE.search(ptype) else CANDLE_NOT_RE).search(ptype):
         return "양초", f"상품 종류 '{ptype[:30]}'"
     return "", ""
 

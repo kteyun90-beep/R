@@ -2470,6 +2470,11 @@ _f164b, _n164b = lb.ai_focus(" ".join(f"성분{i} 혼합" + "ㅁ" * 200 for i in
 check("164 근거 자리를 다 담지 못하면 메모, 짧은 글은 그대로", "30곳 중" in _n164b and lb.ai_focus("짧은 글", ["x"], 100) == ("짧은 글", "")
       and "근거 단어가 없음" in lb.ai_focus("가" * 3000, ["없는말"], 500)[1] and wj.MAX_WORDS >= 20 and lb.SCOPE_MAX >= 30, _n164b)
 
+# 165. 캔들 만들기 키트는 몰드·심지가 같이 들어 있어도 양초로 본다 (몰드·심지만 파는 상품, LED·홀더 키트는 그대로 제외)
+_c165 = lambda t: lb.candle_item(None, t, "")[0]
+check("165 몰드·심지가 든 캔들 키트도 양초", _c165("캔들 만들기 키트(몰드·심지 포함)") == "양초" and _c165("캔들 DIY 키트 심지 몰드 왁스") == "양초"
+      and _c165("실리콘 캔들 몰드") == "" and _c165("캔들 심지 100개") == "" and _c165("LED 캔들 만들기 키트") == "" and _c165("캔들 홀더 만들기 키트") == "")
+
 print()
 print(f"{'실패 ' + str(len(fails)) + '건: ' + ', '.join(fails) if fails else '전부 통과'}")
 sys.exit(1 if fails else 0)
