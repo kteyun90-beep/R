@@ -3231,6 +3231,39 @@ check("204 기준: 가스 여부를 모르는 기구는 증빙 요청 / 식품 �
       "알 수 없으면 REJECT(가스가 들어 있는지" in " ".join(_crit180["types"]["HPG"]["verdict"]) and "서류에 보관방법이 적혀 있고" in _cf204
       and "품목제조신고증의 ‘보존 및 유통기준’ 칸" in _cf204 and "등록불가 보관방법이면 DROP" in _cf204 and "'10℃ 이상에서 보관'은 0~10℃가 빠져 DROP" in _cf204, "")
 
+check("205 기준: 공문 세 가지(발행 주체, 문구, 번호 일치) / 원산지 확인 품목에 꽃차·잎차·허브차, 허브, 향신료(식품일 때만)",
+      "① 발행 주체가 제조사" in " ".join(_crit180["types"]["CF"]["verdict"]) and "품목제조보고서 없음" in " ".join(_crit180["types"]["CF"]["verdict"])
+      and "꽃차·잎차·허브차, 허브, 향신료" in " ".join(_crit180["types"]["SC"]["verdict"]) and "먹는 식품일 때만" in " ".join(_crit180["types"]["SC"]["verdict"]), "")
+# 206. 서류 내용 지문: 내용이 같은 파일을 다른 경로로 내면 다시 읽지 않는다
+class _Docp206:
+    def __init__(self):
+        self.calls = []
+    def _auto_parse_one(self, path, label):
+        self.calls.append(path)
+        return {"label": label, "path": path, "parse": {"summary": "ok"}}
+_lg206 = lb.Legacy.__new__(lb.Legacy)
+_lg206.docp, _lg206.allow_api, _lg206._doc_why = _Docp206(), True, {}
+_lg206.doc_fp_dir, _lg206.detail_dir, _lg206.doc_retry_dir = tempfile.mkdtemp(), tempfile.mkdtemp(), tempfile.mkdtemp()
+_files206 = {"a/1.pdf": b"SAME", "b/2.pdf": b"SAME", "c/3.pdf": b"OTHER"}
+_got206 = []
+def _bytes206(p):
+    _got206.append(p)
+    if p not in _files206:
+        raise RuntimeError("없음")
+    return _files206[p], "application/pdf"
+_lg206._doc_bytes = _bytes206
+_lg206._doc_fp_wrap()
+_k206 = [_lg206.doc_key(p) for p in ("a/1.pdf", "b/2.pdf", "c/3.pdf", "b/2.pdf", "x/9.pdf")]
+_r206 = _lg206.docp._auto_parse_one("b/2.pdf", "확약서")
+_lg206b = lb.Legacy.__new__(lb.Legacy)   # 새로 켠 뒤에도 적어 둔 지문을 쓴다
+_lg206b.allow_api, _lg206b.doc_fp_dir, _lg206b._doc_bytes = True, _lg206.doc_fp_dir, (lambda p: (_ for _ in ()).throw(RuntimeError("받지 않아야 함")))
+check("206 서류 지문: 내용이 같은 파일은 처음 본 경로의 저장본을 쓰고, 경로는 이 상품 것으로 돌려주며, 한 번 본 경로는 다시 받지 않는다",
+      _k206 == ["a/1.pdf", "a/1.pdf", "c/3.pdf", "a/1.pdf", "x/9.pdf"] and _got206.count("b/2.pdf") == 1
+      and _lg206.docp.calls == ["a/1.pdf"] and _r206 == {"label": "확약서", "path": "b/2.pdf", "parse": {"summary": "ok"}}
+      and _lg206b.doc_key("b/2.pdf") == "a/1.pdf" and getattr(_lg206, "doc_fp_hits", 0) == 1, (_k206, _got206, _r206))
+check("206 서류 지문: 파일을 못 받거나 설정이 없으면 예전처럼 받은 경로를 쓴다",
+      _lg206.doc_key("x/9.pdf") == "x/9.pdf" and lb.Legacy.__new__(lb.Legacy).doc_key("q.pdf") == "q.pdf", "")
+
 # ---- 수정 201: AI 비용을 길목에서 종류별로 센다 ----
 class _P201:
     def __init__(self, mt=None):

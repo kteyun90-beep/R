@@ -765,6 +765,7 @@ class Usage:
 
 
 USE = Usage()
+DOC_FP_LOCK = threading.Lock()
 
 
 def call_kind(contents):
@@ -2709,6 +2710,8 @@ class Legacy:
         self._doc_fail_note = {}  # viid → 끝내 못 읽은 서류가 어떤 파일인지
         self._doc_why = {}  # 서류 경로 → 못 읽은 원인
         self.doc_retry_dir = os.path.join(cache_dir, "doc_retry")  # 기존 엔진이 못 읽어 이 도구가 다시 읽은 서류
+        self.doc_fp_dir = os.path.join(cache_dir, "doc_fp")  # 서류 내용 지문: 같은 파일을 다른 상품에 내면 다시 읽지 않는다 (수정 206)
+        self._doc_fp_wrap()
         self._s3_memo = {}
         self.timing = {}
         self.ucache = UnderstandCache(os.path.join(cache_dir, "understand"), allow_api)
@@ -2916,6 +2919,66 @@ class Legacy:
         model = GenerativeModel(getattr(self.classify, "GEMINI_MODEL", None) or getattr(self.config, "GEMINI_MODEL"))
         return model.generate_content(prompt).text
 
+    def doc_key(self, path):
+        """서류 저장에 쓸 경로. 내용이 같은 파일을 전에 읽었으면 그때의 경로를 돌려준다 (수정 206).
+
+        처음 보는 경로면 파일을 받아 내용 지문을 내고 <캐시>/doc_fp/index.json 에 적는다 (AI 호출 없음).
+        파일을 못 받거나 설정이 없으면 받은 경로를 그대로 돌려준다 (예전과 같은 동작)."""
+        path, d = str(path or ""), getattr(self, "doc_fp_dir", None)
+        if not path or not d or not getattr(self, "allow_api", False):
+            return path
+        with DOC_FP_LOCK:
+            idx = getattr(self, "_doc_fp", None)
+            if idx is None:
+                try:
+                    with open(os.path.join(d, "index.json"), encoding="utf-8") as f:
+                        idx = json.load(f)
+                except (OSError, ValueError):
+                    idx = {}
+                idx.setdefault("sha", {})
+                idx.setdefault("path", {})
+                self._doc_fp = idx
+            sha = idx["path"].get(path)
+            if sha:
+                return idx["sha"].get(sha) or path
+        try:
+            data = self._doc_bytes(path)[0]
+        except Exception:
+            return path
+        if not data:
+            return path
+        sha = hashlib.sha256(data).hexdigest()
+        with DOC_FP_LOCK:
+            first = idx["sha"].setdefault(sha, path)
+            idx["path"][path] = sha
+            if first != path:
+                self.doc_fp_hits = getattr(self, "doc_fp_hits", 0) + 1
+            try:
+                os.makedirs(d, exist_ok=True)
+                tmp = os.path.join(d, "index.json.tmp")
+                with open(tmp, "w", encoding="utf-8") as f:
+                    json.dump(idx, f, ensure_ascii=False)
+                os.replace(tmp, os.path.join(d, "index.json"))
+            except OSError:
+                pass
+        return first
+
+    def _doc_fp_wrap(self):
+        """기존 엔진의 서류 한 건 읽기를 감싼다: 내용이 같은 파일을 전에 읽었으면 그 저장본을 쓴다. 엔진 파일과 엔진 저장본은 건드리지 않는다."""
+        orig = getattr(self.docp, "_auto_parse_one", None)
+        if orig is None or getattr(orig, "_fp", False):
+            return
+
+        def one(path, label):
+            first = self.doc_key(path)
+            if first == path:
+                return orig(path, label)
+            got = orig(first, label)
+            return dict(got, path=path, label=label) if isinstance(got, dict) else got
+
+        one._fp = True
+        self.docp._auto_parse_one = one
+
     def _doc_bytes(self, path):
         """첨부 서류 파일을 기존 엔진과 같은 저장소에서 읽는다 → (내용, 파일 종류)."""
         key = f"{getattr(self.config, 'S3_PREFIX', '')}{path}"
@@ -3094,10 +3157,10 @@ class Legacy:
         prompt = getattr(self.docp, "PROMPT_PDF", "")
         if not prompt or not self.allow_api:
             return None
-        cache = os.path.join(self.doc_retry_dir, hashlib.md5(path.encode()).hexdigest() + ".json")
+        cache = os.path.join(self.doc_retry_dir, hashlib.md5(self.doc_key(path).encode()).hexdigest() + ".json")
         try:
             with open(cache, encoding="utf-8") as f:
-                return json.load(f)
+                return dict(json.load(f), path=path, label=label)  # 내용이 같은 다른 경로의 저장본일 수 있다 (수정 206)
         except (OSError, ValueError):
             pass
         got, why = self._patient(lambda: self._doc_bytes(path))
@@ -3143,7 +3206,7 @@ class Legacy:
         path = str((doc or {}).get("path") or "")
         if not path:
             return None
-        cache = os.path.join(self.detail_dir, hashlib.md5(path.encode()).hexdigest() + ".json")
+        cache = os.path.join(self.detail_dir, hashlib.md5(self.doc_key(path).encode()).hexdigest() + ".json")
         old = None
         try:
             with open(cache, encoding="utf-8") as f:
