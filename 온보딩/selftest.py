@@ -3195,6 +3195,17 @@ except ValueError:
     _e196 = _n196["n"] == 1
 check("196 재시도: 연결이 끊긴 오류는 쉬었다가 다시 부르고(세 번까지), 다른 오류는 바로 올린다", _ok196 == "ok" and _n196b == 3 and _e196, (_ok196, _n196b, _e196))
 
+# ---- 수정 197: 고시정보만으로는 보관방법 인정 안 함, 가스 점화 기구, 상품 종류, 신체 보호대 ----
+_s197 = fr180.sources_of({"text": {"name": "차량용 거울걸이 꽃 리본 장식"}, "legacy": {"product_type": "석고방향제"}})
+_flat197 = " ".join(x["text"] for x in _s197)
+check("197 상품 종류: 상품명에 품목 이름이 없어도 기존 도구가 이해한 상품 종류가 자료에 들어가 품목표에 걸린다",
+      any(x["src"] == "상품 종류" and x["text"] == "석고방향제" for x in _s197) and any("방향제" in r for r in fr180.item_rows(lb.load_dgtg(), _flat197)), fr180.item_rows(lb.load_dgtg(), _flat197))
+check("197 기준: 고시정보에만 있는 보관방법은 인정하지 않고, 가스 토치는 고압가스 대상이며, 신체 보호대는 소명이 없으면 반려",
+      any("고시정보에만" in x and "확인된 것으로 치지 않는다" in x for x in _crit180["types"]["CF"]["verdict"]) and "가스 토치" in _crit180["types"]["HPG"]["target"]
+      and any("신체 보호대" in x and "효능 문구가 없어도" in x for x in _crit180["types"]["ML"]["verdict"]), "")
+check("197 품목표: 생일초·케이크초·파티초가 초류로 걸리고, 촛불 모양 조명은 걸리지 않는다",
+      all(fr180.item_rows(lb.load_dgtg(), n) for n in ("가나 생일초 10개입", "다라 케이크초", "마바 파티초 세트")) and not fr180.item_rows(lb.load_dgtg(), "촛불 모양 LED 조명"), "")
+
 print()
 print(f"{'실패 ' + str(len(fails)) + '건: ' + ', '.join(fails) if fails else '전부 통과'}")
 sys.exit(1 if fails else 0)
