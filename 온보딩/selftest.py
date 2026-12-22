@@ -2917,7 +2917,6 @@ with tempfile.TemporaryDirectory() as _d180:
         _asked180.append((stage, len(files)))
         return _ans180(quote="방향제"), 5000, 400, False, True
     _lg180.forest_gen = _gen180
-    _lg180.forest_cfg["stages"]["judge"]["model"] = "gemini-3.8-flash"
     _on180 = _lg180.product({"viid": "1"}, SPEC)
     _fo180 = _on180["legacy"].get("forest") or {}
     os.environ["ONBOARD_FOREST"] = "off"
@@ -2926,6 +2925,7 @@ with tempfile.TemporaryDirectory() as _d180:
     check("180 연결: 기존 판정에 쓰는 값은 신규 방식을 켜도 꺼도 같다", _on180["facts"] == _off180["facts"] and _on180["unknown"] == _off180["unknown"] and "forest" not in _off180["legacy"])
     _fc180 = _lg180.forest_cost()
     check("180 연결: 비용 요약에 이번 실행의 신규 방식 단계가 잡힌다", _fc180 and _fc180["items"] == 1 and any(r[0] == "숲 보기 + 판정" for r in _fc180["rows"]), _fc180)
+    check("180 연결: 모델 칸을 비워 둬도 실제 모델 이름으로 단가를 찾는다 (단가 모름이 아님)", _lg180.forest_cfg["stages"]["judge"]["model"] and not _fo180["cost"]["judge"]["unknown"] and _fo180["cost_usd"] > 0, (_lg180.forest_cfg["stages"]["judge"], _fo180.get("cost")))
     cb180.current.update(book=None, read=None, saved=None)
 
 print()

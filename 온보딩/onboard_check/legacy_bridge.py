@@ -3753,6 +3753,8 @@ class Legacy:
         self.book = cb.Book(prices, self.forest_cfg["krw"], os.path.join(self.forest_dir, "cost.json"))
         if self.d2_cfg:
             self.forest_cfg["stages"]["sure"]["model"] = self.d2_cfg["model"]
+        for k in ("find", "judge", "relook"):  # 모델 칸을 비워 두면 실제로 부르는 모델 이름으로 채운다 (비용 단가를 그 이름으로 찾는다)
+            self.forest_cfg["stages"][k]["model"] = self._forest_model(k)[0]
         cb.current.update(book=self.book, read=self.read_cost)
         self.forest_gen = self._forest_gen      # 테스트에서 바꿔 끼울 수 있다
         self.forest_embed = self._forest_embed
