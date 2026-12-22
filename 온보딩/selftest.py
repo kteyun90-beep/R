@@ -2651,7 +2651,11 @@ with tempfile.TemporaryDirectory() as d:
     _leg.s3.DATA["173a"] = {"product_name": "시험용 틈새 충진재 750ml 캔", "notices": [{"noticeCategoryDetailName": "품명", "content": "충진재"}], "contents": []}
     _leg.vision.DATA["173a"] = []
     _leg.index = _leg.s3.build_viid_index()
-    _q173 = _leg.product({"viid": "173a"}, {"switch": {}, "checks": {}, "exceptions": {}})
+    _mode173, air.mode = air.mode, (lambda path=None: "record")  # 설정에서는 꺼 두었다(수정 200). 켰을 때의 동작을 본다
+    try:
+        _q173 = _leg.product({"viid": "173a"}, {"switch": {}, "checks": {}, "exceptions": {}})
+    finally:
+        air.mode = _mode173
     _leg.s3.DATA.pop("173a", None)
     _leg.vision.DATA.pop("173a", None)
 _l173 = _q173.get("legacy", {})
@@ -3203,6 +3207,14 @@ check("198 검색 태그: 신규 방식의 자료에 '검색 태그'로 들어�
       any(x["src"] == "검색 태그" and "의료용" in x["text"] for x in _s198)
       and all(any("검색 태그" in v for v in _crit180["types"][k]["verdict"]) for k in ("ML", "MD", "DG", "HPG", "TF", "CF", "SC"))
       and any("보관 지시가 아니다" in v for v in _crit180["types"]["CF"]["verdict"]) and any("원산지 근거가 아니다" in v for v in _crit180["types"]["SC"]["verdict"]), "")
+
+check("199 기준: 향을 입혀 쓰는 소품은 향이 들었는지로 판단하고, 알 수 없으면 서류 요청",
+      any("향을 입혀 쓰는 소품" in x and "알 수 없으면 REJECT" in x for x in _crit180["types"]["DG"]["verdict"]), "")
+_c200 = os.path.join(tempfile.mkdtemp(), "m.json")
+io.open(_c200, "w", encoding="utf-8").write('{"d2_compare": "on"}')
+check("200 끄기: AI 전체 점검과 디시전2 비교는 설정에서 꺼져 있고, 설정이 없거나 on이면 비교는 켜진다 (신규 방식의 확신 재기와는 따로)",
+      air.mode() == "off" and air.d2_compare_on() is False and air.d2_compare_on(_c200) is True and air.d2_compare_on(_c200 + ".none") is True
+      and "air.d2_compare_on()" in io.open(os.path.join(HERE, "onboard_check", "legacy_bridge.py"), encoding="utf-8").read(), (air.mode(), air.d2_compare_on()))
 
 print()
 print(f"{'실패 ' + str(len(fails)) + '건: ' + ', '.join(fails) if fails else '전부 통과'}")

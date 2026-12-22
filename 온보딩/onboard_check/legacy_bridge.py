@@ -3688,7 +3688,7 @@ class Legacy:
                 self._facts(env, out, facts_spec)
                 if env.get("product_type"):
                     out["legacy"].setdefault("product_type", env["product_type"])
-                if self.d2_cfg:  # 판단 전용 AI 비교 기록. 판정에는 쓰지 않고, 실패해도 영향 없음
+                if self.d2_cfg and air.d2_compare_on():  # 판단 전용 AI 비교 기록. 판정에는 쓰지 않고, 실패해도 영향 없음
                     try:
                         self.decision2_compare(env, out)
                     except Exception as e:

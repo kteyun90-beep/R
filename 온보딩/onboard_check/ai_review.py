@@ -62,6 +62,15 @@ def mode(path=None) -> str:
     return v if v in ("apply", "record", "off") else "record"
 
 
+def d2_compare_on(path=None) -> bool:
+    """판단 전용 AI '비교' 기록(디시전2 비교 시트)을 할지. 설정이 없으면 한다. 신규 방식의 확신 재기와는 따로다 (수정 200)."""
+    try:
+        with open(path or CONFIG, encoding="utf-8") as f:
+            return str((json.load(f) or {}).get("d2_compare") or "on").lower() != "off"
+    except (OSError, ValueError):
+        return True
+
+
 # 판정에 반영할 때 분류 이름 (위험물은 품목명으로 따로 넣는다. 의료기기는 아직 기록만)
 APPLY_CATS = (("gas", "고압가스", "고압가스"), ("cold", "냉장냉동", "냉장냉동"), ("firework", "꽃불류", "꽃불류"), ("sanction", "제재국가", "제재국가 원산지"))
 
