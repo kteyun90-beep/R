@@ -66,9 +66,6 @@ def sources_of(product):
     이름표는 단건 화면이 근거 위치로 쓰는 말과 같다 ('상세 이미지 3번째', '구비서류 2번') — 화면에서 바로 그 자료로 갈 수 있게."""
     p = product or {}
     out = [{"src": "상품명", "text": str((p.get("text") or {}).get("name") or ""), "kind": "name"}]
-    ptype = str((p.get("legacy") or {}).get("product_type") or "").strip()
-    if ptype:  # 상품명에 품목 이름이 없어도(예: 장식 소품처럼 적힌 방향제) 품목표와 대상 판단에 쓰이게 (수정 197)
-        out.append({"src": "상품 종류", "text": ptype, "kind": "text"})
     iv = p.get("image_view") if isinstance(p.get("image_view"), dict) else {}
     for t in iv.get("texts") or []:
         if str(t.get("text") or "").strip():
