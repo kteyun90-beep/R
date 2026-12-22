@@ -2795,6 +2795,8 @@ def _run180(ps, relook_ans=None, fresh=True, judge_ans=None, book=None, find=Non
         return judge_ans or _ans180(), 9000, 700, False, fresh
 
     def sure(text, q):
+        if q == fr180.EXTRA_Q:  # 항목 밖 검사(수정 195)는 여기서는 늘 '아니오'
+            return 0.1, 0, 0, False, False, ""
         calls.append(("sure", text))
         return next(it), 3000, 0, False, fresh, ""
 
@@ -3112,6 +3114,86 @@ check("193 구성품: 구성품이 여럿인데 일부만 보았으면 알린다
 check("193 구성품: 구성품이 하나뿐이면 예전과 같다", not any("구성품" in n for n in _v180["notes"]) and _dg180.get("by_part") == [], _v180["notes"])
 check("193 구성품: 기준과 질문 글에 구성품마다 보라는 말이 있고, 단계표의 모든 유형이 구성품마다 답한다",
       any("구성품을 하나씩 본다" in x for x in _crit180["common"]) and "by_part" in fr180.PROMPT and all(t.get("per_part") for k, t in fs187.table()["types"].items() if k != "ALL"), "")
+
+# ---- 수정 194~196: 오늘 날짜, 합친 통, 볼 것 목록, 항목 밖 검사, 재시도 ----
+_p194 = fr180.prompt_of(_crit180, "[상품명]\n가나", "", "2026-12-23")
+check("194 질문 글: 오늘 날짜와 '작성일자는 보지 않는다'가 들어가고, 서류에서 볼 것은 '이것만 본다'로 적힌다",
+      "오늘 날짜: 2026-12-23" in _p194 and "작성일자는 보지 않습니다" in _p194 and "서류에서 볼 것 (이것만 본다)" in _p194
+      and "오늘 날짜" not in fr180.prompt_of(_crit180, "x"), "")
+check("194 기준: 작성일자·나눠 낸 것·서식은 사유가 아니라고 적혀 있고, '서류 전체가 다 들어왔는가'는 없다",
+      any("작성일자" in x and "반려 사유가 아니다" in x for x in _crit180["common"]) and not any("서류 전체가 다 들어왔는가" in x for x in _crit180["types"]["DG"]["docs"]), "")
+_s194 = fr180.sources_of({"text": {"name": "가나"}, "doc_view": [{"no": 1, "kind": "화학물질첨부확약서", "read": True, "note": "",
+        "fields": [["서류 글자", "확약합니다 is_complete: false, 상호 가나"], ["페이지", "일부 쪽만 있음"], ["직인", "없음"]]}]})
+_t194 = _s194[-1]["text"]
+check("194 합친 통: 파일 하나만 보고 붙인 '일부 쪽만 있음'·미완성 꼬리표는 판정 자료에 넣지 않는다 (직인 같은 다른 항목은 그대로)",
+      "is_complete" not in _t194 and "일부 쪽만" not in _t194 and "확약합니다" in _t194 and "상호 가나" in _t194 and "직인: 없음" in _t194, _t194)
+check("194 글 정리: 판정 코드와 기준의 지시문이 이유·참고에 그대로 나오지 않는다",
+      fr180.plain("서류가 없어 REJECT(무엇이 빠졌는지 적는다) 처리") == "서류가 없어 반려 처리" and fr180.plain("DROP") == "등록불가", fr180.plain("서류가 없어 REJECT(무엇이 빠졌는지 적는다) 처리"))
+check("195 항목 밖: 반려 이유에 작성일자·분할이 있으면 잡고, 도장이 없다는 이유나 승인은 잡지 않는다",
+      fr180.off_list({"verdict": "REJECT", "reason": "앞뒤 페이지로 분할되어 있고 작성일자가 미래 일자임", "checks": []})
+      and not fr180.off_list({"verdict": "REJECT", "reason": "확약서에 도장이 없음", "checks": []})
+      and not fr180.off_list({"verdict": "APPROVE", "reason": "작성일자와 무관하게 적합", "checks": []}), "")
+
+
+def _run195(first, second, extra_p):
+    """first·second: 첫 판정과 다시 본 판정의 DG 답. extra_p: '기준에 없는 것을 사유로 삼았는가'의 예일 확률."""
+    asked = {"relook": 0, "extra": 0, "prompt": ""}
+    judge = lambda p: (first, 10, 5, False, True)
+
+    def sure(text, q):
+        if q == fr180.EXTRA_Q:
+            asked["extra"] += 1
+            return extra_p, 5, 0, False, True, ""
+        return 0.9, 5, 0, False, True, ""
+
+    def relook(p, nos):
+        asked["relook"] += 1
+        asked["prompt"] = p
+        return second, 10, 5, False, True
+    os.environ.pop("ONBOARD_FOREST", None)
+    cfg = fr180.load(os.path.join(HERE, "rules", "forest.json"))
+    os.environ["ONBOARD_FOREST"] = "off"
+    cfg["stages"]["find"]["on"] = False
+    return fr180.run(_P180, cfg, _crit180, judge, sure, None, relook, None, None, today="2026-12-23"), asked
+
+
+_bad195 = json.loads(_ans180(dg="REJECT"))
+next(t for t in _bad195["types"] if t["type"] == "DG")["reason"] = "확약서가 앞뒤로 분할되어 있고 작성일자가 미래 일자임"
+_r195, _a195 = _run195(json.dumps(_bad195, ensure_ascii=False), _ans180(), 0.1)
+check("195 항목 밖: 확신이 높아도 기준 밖의 사유로 반려했으면 '기준에 적힌 항목만'으로 다시 보고, 다시 본 판정을 따른다",
+      _a195["relook"] == 1 and "적힌 항목만으로 다시 판단" in _a195["prompt"] and _r195["final"] == "APPROVE" and _r195["route"] == fr180.AGAIN_SURE
+      and any("기준에 없는 것을 사유로 삼음" in n for n in _r195["notes"]), (_r195.get("final"), _r195.get("route"), _r195.get("notes"), _r195.get("error")))
+_r195b, _a195b = _run195(json.dumps(_bad195, ensure_ascii=False), json.dumps(_bad195, ensure_ascii=False), 0.1)
+check("195 항목 밖: 다시 보아도 기준 밖의 사유면 사람 확인으로 보낸다", _r195b["route"] == fr180.HUMAN and _r195b["need_human"], (_r195b.get("route"), _r195b.get("notes")))
+_r195c, _a195c = _run195(_ans180(dg="REJECT"), _ans180(), 0.9)
+check("195 항목 밖: 글자로 안 잡혀도 판단 전용 AI가 '기준 밖'이라고 하면 다시 본다", _a195c["extra"] >= 1 and _a195c["relook"] == 1, (_a195c, _r195c.get("notes")))
+_r195d, _a195d = _run195(_ans180(dg="REJECT"), _ans180(), 0.1)
+check("195 항목 밖: 기준대로 반려했고 확신이 높으면 다시 보지 않는다. 승인이면 묻지도 않는다",
+      _a195d["relook"] == 0 and _r195d["route"] == fr180.SURE and _run195(_ans180(), _ans180(), 0.9)[1]["extra"] == 0, (_a195d, _r195d.get("route")))
+_n196 = {"n": 0}
+
+
+def _flaky196():
+    _n196["n"] += 1
+    if _n196["n"] < 3:
+        raise OSError("[Errno 54] Connection reset by peer")
+    return "ok"
+
+
+def _bad196():
+    _n196["n"] += 1
+    raise ValueError("형식 오류")
+
+
+_ok196 = lb.net_retry(_flaky196, sleep=lambda s: None)
+_n196b = _n196["n"]
+_n196["n"] = 0
+try:
+    lb.net_retry(_bad196, sleep=lambda s: None)
+    _e196 = False
+except ValueError:
+    _e196 = _n196["n"] == 1
+check("196 재시도: 연결이 끊긴 오류는 쉬었다가 다시 부르고(세 번까지), 다른 오류는 바로 올린다", _ok196 == "ok" and _n196b == 3 and _e196, (_ok196, _n196b, _e196))
 
 print()
 print(f"{'실패 ' + str(len(fails)) + '건: ' + ', '.join(fails) if fails else '전부 통과'}")

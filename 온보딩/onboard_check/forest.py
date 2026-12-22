@@ -27,6 +27,7 @@ SEV = {"DROP": 4, "REJECT": 3, "HOLD": 2, "APPROVE": 1, "NA": 0}
 KO = {"APPROVE": "승인", "REJECT": "반려", "DROP": "등록불가", "HOLD": "보류", "NA": "대상 아님"}
 SURE, AGAIN_SURE, HUMAN, NO_SCORE = "확실", "다시 봄 → 확실", "사람 확인", "확신을 재지 못함"
 STAGE_KEYS = ("find", "judge", "sure", "relook")
+TODAY_MARK = "오늘 날짜:"
 
 
 def load(path=None):
@@ -88,11 +89,31 @@ def sources_of(product):
     if not iv and str((p.get("text") or {}).get("vision") or "").strip():
         out.append({"src": "상세 이미지 글자", "text": str(p["text"]["vision"]), "kind": "image", "read": True})
     for d in p.get("doc_view") or []:
-        lines = [f"{k}: {v}" for k, v in d.get("fields") or []]
+        # 파일 하나만 보고 붙인 '일부 쪽만 있음'·'미완성' 꼬리표는 넣지 않는다. 다 들어왔는지는 합친 한 통에서 본다 (수정 194)
+        lines = [f"{k}: {_FILE_FLAG_RE.sub('', str(v)).strip()}" for k, v in d.get("fields") or [] if k != "페이지"]
         head = " · ".join(x for x in (str(d.get("kind") or ""), str(d.get("label") or ""), str(d.get("name") or "")) if x)
         out.append({"src": f"구비서류 {d.get('no')}번", "text": "\n".join(lines), "kind": "doc", "no": d.get("no"), "head": head,
                     "read": bool(d.get("read")), "why": str(d.get("note") or "")})
     return out
+
+
+_FILE_FLAG_RE = re.compile(r"""["']?\b(is_complete|pages_complete|is_partial|complete)\b["']?\s*[:=]\s*["']?(true|false|yes|no)["']?\s*,?""", re.I)
+# 판정 기준에 없는데 서류 반려 사유로 자주 나오는 말 (수정 194). 이 말이 반려·등록불가·보류 이유에 있으면 다시 본다
+OFF_LIST_RE = re.compile(r"작성\s*일자?|작성일|미래\s*(일자|날짜)|날짜가\s*(미래|잘못)|분할|온전히\s*연결|쪽\s*순서|페이지\s*(순서|누락)|서식|양식이|스캔\s*상태|화질")
+_CODE_RE = re.compile(r"\b(APPROVE|REJECT|DROP|HOLD)\b(\([^)]{0,40}(적는다|요청)\))?")
+
+
+def plain(s):
+    """AI 글에 섞인 판정 코드와 기준의 지시문을 우리말로 바꾼다 (화면·엑셀에 'REJECT(무엇이 빠졌는지 적는다)'가 보이지 않게)."""
+    return re.sub(r"\s+", " ", _CODE_RE.sub(lambda m: KO[m.group(1)], str(s or ""))).strip()
+
+
+def off_list(t):
+    """반려·등록불가·보류 이유에 기준 밖의 말(작성일자, 분할, 서식 등)이 있으면 그 말, 없으면 ''."""
+    if t.get("verdict") not in ("REJECT", "DROP", "HOLD"):
+        return ""
+    m = OFF_LIST_RE.search(str(t.get("reason") or "") + " " + " ".join(c["note"] for c in t.get("checks") or [] if c.get("state") == "bad"))
+    return m.group(0) if m else ""
 
 
 def bundle(sources, max_text=60000):
@@ -151,6 +172,7 @@ def ref_text(items=(), guide=(), cases=()):
 PROMPT = """당신은 온라인 쇼핑몰의 상품 입점 검수 담당자입니다. 아래 상품의 자료를 처음부터 끝까지 모두 읽고 판정하세요.
 자료는 이름표([상품명], [고시정보 …], [상세 이미지 N번째], [구비서류 N번 | 종류 · 이름])마다 나뉘어 있습니다.
 
+{today}
 먼저 숲을 봅니다 (조각 하나로 결론 내지 말 것):
 1. 이 상품이 무엇인지, 구성품·증정품이 무엇인지, 누가 어디에 쓰는지 파악합니다.
 2. 구비서류를 묶습니다. 같은 서류를 여러 파일로 나눠 냈으면 한 통으로 합치고, 한 통으로 보았을 때 빠진 것이 있는지 봅니다.
@@ -175,22 +197,24 @@ JSON 하나만 답하세요. 형식:
    "by_part": [{{"part": "구성품 이름", "verdict": "APPROVE|REJECT|DROP|HOLD|NA", "why": "한 줄"}}],
    "quotes": [{{"src": "자료 이름표 (예: 상세 이미지 3번째, 구비서류 2번, 상품명)", "text": "근거가 된 원문 구절을 고치지 말고 그대로"}}],
    "checks": [{{"item": "서류 점검 항목", "state": "ok|bad|unknown", "note": "어느 서류에서 무엇을 보았는지"}}],
-   "ask": "셀러에게 요청할 것 (없으면 빈 문자열)", "ref": "따른 기준 (없으면 빈 문자열)"}}]}}
+   "ask": "셀러에게 요청할 것 (없으면 빈 문자열)", "ref": "따른 기준의 이름만 짧게 (예: 위험물 서류 세트, 가이드 27쪽. 기준 문장을 옮겨 적지 않는다)"}}]}}
 - types에는 {type_keys} 를 모두 한 번씩 넣습니다. 대상이 아니면 target "no", verdict "NA", reason에 왜 대상이 아닌지.
 - 구성품·증정품이 둘 이상이면 대상인 유형마다 by_part에 parts의 구성품을 빠짐없이 하나씩 적고, verdict는 그중 가장 무거운 것으로 합니다. 구성품이 하나뿐이면 by_part는 비워도 됩니다.
-- 서류 점검(checks)은 서류를 보는 유형에서만, 합친 한 통을 기준으로 채웁니다.
+- 서류 점검(checks)은 서류를 보는 유형에서만, 합친 한 통을 기준으로 채웁니다. item에는 기준의 '서류에서 볼 것'에 적힌 항목만 넣습니다.
+- reason과 ask에는 APPROVE·REJECT 같은 코드를 쓰지 않고 우리말로 적습니다.
 - 읽지 못한 자료 때문에 판단할 수 없으면 verdict "HOLD"와 무엇을 못 읽었는지."""
 
 
-def prompt_of(crit, bundle_text, refs=""):
+def prompt_of(crit, bundle_text, refs="", today=""):
     def one(k, c):
         lines = [f"■ {k} {c.get('name', '')}", f"  대상: {c.get('target', '')}"]
         lines += [f"  판정: {v}" for v in c.get("verdict") or []]
-        lines += [f"  서류 점검: {v}" for v in c.get("docs") or []]
+        lines += [f"  서류에서 볼 것 (이것만 본다): {v}" for v in c.get("docs") or []]
         return "\n".join(lines)
     return PROMPT.format(common="\n".join(f"- {x}" for x in crit["common"]),
                          types="\n".join(one(k, c) for k, c in crit["types"].items()),
-                         refs=("참고자료:\n" + refs) if refs else "", bundle=bundle_text, type_keys=", ".join(crit["types"]))
+                         refs=("참고자료:\n" + refs) if refs else "", bundle=bundle_text,
+                         today=(TODAY_MARK + f" {today}. 서류의 작성일자는 보지 않습니다. 날짜가 오늘보다 앞이든 뒤든 판정 사유가 아닙니다.\n") if today else "", type_keys=", ".join(crit["types"]))
 
 
 def parse(text):
@@ -242,7 +266,7 @@ def verify(raw, sources, crit):
             notes.append(f"{name}: 답 없음 → 보류")
             continue
         v, target = str(t.get("verdict") or "").upper(), str(t.get("target") or "").lower()
-        reason = str(t.get("reason") or "").strip()
+        reason = plain(t.get("reason"))
         quotes, lost = [], 0
         for q in t.get("quotes") or []:
             if not isinstance(q, dict) or not str(q.get("text") or "").strip():
@@ -289,8 +313,8 @@ def verify(raw, sources, crit):
             reason = f"{reason} (점검 항목 일부를 확인하지 못함: 읽지 못한 자료 {', '.join(unread[:3])})"
             v = "HOLD"
         types.append({"type": k, "name": name, "target": target if target in ("yes", "no", "unclear") else "unclear", "verdict": v,
-                      "reason": reason, "quotes": quotes, "checks": checks, "ask": str(t.get("ask") or "").strip() if v in ("REJECT", "DROP") else "",
-                      "ref": str(t.get("ref") or "").strip(), "by_part": by_part})
+                      "reason": reason, "quotes": quotes, "checks": checks, "ask": plain(t.get("ask")) if v in ("REJECT", "DROP") else "",
+                      "ref": plain(t.get("ref"))[:80], "by_part": by_part})
     final = max((t["verdict"] for t in types), key=lambda x: SEV[x], default="HOLD")
     if final == "NA":
         final = "APPROVE"
@@ -357,7 +381,24 @@ def band(p, st):
 
 
 # ---- 전체 흐름 ----
-def run(product, cfg, crit, ask_judge, ask_sure=None, find=None, relook=None, book=None, table=None):
+def extra_text(res, crit):
+    """'기준에 없는 것을 사유로 삼았는가'를 물을 글: 걸린 유형의 판정·이유·점검과 그 유형의 기준."""
+    lines = []
+    for t in res["types"]:
+        if t["verdict"] not in ("REJECT", "DROP", "HOLD"):
+            continue
+        c = (crit.get("types") or {}).get(t["type"]) or {}
+        lines.append(f"[{t['name']}] 판정: {KO[t['verdict']]}\n판정 이유: {t['reason']}")
+        lines += [f"문제로 본 점검: {x['item']} ({x['note']})" for x in t.get("checks") or [] if x["state"] == "bad"]
+        lines.append("이 유형의 판정 기준:\n" + "\n".join(f"- {x}" for x in list(c.get("verdict") or []) + [f"서류에서 볼 것: {d}" for d in c.get("docs") or []])[:3000])
+    return "\n".join(lines)
+
+
+EXTRA_Q = ("위 판정 이유가, 함께 적힌 판정 기준에 없는 것을 반려·등록불가·보류의 사유로 삼았는가? "
+           "예를 들어 서류의 작성일자, 파일을 나눠 낸 것, 쪽 순서, 서식 차이처럼 기준에 적히지 않은 것을 사유로 들었으면 예. 기준에 적힌 항목만으로 판정했으면 아니오.")
+
+
+def run(product, cfg, crit, ask_judge, ask_sure=None, find=None, relook=None, book=None, table=None, today=""):
     """상품 하나를 신규 방식으로 판정한다. 실패해도 예외를 내지 않고 {"error": …}를 돌려준다.
 
     ask_judge(prompt) → (답 글자, 들어간 토큰, 나온 토큰, 어림 여부, 새로 불렀는지)
@@ -391,7 +432,7 @@ def run(product, cfg, crit, ask_judge, ask_sure=None, find=None, relook=None, bo
                 out["notes"].append(f"참고자료를 찾지 못함: {type(e).__name__}")
         out["refs"] = [f"가이드 〈{g.get('title', '')}〉 ({g.get('score')})" for g in guide] \
             + [f"지난 사례 {c.get('id', '')} → {KO.get(str(c.get('verdict')).upper(), c.get('verdict'))} ({c.get('score')})" for c in cases]
-        prompt = prompt_of(crit, text, ref_text(items, guide, cases))
+        prompt = prompt_of(crit, text, ref_text(items, guide, cases), today)
         if not st["judge"]["on"]:
             out["error"] = "숲 보기 단계가 꺼져 있음"
             return out
@@ -415,9 +456,28 @@ def run(product, cfg, crit, ask_judge, ask_sure=None, find=None, relook=None, bo
             spend("sure", model("sure") or "gemini-decision-2", tin, tout, approx, fresh)
             return p, why
 
+        def beyond(r):
+            """판정에 필요한 항목 밖의 것을 사유로 삼았는가 (수정 195) → 까닭 글 또는 ''. 글자로 먼저 보고, 판단 전용 AI에 묻는다."""
+            word = next((f"{t['name']}: '{w}'" for t in r["types"] for w in [off_list(t)] if w), "")
+            if word:
+                return f"기준에 없는 것을 사유로 삼음 ({word})"
+            if not ask_sure or not st["sure"].get("extra_on", True) or not any(t["verdict"] in ("REJECT", "DROP", "HOLD") for t in r["types"]):
+                return ""
+            try:
+                q, tin, tout, approx, fresh, _ = ask_sure(extra_text(r, crit)[:int(st["sure"].get("max_text") or 16000)], EXTRA_Q)
+            except Exception:
+                return ""
+            spend("sure", model("sure") or "gemini-decision-2", tin, tout, approx, fresh)
+            return f"기준에 없는 것을 사유로 삼은 것으로 보임 ({q:.2f})" if q is not None and q >= float(st["sure"].get("extra_cut") or 0.6) else ""
+
         p, why = score(res)
+        off = beyond(res)
+        if off:
+            out["notes"].append(off + " → 다시 봄")
         out["confidence"] = p
         b = band(p, st["sure"])
+        if off:  # 확신이 높아도 다시 본다. 다시 볼 수 없으면 사람 확인으로
+            b = "unsure"
         if b == "none":
             out["route"] = NO_SCORE + (f" ({why})" if why else "")
         elif b == "sure":
@@ -428,7 +488,7 @@ def run(product, cfg, crit, ask_judge, ask_sure=None, find=None, relook=None, bo
             if relook and st["relook"]["on"]:
                 nos = doc_nos(res, sources, int(st["relook"].get("max_files") or 4))
                 try:
-                    ans2, tin, tout, approx, fresh = relook(relook_prompt(prompt, res, p), nos)
+                    ans2, tin, tout, approx, fresh = relook(relook_prompt(prompt, res, p, off), nos)
                     spend("relook", model("relook"), tin, tout, approx, fresh)
                     raw2 = parse(ans2)
                     again = verify(raw2, sources, crit) if raw2 else None
@@ -442,8 +502,11 @@ def run(product, cfg, crit, ask_judge, ask_sure=None, find=None, relook=None, bo
                 if again["final"] != res["final"]:
                     out["notes"].append(f"다시 보기에서 판정이 바뀜: {KO[res['final']]} → {KO[again['final']]}")
                 p2, _ = score(again)
+                off2 = beyond(again)
+                if off2:
+                    out["notes"].append("다시 보기: " + off2 + " → 사람 확인")
                 out["confidence"] = p2 if p2 is not None else p
-                out["route"] = AGAIN_SURE if band(p2, st["sure"]) == "sure" else HUMAN
+                out["route"] = AGAIN_SURE if band(p2, st["sure"]) == "sure" and not off2 else HUMAN
             else:
                 out["route"] = HUMAN
             out["need_human"] = out["route"] == HUMAN
@@ -468,7 +531,13 @@ def doc_nos(res, sources, limit=4):
     return nos[:limit]
 
 
-def relook_prompt(prompt, res, p):
+def relook_prompt(prompt, res, p, off=""):
+    if off:
+        why = (f"\n이 판정을 따로 살펴보니 {off}. 판정 기준과 '서류에서 볼 것'에 적힌 항목만으로 다시 판단하세요. "
+               "서류의 작성일자, 파일을 나눠 낸 것, 쪽 순서, 서식은 사유가 아닙니다. 나눠 낸 파일은 모두 합친 한 통으로 봅니다. 구비서류 원본 파일을 함께 붙였으니 원본을 직접 보고 "
+               "(도장, 상품 번호·목록, 제조사·판매자명) 같은 JSON 형식으로 답하세요. 기준에 적힌 항목에 정말 문제가 있으면 그 항목을 사유로 적습니다.")
+        return (prompt + "\n\n[다시 보기]\n앞서 이렇게 판정했습니다: " + KO.get(res["final"], res["final"]) + " — "
+                + " / ".join(f"{t['name']}: {KO.get(t['verdict'], t['verdict'])} ({t['reason'][:120]})" for t in res["types"] if t["verdict"] != "NA") + why)
     return (prompt + "\n\n[다시 보기]\n앞서 이렇게 판정했습니다: " + KO.get(res["final"], res["final"]) + " — "
             + " / ".join(f"{t['name']}: {KO.get(t['verdict'], t['verdict'])} ({t['reason'][:120]})" for t in res["types"] if t["verdict"] != "NA")
             + f"\n이 판정이 맞을 확률을 따로 재 보니 {p:.2f}로 낮게 나왔습니다. 구비서류 원본 파일을 함께 붙였으니 원본을 직접 보고 "

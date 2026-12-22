@@ -3822,7 +3822,8 @@ class Legacy:
     def _forest_gen(self, stage, prompt, files=()):
         """글(과 파일)을 AI에 한 번 묻는다 → (답, 들어간 토큰, 나온 토큰, 어림 여부, 새로 불렀는지). 같은 질문은 저장해 둔 답을 쓴다."""
         model, loc = self._forest_model(stage)
-        h = hashlib.md5((model + "\n" + prompt).encode("utf-8"))
+        # 오늘 날짜는 저장 키에서 뺀다: 날이 바뀌었다고 같은 상품을 다시 묻지 않게 (수정 194)
+        h = hashlib.md5((model + "\n" + re.sub(re.escape(fr.TODAY_MARK) + r" \d{4}-\d{2}-\d{2}", fr.TODAY_MARK, prompt)).encode("utf-8"))
         for data, mime in files:
             h.update(hashlib.md5(data).digest())
         p, hit = self._forest_cached("ans", f"{stage}_{h.hexdigest()}")
@@ -3836,10 +3837,13 @@ class Legacy:
         except ImportError:
             from . import ai_model
             raise RuntimeError(ai_model.GENAI_HELP)
-        client = genai.Client(vertexai=True, project=getattr(self.config, "GCP_PROJECT", None), location=loc)
         parts = [types.Part.from_text(text=prompt)] + [types.Part.from_bytes(data=d, mime_type=m) for d, m in files]
-        resp = client.models.generate_content(model=model, contents=[types.Content(role="user", parts=parts)],
-                                              config=types.GenerateContentConfig(temperature=0, response_mime_type="application/json"))
+
+        def call():  # 연결을 매번 새로 만든다: 끊긴 연결을 다시 쓰지 않게
+            client = genai.Client(vertexai=True, project=getattr(self.config, "GCP_PROJECT", None), location=loc)
+            return client.models.generate_content(model=model, contents=[types.Content(role="user", parts=parts)],
+                                                  config=types.GenerateContentConfig(temperature=0, response_mime_type="application/json"))
+        resp = net_retry(call)
         text = resp.text or ""
         um = getattr(resp, "usage_metadata", None)
         tin = getattr(um, "prompt_token_count", 0) or 0
@@ -3888,7 +3892,7 @@ class Legacy:
         if fresh:
             if not self.allow_api:
                 return None, 0, 0, False, False, "저장된 답 없음 (API 꺼짐)"
-            resp = self.forest_post(cfg, body)
+            resp = net_retry(lambda: self.forest_post(cfg, body))
         got = d2.read_answers(resp, qs, cfg["yes_cut"]).get("forest_ok")
         if not got:
             return None, 0, 0, False, False, "응답 형식이 예상과 다름"
@@ -3924,7 +3928,7 @@ class Legacy:
         """상품 하나를 신규 방식으로 판정해 out["legacy"]["forest"]에 적는다. 기존 판정에는 영향이 없다."""
         res = fr.run(out, self.forest_cfg, self.forest_crit, lambda p: self.forest_gen("judge", p),
                      self._forest_sure if self.d2_cfg else None, self._forest_find, self._forest_relook(out.get("id")),
-                     self.book, load_dgtg())
+                     self.book, load_dgtg(), today=time.strftime("%Y-%m-%d"))
         self.book.items += 1
         res["cost_usd"] = round(cb.item_cost(res.get("cost")), 6)
         res["cost_text"] = self.book.fmt(res["cost_usd"])
@@ -5731,6 +5735,20 @@ def _seen_in_image(x):
 def _cut_view(text):
     text = re.sub(r"[ \t]+", " ", str(text or "")).strip()
     return text if len(text) <= IMAGE_VIEW_MAX else text[:IMAGE_VIEW_MAX] + f" … (뒤 {len(text) - IMAGE_VIEW_MAX}자 줄임)"
+
+
+NET_ERR_RE = re.compile(r"Connect|Timeout|TimedOut|Reset|RemoteProtocol|RemoteDisconnected|BrokenPipe|IncompleteRead|ServerError|ServiceUnavailable|EOF|\b(429|500|502|503|504)\b", re.I)
+
+
+def net_retry(fn, tries=3, wait=2.0, sleep=None):
+    """연결이 끊기거나 서버가 잠깐 못 받는 오류면 잠시 쉬고 다시 부른다 (수정 196). 다른 오류는 바로 올린다."""
+    for k in range(tries):
+        try:
+            return fn()
+        except Exception as e:
+            if k == tries - 1 or not NET_ERR_RE.search(type(e).__name__ + " " + str(e)[:200]):
+                raise
+            (sleep or time.sleep)(wait * (k + 1))
 
 
 def doc_view_type(path):
