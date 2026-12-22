@@ -2829,17 +2829,32 @@ class Legacy:
 
     def _doc_bytes(self, path):
         """첨부 서류 파일을 기존 엔진과 같은 저장소에서 읽는다 → (내용, 파일 종류)."""
-        client = self.docp._get_s3_client()
-        if not client:
-            raise RuntimeError("서류 저장소에 연결하지 못함")
         key = f"{getattr(self.config, 'S3_PREFIX', '')}{path}"
-        data = client.get_object(Bucket=self.config.S3_BUCKET, Key=key)["Body"].read()
+        try:
+            client = self.docp._get_s3_client()
+            if not client:
+                raise RuntimeError("서류 저장소에 연결하지 못함")
+            data = client.get_object(Bucket=self.config.S3_BUCKET, Key=key)["Body"].read()
+        except Exception:   # 인증이 만료됐을 수 있다: 연결을 새로 만들어 한 번만 다시 받는다 (수정 183)
+            client = self._doc_client_fresh()
+            if not client:
+                raise RuntimeError("서류 저장소에 연결하지 못함 (인증 만료일 수 있음. 다시 인증한 뒤 실행)")
+            data = client.get_object(Bucket=self.config.S3_BUCKET, Key=key)["Body"].read()
         ext = path.rsplit(".", 1)[-1].lower() if "." in path else ""
         mime = (getattr(self.config, "MIME_MAP", None) or {}).get(ext, "application/pdf")
         for head, kind in ((b"\x89PNG", "image/png"), (b"\xff\xd8", "image/jpeg"), (b"%PDF-", "application/pdf")):
             if data.startswith(head):
                 mime = kind
         return data, mime
+
+    def _doc_client_fresh(self):
+        """기존 엔진이 쥐고 있던 저장소 연결을 버리고 새로 만든다. 엔진이 '새로 만들기' 인자를 받으면 그것을 쓴다."""
+        try:
+            return self.docp._get_s3_client(force=True)
+        except TypeError:
+            if hasattr(self.docp, "_s3_client"):
+                self.docp._s3_client = None
+            return self.docp._get_s3_client()
 
     def _doc_ask_llm(self, data, mime, prompt):
         """기존 엔진이 서류를 읽을 때와 같은 모델에 파일과 질문을 한 번 보낸다. 실패하면 예외."""

@@ -176,6 +176,18 @@ function obForestPhrases(f) {
     out.push({q: q.q, why: t.reason, type: t.name, check: t.type, verdict: t.verdict, role: t.verdict === "APPROVE" || t.verdict === "NA" ? "pass" : "hit", where: q.where});
   return out;
 }
+// 신규 방식 결과 → 기존 '판정 이유' 묶음과 같은 모양 (forest.to_explain과 같은 규칙). 맨 위 판정과 요약 탭이 그대로 그린다 (수정 182)
+function obForestExplain(f) {
+  const sev = {DROP: 4, REJECT: 3, HOLD: 2, APPROVE: 1, NA: 0}, st = {ok: "맞음", bad: "문제", unknown: "확인 못 함"};
+  const item = t => ({type: t.name, check: t.type, verdict: t.verdict, reason: t.reason,
+    quotes: (t.quotes || []).map(q => ({q: q.q, where: q.where, ctx: q.q, why: ""})), action: t.ask || "", ref: t.ref || "",
+    detail: (t.checks || []).map(c => `${c.item}: ${st[c.state] || c.state}` + (c.note ? ` (${c.note})` : ""))});
+  const types = (f || {}).types || [];
+  return {verdict: (f || {}).final || "", verdict_ko: OB_KO[(f || {}).final] || "", scope: (f || {}).product || "",
+    items: types.filter(t => sev[t.verdict] >= 2).map(item).sort((a, b) => sev[b.verdict] - sev[a.verdict]),
+    passed: types.filter(t => t.verdict === "APPROVE" && t.type !== "ALL").map(item),
+    types_na: types.filter(t => t.verdict === "NA").map(t => t.name)};
+}
 function obUse(u) { return [u.type, u.why].filter(Boolean).join(" · "); }
 
 function obCopy(btn, text) {
@@ -360,6 +372,7 @@ if (typeof customElements !== "undefined" && !customElements.get("ob-review")) c
   // 칠할 근거 문구를 고른다: "old" 기존 도구가 살펴본 문구, "forest" 신규 방식이 근거로 든 문구 (수정 180)
   index(ev) {
     const r = this.r, iv = r.images_view || {};
+    this.xv = ev === "forest" ? obForestExplain(r.forest) : this.x;   // 맨 위 판정과 요약 탭에 보일 쪽
     this.words = obPhrases(ev === "forest" ? {explain: {phrases: obForestPhrases(r.forest)}} : r);
     this.rx = obRegex([...this.words.values()].map(g => g.q));
     this.imgs = (iv.rows || []).map(i => Object.assign({}, i, {hits: this.find([i.text, i.storage, ...(i.seen || []).map(s => s[1])].filter(Boolean).join("\n"))}));
@@ -370,7 +383,7 @@ if (typeof customElements !== "undefined" && !customElements.get("ob-review")) c
   evSwitch() {
     if (!(this.r.forest && this.r.forest.final)) return "";
     const b = (k, ko) => `<button type="button" class="btn" data-act="ev" data-v="${k}" aria-pressed="${this.s.ev === k}">${ko}</button>`;
-    return `<span class="flt" style="margin-left:auto;flex-wrap:nowrap;align-items:center;white-space:nowrap"><span class="muted">근거 표시</span> ${b("old", "기존 도구")}${b("forest", "신규 방식")}</span>`;
+    return `<span class="flt" style="margin-left:auto;flex-wrap:nowrap;align-items:center;white-space:nowrap"><span class="muted">보기</span> ${b("old", "기존 도구")}${b("forest", "신규 방식")}</span>`;
   }
 
   // ---- 문구 찾기·칠하기 ----
@@ -461,7 +474,7 @@ if (typeof customElements !== "undefined" && !customElements.get("ob-review")) c
 
   // ---- 그리기 ----
   draw() {
-    const r = this.r, x = this.x, s = this.s, v = x.verdict || r.final || "NA", full = this.classList.contains("full");
+    const r = this.r, x = this.xv || this.x, s = this.s, fo = s.ev === "forest", v = x.verdict || (fo ? "" : r.final) || "NA", full = this.classList.contains("full");
     const unread = this.imgs.filter(i => i.read === false).length, badDocs = this.docs.filter(d => d.tone === "bad").length;
     const count = {words: [this.words.size], images: [this.imgs.length, unread && `못 읽음 ${unread}`], docs: [this.docs.length, badDocs && `문제 ${badDocs}`], types: [(r.checks || []).length]};
     if (s.tab === "images" && this.imgs[s.img]) this.opened.add("i" + s.img);
@@ -469,7 +482,7 @@ if (typeof customElements !== "undefined" && !customElements.get("ob-review")) c
     const app = this.shadowRoot.querySelector(".app");
     const keep = [...app.querySelectorAll("[data-keep]")].map(e => [e.dataset.keep, e.scrollTop, e.scrollLeft]);
     app.className = "app" + (s.why ? "" : " nowhy");
-    app.innerHTML = `<div class="head"><span class="verdict v-${obEsc(v)}">${obEsc(x.verdict_ko || OB_KO[v] || v)}</span>
+    app.innerHTML = `<div class="head"><span class="verdict v-${obEsc(v)}">${obEsc(x.verdict_ko || OB_KO[v] || v)}${this.evSwitch() ? `<small style="display:block;font-size:11px;font-weight:500;opacity:.85">${fo ? "신규 방식" : "기존 도구"}</small>` : ""}</span>
         <div><h2 class="title">${obEsc(this.name || "상품명 없음")}</h2><p class="meta">${obEsc(r.id || "")}${x.scope ? " · " + obEsc(x.scope) : ""}</p>${r.applied ? `<p class="meta applied${/오래됨|읽지 못함|코드 다름/.test(r.applied) ? " old" : ""}">${obEsc(r.applied)}</p>` : ""}</div>
         <button type="button" class="btn" data-act="full">${full ? "전체 화면 닫기" : "전체 화면으로 보기"}</button></div>
       <div class="tabs" role="tablist">${this.tabs().map(([k, ko]) => `<button type="button" class="tab" role="tab" data-act="tab" data-tab="${k}" aria-selected="${s.tab === k}">${ko}${count[k]
@@ -502,11 +515,14 @@ if (typeof customElements !== "undefined" && !customElements.get("ob-review")) c
   }
 
   t_sum() {
-    const x = this.x, items = x.items || [], passed = x.passed || [], asks = obAsks(items), na = x.types_na || [];
+    const x = this.xv || this.x, items = x.items || [], passed = x.passed || [], asks = obAsks(items), na = x.types_na || [];
+    const f = this.r.forest || {}, fo = this.s.ev === "forest", ov = this.x.verdict || this.r.final || "", ko = v => OB_KO[v] || v || "판정 없음";
+    const both = this.evSwitch() ? `<section class="sec"><h3>판정 비교</h3><p>기존 도구 <b>${obEsc(ko(ov))}</b> · 신규 방식 <b>${obEsc(ko(f.final))}</b>${f.confidence != null ? ` (확신 ${Number(f.confidence).toFixed(2)})` : ""}${ov && f.final ? (ov === f.final ? " · 같음" : " · <b>다름</b>") : ""}</p>
+      <p class="muted">지금 보는 쪽: ${fo ? "신규 방식" : "기존 도구"}${fo && f.route ? " · " + obEsc(f.route) : ""}${fo && f.need_human ? " · 사람 확인 필요" : ""}</p></section>` : "";
     const hitN = [...this.words.values()].filter(g => g.role === "hit").length;
     const stat = (tab, k, v) => `<button type="button" class="stat" data-act="tab" data-tab="${tab}"><span>${k}</span><b>${v}</b></button>`;
     const list = (title, a, tag, more) => a.length ? `<section class="sec"><h3>${title}</h3><${tag} class="asks">${a.map(t => `<li>${obEsc(t)}</li>`).join("")}</${tag}>${more || ""}</section>` : "";
-    return `<div class="sum"><div>
+    return `<div class="sum"><div>${both}
       <section class="sec"><h3>${items.length ? `걸린 이유 ${items.length}건` : passed.length ? "통과한 이유" : "걸린 항목 없음"}</h3>${(items.length ? items : passed).map(i => this.itemHtml(i)).join("") || `<p>${obEsc(x.scope || "검수 대상 유형에 해당하지 않습니다.")}</p>`}</section>
       ${items.length && passed.length ? `<section class="sec"><h3>통과한 유형 ${passed.length}건</h3>${passed.map(i => this.itemHtml(i)).join("")}</section>` : ""}</div>
       <aside>${list("셀러에게 요청할 것", asks.seller, "ol", `<p style="margin-top:10px"><button type="button" class="btn" data-act="copy">요청 문구 복사</button></p>`)}${list("사람이 확인할 것", asks.human, "ul")}
@@ -683,7 +699,7 @@ if (typeof customElements !== "undefined" && !customElements.get("ob-review")) c
     else if (a === "step") { this.step(+b.dataset.d); root.querySelector(`[data-act=step][data-d="${b.dataset.d}"]`).focus({preventScroll: true}); }
     else if (a === "zoom") this.zoom();
     else if (a === "full") this.full(!this.classList.contains("full"));
-    else if (a === "copy") obCopy(b, obAsks(this.x.items || []).seller.map((t, i) => `${i + 1}. ${t}`).join("\n"));
+    else if (a === "copy") obCopy(b, obAsks((this.xv || this.x).items || []).seller.map((t, i) => `${i + 1}. ${t}`).join("\n"));
     else if (a === "jump") this.flash([...root.querySelectorAll(".text mark, .read td mark")].find(k => k.dataset.key === b.dataset.key), "center");   // 글자 속 그 자리로
   }
   key(e) {

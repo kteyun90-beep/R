@@ -14,11 +14,11 @@
   "onboard_check/doc_rules.py": "b01f8f5436e2",
   "onboard_check/engine.py": "621d463ef5ff",
   "onboard_check/explain.py": "b327c521e7f6",
-  "onboard_check/explain_view.js": "f3c044a283da",
+  "onboard_check/explain_view.js": "d9443baf6da2",
   "onboard_check/forest.py": "ed27084740d1",
   "onboard_check/imgcheck.py": "982af3f581d2",
   "onboard_check/label_match.py": "4a21bdf05a69",
-  "onboard_check/legacy_bridge.py": "339555a050d8",
+  "onboard_check/legacy_bridge.py": "2e230ef352d7",
   "onboard_check/page_input.py": "a48f233a4cb1",
   "onboard_check/read_help.py": "52443634e122",
   "onboard_check/regress.py": "208cbd541b8c",
@@ -44,6 +44,6 @@
   "rules/reason_text.json": "79126769015a",
   "rules/word_lists.json": "dfe284d21807"
  },
- "fix": 181,
- "sig": "97a817"
+ "fix": 183,
+ "sig": "6c3c8d"
 }

@@ -2960,6 +2960,48 @@ _here181 = ap.code_state()
 check("181 지문: 이 폴더의 코드가 지문 파일(code_manifest.json)과 같다 — 다르면 코드가 올린 것과 달라진 것 (올리는 쪽이면 manifest를 다시 만들 것)",
       _here181["same"] is True, _here181["diff"])
 
+# ---- 183. 서류를 받다가 실패하면(인증 만료 등) 연결을 새로 만들어 한 번만 다시 받는다 ----
+class _Body183:
+    def read(self):
+        return b"%PDF-1.4 x"
+class _Cli183:
+    def __init__(self, ok):
+        self.ok, self.n = ok, 0
+    def get_object(self, **kw):
+        self.n += 1
+        if not self.ok:
+            raise RuntimeError("ExpiredToken")
+        return {"Body": _Body183()}
+class _Docp183:   # 새로 만들기 인자가 없는 엔진: 쥐고 있던 연결을 비우면 새로 만든다
+    def __init__(self):
+        self._s3_client, self.made = _Cli183(False), 0
+    def _get_s3_client(self):
+        if self._s3_client is None:
+            self.made += 1
+            self._s3_client = _Cli183(True)
+        return self._s3_client
+class _Docp183f:  # 새로 만들기 인자를 받는 엔진
+    def __init__(self):
+        self.forced = 0
+    def _get_s3_client(self, force=False):
+        self.forced += bool(force)
+        return _Cli183(bool(force))
+class _Docp183x:  # 다시 해도 실패
+    def _get_s3_client(self, force=False):
+        return _Cli183(False)
+def _leg183(docp):
+    o = lb.Legacy.__new__(lb.Legacy)
+    o.docp, o.config = docp, type("C", (), {"S3_BUCKET": "b", "S3_PREFIX": ""})()
+    return o
+_d183, _d183f = _Docp183(), _Docp183f()
+check("183 서류 받기: 실패하면 연결을 새로 만들어 다시 받는다 (연결을 비우는 엔진)", _leg183(_d183)._doc_bytes("a.pdf") == (b"%PDF-1.4 x", "application/pdf") and _d183.made == 1)
+check("183 서류 받기: 엔진이 새로 만들기 인자를 받으면 그것을 쓴다", _leg183(_d183f)._doc_bytes("a.pdf")[0] == b"%PDF-1.4 x" and _d183f.forced == 1)
+try:
+    _leg183(_Docp183x())._doc_bytes("a.pdf"); _e183 = ""
+except Exception as e:
+    _e183 = str(e)
+check("183 서류 받기: 다시 해도 실패하면 한 번만 하고 실패를 그대로 알린다", _e183 == "ExpiredToken", _e183)
+
 print()
 print(f"{'실패 ' + str(len(fails)) + '건: ' + ', '.join(fails) if fails else '전부 통과'}")
 sys.exit(1 if fails else 0)
