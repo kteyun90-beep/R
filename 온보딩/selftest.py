@@ -3002,6 +3002,69 @@ except Exception as e:
     _e183 = str(e)
 check("183 서류 받기: 다시 해도 실패하면 한 번만 하고 실패를 그대로 알린다", _e183 == "ExpiredToken", _e183)
 
+# ---- 184. 일괄 화면의 표: 상품이 하나 끝날 때마다 한 줄, 지금까지의 일치율 ----
+from onboard_check import batch_view as bv184
+def _f184(final, conf=0.9, human=False):
+    return {"final": final, "confidence": conf, "route": "사람 확인" if human else "확실", "need_human": human,
+            "types": [{"type": "DG", "name": "위험물", "verdict": final, "reason": "신규 이유", "quotes": [], "checks": [], "ask": "", "ref": ""}]}
+def _r184(pid, final, why=""):
+    return {"id": pid, "final": final, "checks": [], "explain": {"verdict": final, "items": [{"type": "위험물 (DG)", "check": "DG_ROOT", "verdict": final, "reason": why, "quotes": [], "detail": []}] if why else [], "passed": []}}
+def _p184(pid, name, f=None):
+    return {"id": pid, "text": {"name": name}, "legacy": {"forest": f} if f else {}}
+_b184 = bv184.Board(total=5, workers={"1": "APPROVE", "2": {"verdict": "REJECT", "reason": "서류 요청"}, "3": {"verdict": "REJECT", "내 판단": "보류"}, "9": "DROP"})
+_s0 = _b184.state(phase="상품 파악 중")
+check("184 진행판: 아직 끝난 것이 없으면 줄도 일치율도 비어 있다", _s0["done"] == 0 and _s0["total"] == 5 and _s0["rows"] == [] and _s0["rate_new"] == [0, 0] and _s0["phase"] == "상품 파악 중" and _s0["running"] is True, _s0)
+_w1 = _b184.add("1", _r184("1", "REJECT", "직인 없음"), _p184("1", "가나 디퓨저", _f184("APPROVE")))
+check("184 한 줄: 작업자·기존·신규 판정과 일치 여부, 확신, 짧은 근거가 들어 있다",
+      (_w1["no"], _w1["worker_ko"], _w1["old_ko"], _w1["old_match"], _w1["new_ko"], _w1["new_match"], _w1["conf"]) == (1, "승인", "반려", "X", "승인", "O", "0.90")
+      and _w1["old_why"] == "위험물 (DG): 직인 없음" and "신규 이유" in _w1["new_why"], _w1)
+_s1 = _b184.state()
+_b184.add("2", _r184("2", "REJECT", "서류 없음"), _p184("2", "다라 세정제", _f184("HOLD", 0.5, True)))
+_b184.add("3", _r184("3", "REJECT", "서류 없음"), _p184("3", "마바 페인트", _f184("REJECT")))
+_b184.fail("9", "사아 방향제", "상품 정보를 가져오지 못함")
+_b184.add("5", _r184("5", "APPROVE"), _p184("5", "자차 수건"))
+_s2 = _b184.state(running=False)
+check("184 진행판: 먼저 내준 상태에는 나중에 쌓인 줄이 섞이지 않는다", len(_s1["rows"]) == 1 and len(_s2["rows"]) == 5)
+check("184 일치율: 엑셀 요약과 같은 법으로 센다 ('내 판단'을 적은 상품과 판정이 없는 상품은 뺀다)",
+      _s2["rate_new"] == [1, 2] and _s2["rate_old"] == [1, 2] and _s2["held"] == 1 and _s2["rows"][2]["new_match"] == _s2["rows"][2]["old_match"] == bv184.SKIP, (_s2["rate_new"], _s2["rate_old"], _s2["held"]))
+check("184 진행판: 실패한 상품도 한 줄로 남고 오류로 센다. 작업자 판정이 없는 상품은 일치 칸이 빈다",
+      _s2["errors"] == 1 and _s2["rows"][3]["error"] == "상품 정보를 가져오지 못함" and _s2["rows"][3]["worker_ko"] == "등록불가" and _s2["rows"][4]["old_match"] == "" and _s2["rows"][4]["has_new"] is False
+      and _s2["rows"][4]["old_why"] == "검수유형에 해당하지 않음" and _s2["humans"] == 1 and _s2["has_new"] and _s2["has_worker"] and _s2["running"] is False, _s2["rows"][3:])
+check("184 진행판: 화면에 그대로 보낼 수 있는 값이다 (글자·숫자만)", json.loads(json.dumps(_s2, ensure_ascii=False))["done"] == 5)
+check("184 화면 부품: <ob-batch>를 정의하고, 상품 번호를 누르면 알리는 이벤트를 낸다", 'customElements.define("ob-batch"' in bv184.view_js() and '"ob-open"' in bv184.view_js())
+
+# ---- 185. 확신 재기: 자료 앞부분이 아니라 판정에 쓰인 자료와 기준을 준다 ----
+_src185 = fr180.sources_of({"text": {"name": "가나 세정제 2L"},
+    "image_view": {"rows": [{"label": f"상세 이미지 {i}번째", "text": "광고 문구 " * 700, "read": True} for i in range(1, 6)], "texts": [{"label": "고시정보 '품명'", "text": "세정제"}]},
+    "doc_view": [{"no": 1, "name": "a.pdf", "label": "확약서", "kind": "화학물질첨부확약서", "read": True, "note": "", "fields": [["직인", "도장 있음"], ["제조사", "다라화학"]]}]})
+_res185 = {"product": "세정제", "final": "APPROVE", "doc_sets": [{"kind": "화학물질첨부확약서", "files": [1], "note": "한 통으로 완전"}],
+           "types": [{"type": "DG", "name": "위험물", "verdict": "APPROVE", "reason": "확약서와 라벨 세트 충족", "quotes": [{"q": "광고 문구", "where": "상세 이미지 4번째"}],
+                      "checks": [{"item": "도장", "state": "ok", "note": "서류 1번"}]},
+                     {"type": "CF", "name": "냉장냉동", "verdict": "NA", "reason": "대상 아님", "quotes": [], "checks": []}]}
+_t185 = fr180.sure_text(_res185, _src185, fr180.criteria(), 9000)
+check("185 확신 재기: 묶음 맨 뒤에 있는 서류도 판정에 쓰였으면 들어간다 (앞부분만 주면 잘리던 것)", "[구비서류 1번" in _t185 and "직인: 도장 있음" in _t185 and len(_t185) <= 9000, len(_t185))
+check("185 확신 재기: 근거가 나온 자료가 다른 이미지보다 먼저 온다", 0 < _t185.find("[상세 이미지 4번째]") < (_t185.find("[상세 이미지 1번째]") if "[상세 이미지 1번째]" in _t185 else 10**9))
+check("185 확신 재기: 그 유형의 기준, 서류 점검표, 대상 아닌 유형과 그 대상 기준이 들어간다",
+      "판정 기준:" in _t185 and "- 위험물" in _t185 and "점검 도장: 맞음 (서류 1번)" in _t185 and "대상이 아니라고 본 유형: 냉장냉동" in _t185 and "- 냉장냉동 대상:" in _t185 and "서류 묶음(화학물질첨부확약서): 한 통으로 완전" in _t185, _t185[:700])
+check("185 확신 재기: 질문이 '놓친 것이 있으면 아니오'를 묻지 않는다 (자료 일부만 받으므로)", "놓쳤으면" not in fr180.SURE_Q and "기준" in fr180.SURE_Q)
+check("185 설정: 확신을 잴 때 보내는 글자 수를 설정에서 바꿀 수 있다", json.load(open(os.path.join(HERE, "rules", "forest.json"), encoding="utf-8"))["stages"]["sure"].get("max_text") == 16000)
+
+# ---- 187. 단계표: 사용자가 물었던 사례를 답대로 걸으면 기대한 판정이 나온다 ----
+from onboard_check import forest_steps as fs187
+check("187 단계표: 없는 단계로 가는 길, 어디서도 오지 않는 단계가 없다", fs187.problems() == [], fs187.problems())
+_cases187 = json.load(open(os.path.join(HERE, "tests", "forest_cases.json"), encoding="utf-8"))["cases"]
+_bad187 = []
+for _c in _cases187:
+    _w = fs187.walk(_c["type"], _c["answers"])
+    if _w["verdict"] != _c["verdict"] or _w["error"] or set(_c["answers"]) - {s for s, _ in _w["path"]}:
+        _bad187.append((_c["id"], _c["what"], _w["verdict"], _w["error"]))
+check("187 단계표: 시험 문제 %d개를 답대로 걸으면 전부 기대한 판정이 나오고, 쓰지 않은 답이 없다" % len(_cases187), len(_cases187) >= 50 and not _bad187, _bad187[:5])
+check("187 단계표: 답이 빠지면 판정하지 않고 어느 단계인지 알린다", fs187.walk("DG", {"D1": "no"})["verdict"] == "HOLD" and "D2" in fs187.walk("DG", {"D1": "no"})["error"])
+check("187 단계표: 판정에 요청할 것이 같이 나온다", fs187.walk("CF", {"C0": "yes", "F1": "no"})["ask"] == "보관방법 확인 서류 요청")
+check("187 단계표: 한 세트가 부족하면 다른 세트로 넘어가 본다",
+      fs187.path_text(fs187.walk("DG", {"D1": "no", "D2": "no", "D3": "yes", "D4": "yes", "D5": "no", "D6": "MSDS", "D9": "yes", "D10": "no", "D14": "확약서", "D13": "no", "D13b": "yes"})["path"]).endswith("D14 확약서 → D13 아니오 → D13b 예"))
+check("187 단계표: 여러 판정 중 무거운 것이 최종", fs187.heaviest(["APPROVE", "REJECT", "NA"]) == "REJECT" and fs187.heaviest(["REJECT", "DROP"]) == "DROP" and fs187.heaviest([]) == "NA")
+
 print()
 print(f"{'실패 ' + str(len(fails)) + '건: ' + ', '.join(fails) if fails else '전부 통과'}")
 sys.exit(1 if fails else 0)

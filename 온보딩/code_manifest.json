@@ -6,6 +6,8 @@
   "onboard_check/ai_review.py": "dc4ef447e5cc",
   "onboard_check/applied.py": "ddbebac972cd",
   "onboard_check/banner.py": "820301ce11ee",
+  "onboard_check/batch_view.js": "c2eea0dd4aa3",
+  "onboard_check/batch_view.py": "3b34ed3dd120",
   "onboard_check/chem_lookup.py": "e8f805314d61",
   "onboard_check/compare.py": "acb137133c24",
   "onboard_check/cost_book.py": "39887b02665c",
@@ -15,7 +17,8 @@
   "onboard_check/engine.py": "621d463ef5ff",
   "onboard_check/explain.py": "b327c521e7f6",
   "onboard_check/explain_view.js": "d9443baf6da2",
-  "onboard_check/forest.py": "ed27084740d1",
+  "onboard_check/forest.py": "ba3794aedbb4",
+  "onboard_check/forest_steps.py": "61c8cb9e9a1e",
   "onboard_check/imgcheck.py": "982af3f581d2",
   "onboard_check/label_match.py": "4a21bdf05a69",
   "onboard_check/legacy_bridge.py": "2e230ef352d7",
@@ -36,14 +39,15 @@
   "rules/decision2.example.json": "fd58e8c04070",
   "rules/dgtg_items.json": "cd7ba4b519d8",
   "rules/example_rules.json": "5b87aaf550bd",
-  "rules/forest.json": "712d8a57a981",
-  "rules/forest_criteria.json": "1abcb4ad0734",
+  "rules/forest.json": "201aa27bcb4a",
+  "rules/forest_criteria.json": "e8985db4a799",
+  "rules/forest_steps.json": "bcda22264dcb",
   "rules/ivd_items.json": "d9b97ca68ab9",
   "rules/legacy_patch.json": "448cbae0154f",
   "rules/md_items.json": "1f948ed03eed",
   "rules/reason_text.json": "79126769015a",
   "rules/word_lists.json": "dfe284d21807"
  },
- "fix": 183,
- "sig": "6c3c8d"
+ "fix": 185,
+ "sig": "e195f7"
 }

@@ -122,3 +122,42 @@ python3 -m onboard_check web
 - `replace`: 노드를 통째로 바꾼다 (끊긴 노드용)
 - `default`: 정해진 값이 아닐 때의 판정
 - `cases`: 값 하나를 추가한다
+
+## 일괄 화면에 진행 표 붙이기 (수정 184)
+
+상품이 하나 끝날 때마다 표에 한 줄씩 쌓이고, 지금까지의 일치율(사람-신규, 사람-기존)과 AI 비용이 같이 나온다.
+표를 만드는 일과 그리는 일은 이 저장소에 있다. 일괄을 돌리는 서버 쪽에서는 아래 세 군데만 붙인다.
+**`onboard_check/` 안의 파일은 고치지 않는다.** 모양을 바꿀 일이 있으면 사람에게 알린다.
+
+1. 일괄을 돌리는 곳 (상품마다 판정하는 반복문)
+   ```python
+   from onboard_check import batch_view
+   board = batch_view.Board(total=len(ids), workers=workers)   # workers: {상품번호: {"verdict", "reason", "내 판단"}}. 작업자 결과가 없으면 생략
+   status["view"] = board.state(phase="상품 파악 중")            # 줄이 쌓이기 전 단계가 있으면
+   for pid in ids:
+       try:
+           ...                                                  # 지금 하던 대로 판정 → result, product
+           board.add(pid, result, product)
+       except Exception as e:
+           board.fail(pid, name, str(e))
+       status["view"] = board.state()
+   status["view"] = board.state(running=False)
+   ```
+   `status`는 화면이 주기적으로 가져가는 진행 상태(지금 쓰는 그 값)다. 거기에 `view` 하나만 더 넣는다.
+2. 화면 HTML: `<script>` 안에 `batch_view.view_js()`의 내용을 넣고, 결과를 보일 자리에 `<ob-batch id="obBatch"></ob-batch>`를 둔다.
+3. 화면이 진행 상태를 가져올 때마다: `document.getElementById("obBatch").state = status.view;`
+   상품 번호를 누르면 `ob-open` 이벤트가 난다 (`event.detail.id`). 단건 화면을 여는 일은 여기서 한다.
+   ```js
+   document.getElementById("obBatch").addEventListener("ob-open", e => openSingle(e.detail.id));
+   ```
+
+엑셀 내려받기 버튼, 새 배치 버튼, 업로드는 지금 것을 그대로 둔다. 예전 결과 표(판정 한 칸짜리)는 이 표로 바꾼다.
+일치율은 엑셀 요약과 같은 법으로 센다 ('내 판단'을 적은 상품은 뺀다). 화면과 엑셀의 숫자가 다르면 사람에게 알린다.
+
+## 수정 186~187을 받은 뒤 (기준 요약, 단계표)
+
+- 바뀐 것은 신규 방식의 기준 요약(`rules/forest_criteria.json`)뿐이다. **화면과 엑셀 모양은 그대로인 것이 정상이다.**
+- `rules/forest_steps.json`, `onboard_check/forest_steps.py`, `tests/forest_cases.json`은 다음 단계의 준비물이고 아직 판정에 쓰이지 않는다.
+- 확인: `python selftest.py`가 "전부 통과", 적용 상태의 코드 지문이 올린 쪽이 알려 준 여섯 글자와 같은지.
+- 그다음 지난번과 같은 100건을 다시 돌려 사람-신규 일치 건수를 지난번(81건)과 견준다. 기준이 바뀌어 신규 방식의 판정은 새로 묻는다(비용이 다시 든다).
+- 서버 파일은 건드리지 않는다. `git reset --hard`는 쓰지 않는다.

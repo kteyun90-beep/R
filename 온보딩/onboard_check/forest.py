@@ -287,19 +287,52 @@ def verify(raw, sources, crit):
 
 
 # ---- ⑤ 확신 ----
-def sure_text(res, bundle_text, limit=6000):
-    """판단 전용 AI에 보낼 글: 판정 요약 + 자료 앞부분."""
+def sure_text(res, sources, crit=None, limit=16000):
+    """판단 전용 AI에 보낼 글: 판정 요약 → 그 유형의 기준 → 판정에 쓰인 자료 → (자리가 남으면) 나머지 자료.
+
+    자료의 앞부분만 주면 근거가 된 서류·이미지가 잘려 '확인할 수 없음'으로 낮게 나온다 (수정 185).
+    그래서 근거 문구가 나온 자료, 서류 묶음에 든 서류, 상품명·고시를 먼저 넣는다."""
+    types, cited = (crit or {}).get("types") or {}, []
     lines = [f"상품: {res.get('product', '')}", f"최종 판정: {KO.get(res['final'], res['final'])}"]
     for t in res["types"]:
         if t["verdict"] == "NA":
             continue
         lines.append(f"- {t['name']}: {KO.get(t['verdict'], t['verdict'])}. {t['reason']}")
         lines += [f"  근거({q['where']}): {q['q'][:160]}" for q in t["quotes"][:3]]
-    head = "\n".join(lines)
-    return (head + "\n\n상품 자료:\n" + bundle_text)[:limit]
+        lines += [f"  점검 {c['item']}: {dict(ok='맞음', bad='문제', unknown='확인 못 함').get(c['state'], c['state'])}" + (f" ({c['note']})" if c.get("note") else "") for c in (t.get("checks") or [])[:6]]
+        cited += [q["where"] for q in t["quotes"]]
+    na = [t["name"] for t in res["types"] if t["verdict"] == "NA"]
+    if na:
+        lines.append("대상이 아니라고 본 유형: " + ", ".join(na))
+    for d in res.get("doc_sets") or []:
+        cited += [f"구비서류 {n}번" for n in d.get("files") or []]
+        if d.get("note"):
+            lines.append(f"서류 묶음({d.get('kind', '')}): {d['note']}")
+    rule = []
+    for t in res["types"]:
+        c = types.get(t["type"]) or {}
+        if t["verdict"] == "NA":
+            if c.get("target"):
+                rule.append(f"- {t['name']} 대상: {str(c['target'])[:200]}")
+            continue
+        body = [f"대상: {c.get('target', '')}"] + [str(x) for x in c.get("verdict") or []] + [str(x) for x in c.get("docs") or []]
+        rule.append(f"- {t['name']}\n  " + "\n  ".join(x for x in body if x.strip())[:1400])
+    head = "\n".join(lines) + ("\n\n판정 기준:\n" + "\n".join(rule) if rule else "")
+    first = lambda s_: s_["kind"] in ("name", "notice") or s_["src"] in cited
+    order = [s_ for s_ in sources if first(s_)] + [s_ for s_ in sources if not first(s_)]
+    label = "\n\n상품 자료 (판정에 쓰인 것부터):\n"
+    out, room = [], limit - len(head) - len(label)
+    for k, s_ in enumerate(order):
+        if room < 200:
+            break
+        block = bundle([s_], 3500 if first(s_) else 1500)[0]
+        block = block[:max(room, 0)]
+        out.append(block)
+        room -= len(block) + 2
+    return (head + label + "\n\n".join(out))[:limit]
 
 
-SURE_Q = "위 판정(최종 판정과 그 이유)이 아래 상품 자료에 비추어 맞는가? 근거가 자료와 맞지 않거나 중요한 것을 놓쳤으면 아니오."
+SURE_Q = "위 판정이 함께 적힌 판정 기준과 상품 자료에 비추어 타당한가? 판정 이유가 자료나 기준과 어긋나면 아니오. 자료는 판정에 쓰인 부분부터 추린 것이다."
 
 
 def band(p, st):
@@ -362,7 +395,7 @@ def run(product, cfg, crit, ask_judge, ask_sure=None, find=None, relook=None, bo
             if not ask_sure or not st["sure"]["on"]:
                 return None, ""
             try:
-                p, tin, tout, approx, fresh, why = ask_sure(sure_text(r, text), SURE_Q)
+                p, tin, tout, approx, fresh, why = ask_sure(sure_text(r, sources, crit, int(st["sure"].get("max_text") or 16000)), SURE_Q)
             except Exception as e:
                 return None, f"{type(e).__name__}"
             spend("sure", model("sure") or "gemini-decision-2", tin, tout, approx, fresh)
