@@ -2908,7 +2908,11 @@ if _ox180:
         _wb180 = _ox180.load_workbook(rp180.write_results(os.path.join(_d180, "r.csv"), _res180, _pr180, _wk180)[1])
         _sum180 = [[v for v in row if v is not None] for row in _wb180["요약"].iter_rows(values_only=True)]
         check("180 엑셀: 시트는 사람-신규, 사람-기존, 요약 순서", _wb180.sheetnames[:3] == ["사람-신규", "사람-기존", "요약"], _wb180.sheetnames)
-        check("180 엑셀: 요약에 일치율 두 줄과 AI 비용(단계별·이번 실행·누적)", ["사람 - 신규", 1, 1, "100%"] in _sum180 and ["사람 - 기존", 1, 2, "50%"] in _sum180
+        check("208 엑셀 요약: 다음 수정을 정하는 데 쓰는 것만 — 사람-신규 일치율, 살필 것 한 줄, 확신 구간, 유형별 일치, 비용. 기존 일치율과 건수 표는 없다",
+              not any(r and r[0] in ("사람 - 기존", "판정", "검수유형별 판정", "자주 나온 이유", "판정 (신규 · 기존 · 작업자)") for r in _sum180)
+              and any(r and str(r[0]).startswith("자료를 다 읽지 못한 상품") for r in _sum180) and ["확신 구간별 일치"] in _sum180
+              and ["유형별 일치 (신규 방식이 붙인 첫 유형 기준)"] in _sum180, _sum180)
+        check("180 엑셀: 요약에 일치율과 AI 비용(단계별·이번 실행·누적)", ["사람 - 신규", 1, 1, "100%"] in _sum180
               and ["AI 비용"] in _sum180 and any(r and r[0] == "숲 보기 + 판정" for r in _sum180) and any(r and r[0] == "이번 실행 합계" for r in _sum180) and any(r and r[0] == "누적" for r in _sum180), _sum180[:14])
         check("180 엑셀: 두 시트 첫 줄에 각자의 일치율", "신규 방식" in _wb180["사람-신규"]["A1"].value and "작업자와 일치 1/1" in _wb180["사람-신규"]["A1"].value
               and "기존 도구" in _wb180["사람-기존"]["A1"].value and "작업자와 일치 1/2" in _wb180["사람-기존"]["A1"].value, (_wb180["사람-신규"]["A1"].value, _wb180["사람-기존"]["A1"].value))

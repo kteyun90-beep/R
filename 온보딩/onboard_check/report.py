@@ -646,19 +646,31 @@ def forest_summary(rows, cost=None):
     for r, n in zip(rows, frows):
         if not (r.get("작업자") and not r.get("내 판단")):
             continue
-        its = (r.get("_explain") or {}).get("items") or (n.get("_explain") or {}).get("items") or []
+        its = (n.get("_explain") or {}).get("items") or (r.get("_explain") or {}).get("items") or []  # 신규 방식이 붙인 유형 먼저 (수정 208)
         t = by_type.setdefault(its[0]["type"] if its else "해당 유형 없음", [0, 0, 0, 0])
         t[0] += 1
         t[1] += n.get("일치") == "O"
         t[2] += r.get("일치") == "O"
         t[3] += not n.get("일치")
     fs = [r.get("_forest") for r in rows if r.get("_forest")]
+    cross, bands = {}, {}   # 어긋난 방향 (신규 판정, 작업자 판정) → 건수 / 확신 구간 → [건수, 일치] (수정 208)
+    for r, n in zip(rows, frows):
+        if n.get("일치") not in ("O", "X") or n.get("내 판단"):
+            continue
+        if n["일치"] == "X":
+            k = (n.get("새엔진", ""), n.get("작업자", ""))
+            cross[k] = cross.get(k, 0) + 1
+        p = (r.get("_forest") or {}).get("confidence")
+        b = bands.setdefault("확신 없음" if not isinstance(p, (int, float)) else "0.8 이상" if p >= 0.8 else "0.35 ~ 0.8" if p >= 0.35 else "0.35 미만", [0, 0])
+        b[0] += 1
+        b[1] += n["일치"] == "O"
     if cost is None:
         cost = cb.summary_now() or cb.summary_from(fs, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "local", "forest", "cost.json"))
     return {"new": (len(new), hit(new)), "old": (len(old), hit(old)), "failed": sum(1 for n in frows if not n.get("새엔진")),
             "held": sum(1 for r in rows if r.get("작업자") and r.get("내 판단")),
             "finals": {k: (sum(1 for n in frows if n.get("새엔진") == k), sum(1 for r in rows if r.get("새엔진") == k),
                            sum(1 for r in rows if r.get("작업자") == k)) for k in order},
+            "cross": sorted(cross.items(), key=lambda kv: -kv[1]), "bands": [(k, bands[k]) for k in ("0.8 이상", "0.35 ~ 0.8", "0.35 미만", "확신 없음") if k in bands],
             "by_type": sorted(by_type.items(), key=lambda kv: -kv[1][0]), "human": sum(1 for f in fs if f.get("need_human")),
             "again": sum(1 for f in fs if f.get("first")), "cost": cost}
 
@@ -695,15 +707,31 @@ def _summary_sheet(ws, d, openpyxl):
     f = d.get("forest")
     if f:  # 신규 방식(숲 보기)을 같이 돌렸을 때 (수정 180)
         pct = lambda a, b: f"{b / a * 100:.0f}%" if a else "-"
-        if f["new"][0] or f["old"][0]:
+        # 신규 방식을 돌렸으면 다음 수정을 정하는 데 쓰는 것만 적는다 (수정 208): 일치율, 살필 것, 어긋난 방향, 확신 구간, 유형별 일치, 비용
+        if f["new"][0]:
             title("사람(작업자)과 비교")
             put(["", "일치", "전체", "일치율"], head=True)
             put(["사람 - 신규", f["new"][1], f["new"][0], pct(*f["new"])], bold=True)
-            put(["사람 - 기존", f["old"][1], f["old"][0], pct(*f["old"])], bold=True)
             if f["held"]:
                 put([f"'내 판단'을 적어 채점에서 뺀 상품", f["held"], "", ""])
         if f["failed"]:
             put(["신규 방식으로 판정하지 못한 상품 (사람 - 신규에서 빠짐)", f["failed"], "", ""], ink="B42318")
+        put([f"자료를 다 읽지 못한 상품 {d['missing']}건 · 확신이 낮아 다시 본 상품 {f['again']}건 · 사람 확인으로 넘긴 상품 {f['human']}건 · 전체 {d['total']}건"])
+        if f.get("cross"):
+            title("어긋난 건 (신규 판정 → 작업자 판정)")
+            put(["신규", "작업자", "건수"], head=True)
+            for (a, b), cnt in f["cross"]:
+                put([ex.VERDICT_KO.get(a, a or "-"), ex.VERDICT_KO.get(b, b or "-"), cnt])
+        if f.get("bands"):
+            title("확신 구간별 일치")
+            put(["확신", "건수", "일치", "일치율"], head=True)
+            for name, (cnt, ok) in f["bands"]:
+                put([name, cnt, ok, pct(cnt, ok)])
+        if f["by_type"]:
+            title("유형별 일치 (신규 방식이 붙인 첫 유형 기준)")
+            put(["유형", "건수", "사람 - 신규"], head=True)
+            for name, (cnt, a, b, miss) in f["by_type"][:14]:
+                put([name, cnt, f"{a}/{cnt - miss}"])
         c = f.get("cost")
         if c:
             title("AI 비용")
@@ -716,17 +744,10 @@ def _summary_sheet(ws, d, openpyxl):
             for note in c.get("notes") or []:
                 put([note])
             put(["저장해 둔 답을 다시 쓴 것은 0원. 금액은 설정 파일의 단가와 환율로 낸 어림값"])
-        title("판정 (신규 · 기존 · 작업자)")
-        put(["판정", "신규", "기존", "작업자"], head=True)
-        for k in order:
-            put([ex.VERDICT_KO[k]] + [x or "-" for x in f["finals"][k]], ink=VERDICT_INK[k])
-        if f["again"] or f["human"]:
-            put([f"신규 방식: 확신이 낮아 다시 본 상품 {f['again']}건, 그래도 애매해 사람 확인으로 넘긴 상품 {f['human']}건"])
-        if f["by_type"]:
-            title("유형별 일치 (기존 판정의 첫 유형 기준)")
-            put(["유형", "건수", "사람 - 신규", "사람 - 기존"], head=True)
-            for name, (n, a, b, miss) in f["by_type"][:14]:
-                put([name, n, f"{a}/{n - miss}", f"{b}/{n}"])
+        ws.sheet_view.showGridLines = False
+        ws.page_setup.fitToWidth, ws.page_setup.fitToHeight = 1, 0
+        ws.sheet_properties.pageSetUpPr = openpyxl.worksheet.properties.PageSetupProperties(fitToPage=True)
+        return
     title("판정")
     put(["판정", "건수", "비율"], head=True)
     for k in order:
