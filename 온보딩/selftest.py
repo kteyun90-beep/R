@@ -3067,7 +3067,7 @@ for _c in _cases187:
         _bad187.append((_c["id"], _c["what"], _w["verdict"], _w["error"]))
 check("187 단계표: 시험 문제 %d개를 답대로 걸으면 전부 기대한 판정이 나오고, 쓰지 않은 답이 없다" % len(_cases187), len(_cases187) >= 50 and not _bad187, _bad187[:5])
 check("187 단계표: 답이 빠지면 판정하지 않고 어느 단계인지 알린다", fs187.walk("DG", {"D1": "no"})["verdict"] == "HOLD" and "D2" in fs187.walk("DG", {"D1": "no"})["error"])
-check("187 단계표: 판정에 요청할 것이 같이 나온다", fs187.walk("CF", {"C0": "yes", "F1": "no"})["ask"] == "보관방법 확인 서류 요청")
+check("187 단계표: 판정에 요청할 것이 같이 나온다", fs187.walk("CF", {"C0": "yes", "F1": "no", "F1d": "no"})["ask"] == "보관방법 확인 서류 요청")
 check("187 단계표: 한 세트가 부족하면 다른 세트로 넘어가 본다",
       fs187.path_text(fs187.walk("DG", {"D1": "no", "D2": "no", "D3": "yes", "D4": "yes", "D5": "no", "D6": "MSDS", "D9": "yes", "D10": "no", "D14": "확약서", "D13": "no", "D13b": "yes"})["path"]).endswith("D14 확약서 → D13 아니오 → D13b 예"))
 check("187 단계표: 여러 판정 중 무거운 것이 최종", fs187.heaviest(["APPROVE", "REJECT", "NA"]) == "REJECT" and fs187.heaviest(["REJECT", "DROP"]) == "DROP" and fs187.heaviest([]) == "NA")
@@ -3225,6 +3225,11 @@ _v203 = {t: " ".join(_crit180["types"][t]["verdict"]) for t in ("CF", "SC", "HPG
 check("203 기준: 의료기기도 비식품 온도 규칙 / 고시정보에만 있는 원산지는 인정 안 함 / 토치는 가스가 실제로 들었는지 / 파라핀 없는 초는 대상 아님",
       "의료기기도 비식품과 똑같이" in _v203["CF"] and "원산지가 고시정보에만 적혀 있으면 확인된 것으로 치지 않는다" in _v203["SC"] and "고시의 원산지" not in _v203["SC"]
       and "가스가 실제로 들어 있는지로" in _v203["HPG"] and "파라핀이 들어 있지 않은 초" in _v203["DG"], "")
+
+_cf204 = " ".join(_crit180["types"]["CF"]["verdict"])
+check("204 기준: 가스 여부를 모르는 기구는 증빙 요청 / 식품 보관방법은 서류에 적혀 있고 맞으면 승인, 서류에 냉장·냉동이면 등록불가, 건강기능식품은 신고증 / 한쪽만 적힌 온도",
+      "알 수 없으면 REJECT(가스가 들어 있는지" in " ".join(_crit180["types"]["HPG"]["verdict"]) and "서류에 보관방법이 적혀 있고" in _cf204
+      and "품목제조신고증의 ‘보존 및 유통기준’ 칸" in _cf204 and "등록불가 보관방법이면 DROP" in _cf204 and "'10℃ 이상에서 보관'은 0~10℃가 빠져 DROP" in _cf204, "")
 
 # ---- 수정 201: AI 비용을 길목에서 종류별로 센다 ----
 class _P201:
