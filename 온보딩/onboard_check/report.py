@@ -690,7 +690,8 @@ def _summary_sheet(ws, d, openpyxl):
     for col, w in zip("ABCDEF", W):
         ws.column_dimensions[col].width = w
     if d.get("applied"):  # 이 결과를 만든 도구의 적용 상태 (수정 176)
-        put([d["applied"]], bold="오래됨" in d["applied"], ink="B42318" if "오래됨" in d["applied"] else None)
+        bad = "오래됨" in d["applied"] or "코드 다름" in d["applied"]
+        put([d["applied"]], bold=bad, ink="B42318" if bad else None)
     f = d.get("forest")
     if f:  # 신규 방식(숲 보기)을 같이 돌렸을 때 (수정 180)
         pct = lambda a, b: f"{b / a * 100:.0f}%" if a else "-"

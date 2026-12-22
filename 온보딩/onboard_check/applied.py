@@ -152,7 +152,7 @@ def rebuild(rules_path, rules: dict, patch_path=None, engine_root=None):
 def ensure(rules_path, engine_root=None, patch_path=None, auto=True) -> dict:
     """규칙 파일을 확인하고, 오래됐으면 다시 만든다 → 적용 상태.
     {"fix", "commit", "rules": "최신"|"자동으로 다시 만듦"|"오래됨", "built", "why"}"""
-    st = {"fix": fix_count(), "commit": commit(), "rules": "", "built": "", "why": ""}
+    st = {"fix": fix_count(), "commit": commit(), "rules": "", "built": "", "why": "", "code": code_state()}
     try:
         with open(rules_path, encoding="utf-8") as f:
             rules = json.load(f)
@@ -187,4 +187,64 @@ def line(st: dict) -> str:
         r = f"판정 규칙 {st['rules']}"
         extra = ", ".join(x for x in (f"{st['built']} 생성" if st.get("built") else "", st.get("why") if st.get("rules") != "최신" else "") if x)
         parts.append(r + (f" ({extra})" if extra else ""))
+    c = st.get("code") or {}
+    if c.get("same") is True:
+        parts.append(f"코드 {c['sig']} (올린 것과 같음)")
+    elif c.get("same") is False:
+        names = c["diff"][:3] + ([f"외 {len(c['diff']) - 3}개"] if len(c["diff"]) > 3 else [])
+        parts.append(f"코드 다름 (올린 것과 다른 파일: {', '.join(names)})")
+    elif c.get("sig"):
+        parts.append(f"코드 {c['sig']} (비교할 지문 파일 없음)")
+    if c.get("settings"):
+        parts.append(f"이 컴퓨터에서 바꾼 설정: {', '.join(c['settings'])}")
     return "적용 상태: " + " · ".join(parts)
+
+
+# ---- 코드 지문: 이 컴퓨터의 코드가 올린 것과 같은지 (수정 181) ----
+MANIFEST = os.path.join(_ROOT, "code_manifest.json")
+SETTINGS = ("rules/ai_model.json", "rules/forest.json")   # 컴퓨터마다 고쳐 쓰는 설정 파일. 달라도 '코드 다름'으로 치지 않고 따로 알린다
+
+
+def code_sigs(root=None) -> dict:
+    """판정에 쓰는 파일마다 지문 {"onboard_check/forest.py": "…"}. onboard_check의 .py·.js와 rules의 .json."""
+    root, out = root or _ROOT, {}
+    for folder, exts in (("onboard_check", (".py", ".js")), ("rules", (".json",))):
+        try:
+            names = sorted(os.listdir(os.path.join(root, folder)))
+        except OSError:
+            continue
+        for n in names:
+            if n.endswith(exts):
+                out[f"{folder}/{n}"] = sig(os.path.join(root, folder, n))
+    return out
+
+
+def sig_of(sigs: dict) -> str:
+    return hashlib.md5("\n".join(f"{k}:{v}" for k, v in sorted(sigs.items()) if k not in SETTINGS).encode("utf-8")).hexdigest()[:6]
+
+
+def write_manifest(root=None, path=None) -> dict:
+    """올리기 전에 부른다: 지금 코드의 지문을 파일로 남긴다."""
+    sigs = code_sigs(root)
+    d = {"sig": sig_of(sigs), "fix": fix_count(os.path.join(root or _ROOT, "변경내용.md")) if root else fix_count(), "files": sigs}
+    with open(path or (os.path.join(root, "code_manifest.json") if root else MANIFEST), "w", encoding="utf-8", newline="\n") as f:
+        json.dump(d, f, ensure_ascii=False, indent=1, sort_keys=True)
+    return d
+
+
+def code_state(root=None, path=None) -> dict:
+    """지금 코드를 지문 파일과 견준다 → {"sig", "same": True|False|None(지문 파일 없음), "diff": [다른 파일], "settings": [바꾼 설정 파일]}."""
+    sigs = code_sigs(root)
+    st = {"sig": sig_of(sigs), "same": None, "diff": [], "settings": []}
+    try:
+        with open(path or (os.path.join(root, "code_manifest.json") if root else MANIFEST), encoding="utf-8") as f:
+            want = (json.load(f) or {}).get("files") or {}
+    except (OSError, ValueError):
+        return st
+    for k in sorted(set(want) | set(sigs)):
+        if want.get(k) == sigs.get(k):
+            continue
+        name = k.split("/", 1)[1] + ("" if k in sigs else " (없음)") + ("" if k in want else " (새 파일)")
+        (st["settings"] if k in SETTINGS and k in sigs and k in want else st["diff"]).append(name)
+    st["same"] = not st["diff"]
+    return st

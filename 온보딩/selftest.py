@@ -2746,6 +2746,8 @@ _src180 = fr180.sources_of(_P180)
 _b180, _cut180 = fr180.bundle(_src180)
 check("180 묶음: 자료마다 이름표, 서류는 종류와 파일 이름, 못 읽은 자료는 그렇게 적는다",
       "[상품명]" in _b180 and "[구비서류 2번 | 화학물질첨부확약서 · 확약서 · b.pdf]" in _b180 and "(읽지 못함: 이미지를 열지 못함)" in _b180 and not _cut180, _b180)
+_seen180 = fr180.bundle(fr180.sources_of(dict(_P180, image_view={"rows": [{"label": "상세 이미지 1번째", "text": "뿌리는 세정제", "read": True, "seen": [["에어로졸 캔", "예"], ["위험 그림문자(GHS)", "인화성"]]}], "texts": []})))[0]
+check("180 묶음: 이미지에서 글자 말고 그림으로 본 것(캔, 그림문자)도 넣는다", "(그림에서 본 것) 에어로졸 캔: 예 / 위험 그림문자(GHS): 인화성" in _seen180, _seen180)
 _long180 = dict(_P180, image_view={"rows": [{"label": "상세 이미지 1번째", "text": "가" * 9000, "read": True}], "texts": []})
 _bl180, _cl180 = fr180.bundle(fr180.sources_of(_long180), 3000)
 check("180 묶음: 길면 이미지 글자 뒤를 줄이고 무엇을 줄였는지 알린다 (서류는 줄이지 않음)", _cl180 == ["상세 이미지 1번째"] and "자 줄임)" in _bl180 and "도장 있음" in _bl180, (_cl180, len(_bl180)))
@@ -2927,6 +2929,36 @@ with tempfile.TemporaryDirectory() as _d180:
     check("180 연결: 비용 요약에 이번 실행의 신규 방식 단계가 잡힌다", _fc180 and _fc180["items"] == 1 and any(r[0] == "숲 보기 + 판정" for r in _fc180["rows"]), _fc180)
     check("180 연결: 모델 칸을 비워 둬도 실제 모델 이름으로 단가를 찾는다 (단가 모름이 아님)", _lg180.forest_cfg["stages"]["judge"]["model"] and not _fo180["cost"]["judge"]["unknown"] and _fo180["cost_usd"] > 0, (_lg180.forest_cfg["stages"]["judge"], _fo180.get("cost")))
     cb180.current.update(book=None, read=None, saved=None)
+
+# ---- 181. 코드 지문: 이 컴퓨터의 코드가 올린 것과 같은지 스스로 알린다 ----
+with tempfile.TemporaryDirectory() as _d181:
+    for _f, _t in (("onboard_check/a.py", "x = 1\n"), ("onboard_check/v.js", "let a;\n"), ("rules/r.json", "{}\n"), ("rules/forest.json", '{"on": true}\n'), ("onboard_check/메모.txt", "무시")):
+        os.makedirs(os.path.dirname(os.path.join(_d181, _f)), exist_ok=True)
+        with open(os.path.join(_d181, _f), "w", encoding="utf-8", newline="\n") as _h:
+            _h.write(_t)
+    _m181 = ap.write_manifest(_d181)
+    check("181 지문: 판정에 쓰는 파일(.py, .js, rules의 .json)만 담는다", sorted(_m181["files"]) == ["onboard_check/a.py", "onboard_check/v.js", "rules/forest.json", "rules/r.json"], sorted(_m181["files"]))
+    _s181 = ap.code_state(_d181)
+    check("181 지문: 올린 그대로면 같음", _s181["same"] is True and _s181["sig"] == _m181["sig"] and "올린 것과 같음" in ap.line({"fix": 181, "code": _s181}), _s181)
+    with open(os.path.join(_d181, "onboard_check/a.py"), "w", encoding="utf-8", newline="\r\n") as _h:
+        _h.write("x = 1\n")
+    check("181 지문: 줄바꿈만 다른 것(윈도우·맥)은 같은 것으로", ap.code_state(_d181)["same"] is True)
+    with open(os.path.join(_d181, "rules/forest.json"), "w", encoding="utf-8") as _h:
+        _h.write('{"on": false}\n')
+    _s181b = ap.code_state(_d181)
+    check("181 지문: 설정 파일을 바꾼 것은 '코드 다름'이 아니라 따로 알린다", _s181b["same"] is True and _s181b["settings"] == ["forest.json"] and "이 컴퓨터에서 바꾼 설정: forest.json" in ap.line({"fix": 181, "code": _s181b}), _s181b)
+    with open(os.path.join(_d181, "onboard_check/a.py"), "w", encoding="utf-8") as _h:
+        _h.write("x = 2\n")
+    os.remove(os.path.join(_d181, "onboard_check/v.js"))
+    open(os.path.join(_d181, "onboard_check/extra.py"), "w").close()
+    _s181c = ap.code_state(_d181)
+    check("181 지문: 내용이 바뀐 파일, 없어진 파일, 새로 생긴 파일을 이름으로 알린다",
+          _s181c["same"] is False and _s181c["diff"] == ["a.py", "extra.py (새 파일)", "v.js (없음)"] and "코드 다름 (올린 것과 다른 파일: a.py, extra.py (새 파일), v.js (없음))" in ap.line({"fix": 181, "code": _s181c}), _s181c)
+    os.remove(os.path.join(_d181, "code_manifest.json"))
+    check("181 지문: 지문 파일이 없으면 같다·다르다를 말하지 않는다", ap.code_state(_d181)["same"] is None and "비교할 지문 파일 없음" in ap.line({"fix": 181, "code": ap.code_state(_d181)}))
+_here181 = ap.code_state()
+check("181 지문: 이 폴더의 코드가 지문 파일(code_manifest.json)과 같다 — 다르면 코드가 올린 것과 달라진 것 (올리는 쪽이면 manifest를 다시 만들 것)",
+      _here181["same"] is True, _here181["diff"])
 
 print()
 print(f"{'실패 ' + str(len(fails)) + '건: ' + ', '.join(fails) if fails else '전부 통과'}")

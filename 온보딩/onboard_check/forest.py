@@ -80,6 +80,9 @@ def sources_of(product):
         text = str(r.get("text") or "")
         if r.get("storage") and str(r["storage"]) not in text:
             text += f"\n(보관방법으로 읽은 글자: {r['storage']})"
+        seen_pic = [f"{k}: {v}" for k, v in (x for x in r.get("seen") or [] if isinstance(x, (list, tuple)) and len(x) == 2)]
+        if seen_pic:  # 글자 말고 그림에서 본 것 (캔인지 펌프인지, 위험 그림문자 등)
+            text += "\n(그림에서 본 것) " + " / ".join(seen_pic)
         out.append({"src": label, "text": text if r.get("read") else "", "kind": "image", "read": bool(r.get("read")),
                     "why": str(r.get("why") or "")})
     if not iv and str((p.get("text") or {}).get("vision") or "").strip():

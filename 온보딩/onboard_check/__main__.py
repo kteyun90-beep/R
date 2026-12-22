@@ -565,6 +565,9 @@ def main(argv=None):
                    help="이미지 분석 보강(온도 0·JSON 답, 다시 시도, 긴 이미지 잘라 읽기, 비슷한 이미지 비교)을 끄고 기존 엔진 그대로")
     g.set_defaults(fn=_legacy)
 
+    g = sub.add_parser("manifest", help="지금 코드의 지문을 code_manifest.json에 남긴다 (올리기 전에)")
+    g.set_defaults(fn=lambda a: print("코드 지문 " + __import__("onboard_check.applied", fromlist=["x"]).write_manifest()["sig"] + " → code_manifest.json"))
+
     g = sub.add_parser("forest-build", help="신규 방식의 창고를 만든다: 업무 가이드 글을 구절로 나눠 임베딩 (가이드가 있는 컴퓨터에서 한 번)")
     g.add_argument("engine_root", help="engine/ 폴더가 들어 있는 상위 폴더")
     g.add_argument("guide", nargs="+", help="가이드 글 파일(.md, .txt, .pdf)이나 그 폴더")

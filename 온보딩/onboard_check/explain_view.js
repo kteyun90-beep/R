@@ -470,7 +470,7 @@ if (typeof customElements !== "undefined" && !customElements.get("ob-review")) c
     const keep = [...app.querySelectorAll("[data-keep]")].map(e => [e.dataset.keep, e.scrollTop, e.scrollLeft]);
     app.className = "app" + (s.why ? "" : " nowhy");
     app.innerHTML = `<div class="head"><span class="verdict v-${obEsc(v)}">${obEsc(x.verdict_ko || OB_KO[v] || v)}</span>
-        <div><h2 class="title">${obEsc(this.name || "상품명 없음")}</h2><p class="meta">${obEsc(r.id || "")}${x.scope ? " · " + obEsc(x.scope) : ""}</p>${r.applied ? `<p class="meta applied${/오래됨|읽지 못함/.test(r.applied) ? " old" : ""}">${obEsc(r.applied)}</p>` : ""}</div>
+        <div><h2 class="title">${obEsc(this.name || "상품명 없음")}</h2><p class="meta">${obEsc(r.id || "")}${x.scope ? " · " + obEsc(x.scope) : ""}</p>${r.applied ? `<p class="meta applied${/오래됨|읽지 못함|코드 다름/.test(r.applied) ? " old" : ""}">${obEsc(r.applied)}</p>` : ""}</div>
         <button type="button" class="btn" data-act="full">${full ? "전체 화면 닫기" : "전체 화면으로 보기"}</button></div>
       <div class="tabs" role="tablist">${this.tabs().map(([k, ko]) => `<button type="button" class="tab" role="tab" data-act="tab" data-tab="${k}" aria-selected="${s.tab === k}">${ko}${count[k]
         ? `<span class="n">${count[k][0]}</span>${count[k][1] ? `<span class="n bad">${count[k][1]}</span>` : ""}` : ""}</button>`).join("")}${this.evSwitch()}</div>
