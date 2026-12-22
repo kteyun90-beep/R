@@ -1315,7 +1315,7 @@ try:
     _sum85 = {"total_tokens_in": 1000000, "total_tokens_out": 1000000, "total_cost": 0.75}
     check("85 비용 단가는 날짜별, 모르면 모름", am.reprice(_sum85, "new-model", _set85, "2026-12-31")["total_cost"] == 3 and am.reprice(_sum85, "new-model", _set85, "2027-01-01")["total_cost"] == 6
           and am.reprice(_sum85, "x", _set85)["total_cost"] is None)
-    check("85 설정 파일", am.load()["model"] == "gemini-3.8-flash" and am.load()["location"] == "global" and bool(am.load()["prices"].get(am.load()["model"])))
+    check("85 설정 파일", am.load()["model"] == "gemini-2.5-flash" and am.load()["location"] == "global" and bool(am.load()["prices"].get(am.load()["model"])))
 finally:
     for _k in [k for k in sys.modules if k.split(".")[0] in ("google", "vertexai")]:
         sys.modules.pop(_k)
@@ -3215,6 +3215,16 @@ io.open(_c200, "w", encoding="utf-8").write('{"d2_compare": "on"}')
 check("200 끄기: AI 전체 점검과 디시전2 비교는 설정에서 꺼져 있고, 설정이 없거나 on이면 비교는 켜진다 (신규 방식의 확신 재기와는 따로)",
       air.mode() == "off" and air.d2_compare_on() is False and air.d2_compare_on(_c200) is True and air.d2_compare_on(_c200 + ".none") is True
       and "air.d2_compare_on()" in io.open(os.path.join(HERE, "onboard_check", "legacy_bridge.py"), encoding="utf-8").read(), (air.mode(), air.d2_compare_on()))
+
+# ---- 수정 202~203 ----
+_fc202 = json.load(io.open(os.path.join(HERE, "rules", "forest.json"), encoding="utf-8"))["stages"]
+check("202 모델: 읽기와 기존 도구 질문은 2.5 Flash, 숲 보기 판정과 다시 보기는 3.8 Flash, 두 모델 모두 단가가 있다",
+      am.load()["model"] == "gemini-2.5-flash" and _fc202["judge"]["model"] == _fc202["relook"]["model"] == "gemini-3.8-flash"
+      and all(am.load()["prices"].get(m) for m in ("gemini-2.5-flash", "gemini-3.8-flash")), "")
+_v203 = {t: " ".join(_crit180["types"][t]["verdict"]) for t in ("CF", "SC", "HPG", "DG")}
+check("203 기준: 의료기기도 비식품 온도 규칙 / 고시정보에만 있는 원산지는 인정 안 함 / 토치는 가스가 실제로 들었는지 / 파라핀 없는 초는 대상 아님",
+      "의료기기도 비식품과 똑같이" in _v203["CF"] and "원산지가 고시정보에만 적혀 있으면 확인된 것으로 치지 않는다" in _v203["SC"] and "고시의 원산지" not in _v203["SC"]
+      and "가스가 실제로 들어 있는지로" in _v203["HPG"] and "파라핀이 들어 있지 않은 초" in _v203["DG"], "")
 
 # ---- 수정 201: AI 비용을 길목에서 종류별로 센다 ----
 class _P201:
