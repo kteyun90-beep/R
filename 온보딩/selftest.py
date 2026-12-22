@@ -3198,6 +3198,12 @@ check("196 재시도: 연결이 끊긴 오류는 쉬었다가 다시 부르고(�
 check("197 기준: 보관방법이 고시정보에만 있으면 확인된 것으로 치지 않는다 (냉장·냉동은 고시에 있어도 그대로 본다)",
       any("고시정보에만" in x and "확인된 것으로 치지 않는다" in x and "냉장·냉동 보관이 적혀 있으면" in x for x in _crit180["types"]["CF"]["verdict"]), "")
 
+_s198 = fr180.sources_of({"text": {"name": "가나 손목보호대"}, "image_view": {"texts": [{"label": "검색 태그", "text": "손목보호대 의료용손목보호대"}], "rows": []}})
+check("198 검색 태그: 신규 방식의 자료에 '검색 태그'로 들어가고, 오인광고·의료기기·위험물·고압가스·꽃불류 기준은 보라고 하고 냉장냉동·제재국가 기준은 근거로 쓰지 말라고 한다",
+      any(x["src"] == "검색 태그" and "의료용" in x["text"] for x in _s198)
+      and all(any("검색 태그" in v for v in _crit180["types"][k]["verdict"]) for k in ("ML", "MD", "DG", "HPG", "TF", "CF", "SC"))
+      and any("보관 지시가 아니다" in v for v in _crit180["types"]["CF"]["verdict"]) and any("원산지 근거가 아니다" in v for v in _crit180["types"]["SC"]["verdict"]), "")
+
 print()
 print(f"{'실패 ' + str(len(fails)) + '건: ' + ', '.join(fails) if fails else '전부 통과'}")
 sys.exit(1 if fails else 0)
