@@ -14,7 +14,8 @@ import json
 import os
 import threading
 
-STAGES = (("read", "읽기·기존 도구 질문"), ("find", "참고자료 찾기"), ("judge", "숲 보기 + 판정"),
+STAGES = (("read_img", "이미지 읽기"), ("read_doc", "서류 읽기"), ("legacy_text", "기존 도구 질문 (글자)"),
+          ("read", "읽기·기존 도구 질문"), ("find", "참고자료 찾기"), ("judge", "숲 보기 + 판정"),
           ("sure", "확신 재기"), ("relook", "다시 보기"))
 STAGE_KO = dict(STAGES)
 _lock = threading.Lock()
@@ -122,6 +123,19 @@ class Book:
     def sync_read(self, read):
         """기존 도구가 기록한 읽기 비용(실행 중 계속 늘어나는 합계)을 장부에 맞춘다. 늘어난 만큼만 더한다."""
         if not read:
+            return
+        if isinstance(read, list):  # 종류·모델별로 센 것 (수정 201): 늘어난 토큰만큼 그 모델 단가로 더한다
+            for r in read:
+                k = (r.get("key"), r.get("model"))
+                seen = self._read.get(k) or {}
+                d = {x: (r.get(x) or 0) - seen.get(x, 0) for x in ("calls", "in", "out")}
+                if d["calls"] <= 0 and d["in"] <= 0:
+                    continue
+                self._read[k] = {x: r.get(x) or 0 for x in ("calls", "in", "out")}
+                cost = usd(self.prices, r.get("model", ""), d["in"], d["out"], d["calls"])
+                with _lock:
+                    self._add(self.run, r["key"], r.get("model", ""), d["in"], d["out"], cost, False, d["calls"])
+                    self._save(r["key"], r.get("model", ""), d["in"], d["out"], cost, d["calls"])
             return
         seen = self._read
         d = {k: (read.get(k) or 0) - seen.get(k, 0) for k in ("calls", "in", "out", "usd")}

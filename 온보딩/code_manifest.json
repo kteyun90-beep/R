@@ -10,7 +10,7 @@
   "onboard_check/batch_view.py": "3b34ed3dd120",
   "onboard_check/chem_lookup.py": "e8f805314d61",
   "onboard_check/compare.py": "acb137133c24",
-  "onboard_check/cost_book.py": "39887b02665c",
+  "onboard_check/cost_book.py": "37560d383d94",
   "onboard_check/cypher_convert.py": "9babad2cee9d",
   "onboard_check/decision2.py": "24a58cd2143a",
   "onboard_check/doc_rules.py": "b01f8f5436e2",
@@ -21,7 +21,7 @@
   "onboard_check/forest_steps.py": "61c8cb9e9a1e",
   "onboard_check/imgcheck.py": "982af3f581d2",
   "onboard_check/label_match.py": "4a21bdf05a69",
-  "onboard_check/legacy_bridge.py": "134ef067c80d",
+  "onboard_check/legacy_bridge.py": "26ea4a7bcc92",
   "onboard_check/page_input.py": "a48f233a4cb1",
   "onboard_check/read_help.py": "52443634e122",
   "onboard_check/regress.py": "208cbd541b8c",
@@ -50,5 +50,5 @@
   "rules/word_lists.json": "dfe284d21807"
  },
  "fix": 185,
- "sig": "e7b1d0"
+ "sig": "7f0cec"
 }

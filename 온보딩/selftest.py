@@ -3216,6 +3216,46 @@ check("200 끄기: AI 전체 점검과 디시전2 비교는 설정에서 꺼져 
       air.mode() == "off" and air.d2_compare_on() is False and air.d2_compare_on(_c200) is True and air.d2_compare_on(_c200 + ".none") is True
       and "air.d2_compare_on()" in io.open(os.path.join(HERE, "onboard_check", "legacy_bridge.py"), encoding="utf-8").read(), (air.mode(), air.d2_compare_on()))
 
+# ---- 수정 201: AI 비용을 길목에서 종류별로 센다 ----
+class _P201:
+    def __init__(self, mt=None):
+        self.inline_data = type("D", (), {"mime_type": mt})() if mt else None
+
+
+class _C201:
+    def __init__(self, parts):
+        self.parts = parts
+
+
+class _R201:
+    usage_metadata = type("U", (), {"prompt_token_count": 1000, "candidates_token_count": 100, "thoughts_token_count": 50})()
+    text = "ok"
+
+
+check("201 호출 종류: 이미지를 붙이면 이미지 읽기, 서류 파일을 붙이면 서류 읽기, 글자만이면 글자 질문",
+      lb.call_kind([_C201([_P201(), _P201("image/jpeg")])]) == "img" and lb.call_kind([_C201([_P201(), _P201("application/pdf")])]) == "doc"
+      and lb.call_kind("글자") == "text" and lb.call_kind([_C201([_P201()])]) == "text" and lb.call_kind([_C201([_P201("image/png"), _P201("application/pdf")])]) == "doc", "")
+_u201, lb.USE = lb.USE, lb.Usage()
+try:
+    lb.use_meter((object(),), {"model": "publishers/google/models/m-a", "contents": [_C201([_P201("image/jpeg")])]}, _R201())
+    lb.use_meter((type("M", (), {"_model_name": "publishers/google/models/m-a"})(), "글자"), {}, _R201())  # 예전 SDK 모양
+    with lb.USE.off():
+        lb.use_meter((object(),), {"model": "m-a", "contents": "신규 방식"}, _R201())
+    _snap201 = sorted((r["kind"], r["model"], r["calls"], r["in"], r["out"]) for r in lb.USE.snapshot())
+finally:
+    lb.USE = _u201
+check("201 세기: 모델 이름과 토큰(생각 토큰 포함)을 종류별로 세고, 신규 방식의 호출은 세지 않는다",
+      _snap201 == [("img", "m-a", 1, 1000, 150), ("text", "m-a", 1, 1000, 150)], _snap201)
+_b201 = cb180.Book({"m-a": [{"from": "2026-01-01", "in": 1.0, "out": 2.0}]}, 1000)
+_b201.sync_read([{"key": "read_img", "model": "m-a", "calls": 2, "in": 1_000_000, "out": 0}, {"key": "read_doc", "model": "m-x", "calls": 1, "in": 500, "out": 5}])
+_b201.sync_read([{"key": "read_img", "model": "m-a", "calls": 3, "in": 1_500_000, "out": 0}, {"key": "read_doc", "model": "m-x", "calls": 1, "in": 500, "out": 5}])
+_s201 = _b201.summary()
+check("201 장부: 종류마다 한 줄씩 그 모델 단가로 적고, 늘어난 만큼만 더하며, 단가를 모르는 모델은 '단가 모름'",
+      [r[0] for r in _s201["rows"]] == ["이미지 읽기", "서류 읽기"] and _s201["rows"][0][2] == 3 and abs(_b201.run["read_img"]["usd"] - 1.5) < 1e-9
+      and _s201["rows"][1][3] == "단가 모름", _s201["rows"])
+check("201 장부: 길목에서 센 것이 없으면 예전처럼 한 줄(읽기·기존 도구 질문)로 적는다",
+      [r[0] for r in (lambda b: (b.sync_read({"calls": 1, "in": 10, "out": 1, "usd": 0.01, "model": "m-a"}), b.summary())[1])(cb180.Book({}, 1000))["rows"]] == ["읽기·기존 도구 질문"], "")
+
 print()
 print(f"{'실패 ' + str(len(fails)) + '건: ' + ', '.join(fails) if fails else '전부 통과'}")
 sys.exit(1 if fails else 0)

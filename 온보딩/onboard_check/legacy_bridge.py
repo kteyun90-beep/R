@@ -35,6 +35,7 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
+import threading
 import importlib
 import json
 import os
@@ -734,8 +735,81 @@ def short_error(e):
     return f"{type(e).__name__}" + (f" ({msg})" if msg else "")
 
 
-def _watch(owner, name, label):
-    """owner.name 호출이 예외를 내거나 빈 응답이면 기록한다. 동작은 바꾸지 않는다."""
+class Usage:
+    """AI를 실제로 부른 것을 종류별로 센다 (수정 201). 기존 엔진의 비용 기록은 이미지 읽기와 상품 이해만 적어
+    서류 읽기와 글자 질문이 빠져 있었다. 여기서는 AI를 부르는 길목에서 모두 센다.
+    종류: img(이미지를 붙인 호출) / doc(서류 파일을 붙인 호출) / text(글자만). 신규 방식의 호출은 따로 적으므로 세지 않는다."""
+
+    def __init__(self):
+        self.lock, self.rows, self.skip = threading.Lock(), {}, threading.local()
+
+    def add(self, kind, model, tin, tout):
+        with self.lock:
+            b = self.rows.setdefault((kind, model), {"calls": 0, "in": 0, "out": 0})
+            b["calls"] += 1
+            b["in"] += int(tin or 0)
+            b["out"] += int(tout or 0)
+
+    def snapshot(self):
+        with self.lock:
+            return [dict(v, kind=k[0], model=k[1]) for k, v in self.rows.items()]
+
+    @contextlib.contextmanager
+    def off(self):
+        """이 안에서 부른 것은 세지 않는다 (신규 방식의 호출)."""
+        self.skip.on = True
+        try:
+            yield
+        finally:
+            self.skip.on = False
+
+
+USE = Usage()
+
+
+def call_kind(contents):
+    """AI에 보낸 내용에 무엇이 붙었는가 → "doc" | "img" | "text"."""
+    kinds, todo = set(), [contents]
+    while todo:
+        x = todo.pop()
+        if isinstance(x, (list, tuple)):
+            todo.extend(x)
+            continue
+        if isinstance(x, (str, bytes)) or x is None:
+            continue
+        parts = getattr(x, "parts", None)
+        if parts:
+            todo.extend(list(parts))
+            continue
+        mt = ""
+        for get in (lambda: x.inline_data.mime_type, lambda: x.mime_type, lambda: x.file_data.mime_type):
+            try:
+                mt = str(get() or "")
+            except Exception:
+                mt = ""
+            if mt:
+                break
+        if mt:
+            kinds.add("img" if mt.startswith("image/") else "doc")
+    return "doc" if "doc" in kinds else "img" if "img" in kinds else "text"
+
+
+def use_meter(a, k, out):
+    """generate_content 한 번을 센다. 실패해도 조용히 넘어간다."""
+    if getattr(USE.skip, "on", False):
+        return
+    um = getattr(out, "usage_metadata", None)
+    tin = getattr(um, "prompt_token_count", 0) or 0
+    tout = (getattr(um, "candidates_token_count", 0) or 0) + (getattr(um, "thoughts_token_count", 0) or 0)
+    model = k.get("model") or ""
+    if not model and a:  # 예전 SDK는 모델 객체에 이름이 있다
+        model = getattr(a[0], "model_name", "") or getattr(a[0], "_model_name", "")
+    contents = k.get("contents") if "contents" in k else (a[1] if len(a) > 1 else None)
+    USE.add(call_kind(contents), str(model).rsplit("/", 1)[-1], tin, tout)
+
+
+def _watch(owner, name, label, meter=None):
+    """owner.name 호출이 예외를 내거나 빈 응답이면 기록한다. 동작은 바꾸지 않는다. meter가 있으면 성공한 호출을 센다."""
     orig = getattr(owner, name, None)
     if orig is None or getattr(orig, "_watched", False):
         return False
@@ -752,6 +826,11 @@ def _watch(owner, name, label):
             text = ""
         if isinstance(text, str) and not text.strip():
             MON.record(f"{label}: 빈 응답")
+        if meter:
+            try:
+                meter(a, k, out)
+            except Exception:
+                pass
         return out
 
     wrapper._watched = True
@@ -773,7 +852,7 @@ def install_watchers():
     done = []
     for mod, cls, meth, label in targets:
         try:
-            _watch(getattr(importlib.import_module(mod), cls), meth, label)
+            _watch(getattr(importlib.import_module(mod), cls), meth, label, use_meter)
             done.append(label)
         except Exception:
             pass
@@ -3787,6 +3866,10 @@ class Legacy:
 
     def read_cost(self):
         """기존 도구가 이번 실행에서 기록한 AI 비용 → 장부에 넣을 모양. 기록이 없으면 None."""
+        rows = USE.snapshot()
+        if rows:  # 길목에서 직접 센 것이 있으면 그것을 쓴다: 이미지 읽기 / 서류 읽기 / 기존 도구의 글자 질문 (수정 201)
+            key = {"img": "read_img", "doc": "read_doc", "text": "legacy_text"}
+            return [{"key": key[r["kind"]], "model": r["model"], "calls": r["calls"], "in": r["in"], "out": r["out"]} for r in rows]
         c = self.cost_summary()
         if not c:
             return None
@@ -3841,8 +3924,9 @@ class Legacy:
 
         def call():  # 연결을 매번 새로 만든다: 끊긴 연결을 다시 쓰지 않게
             client = genai.Client(vertexai=True, project=getattr(self.config, "GCP_PROJECT", None), location=loc)
-            return client.models.generate_content(model=model, contents=[types.Content(role="user", parts=parts)],
-                                                  config=types.GenerateContentConfig(temperature=0, response_mime_type="application/json"))
+            with USE.off():  # 신규 방식의 호출은 장부에 따로 적는다
+                return client.models.generate_content(model=model, contents=[types.Content(role="user", parts=parts)],
+                                                      config=types.GenerateContentConfig(temperature=0, response_mime_type="application/json"))
         resp = net_retry(call)
         text = resp.text or ""
         um = getattr(resp, "usage_metadata", None)
