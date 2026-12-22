@@ -41,7 +41,7 @@
   "rules/dgtg_items.json": "cd7ba4b519d8",
   "rules/example_rules.json": "5b87aaf550bd",
   "rules/forest.json": "88531a3712c3",
-  "rules/forest_criteria.json": "ecb484f0a43f",
+  "rules/forest_criteria.json": "2a327508a045",
   "rules/forest_steps.json": "42e89e77e0d0",
   "rules/ivd_items.json": "d9b97ca68ab9",
   "rules/legacy_patch.json": "448cbae0154f",
@@ -50,5 +50,5 @@
   "rules/word_lists.json": "dfe284d21807"
  },
  "fix": 185,
- "sig": "63d3e4"
+ "sig": "2caf37"
 }

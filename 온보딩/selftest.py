@@ -3234,6 +3234,7 @@ check("204 기준: 가스 여부를 모르는 기구는 증빙 요청 / 식품 �
 check("205 기준: 공문 세 가지(발행 주체, 문구, 번호 일치) / 원산지 확인 품목에 꽃차·잎차·허브차, 허브, 향신료(식품일 때만)",
       "① 발행 주체가 제조사" in " ".join(_crit180["types"]["CF"]["verdict"]) and "품목제조보고서 없음" in " ".join(_crit180["types"]["CF"]["verdict"])
       and "꽃차·잎차·허브차, 허브, 향신료" in " ".join(_crit180["types"]["SC"]["verdict"]) and "먹는 식품일 때만" in " ".join(_crit180["types"]["SC"]["verdict"]), "")
+check("207 기준: 아르지닌은 아르기닌과 같은 원료로 본다", "'아르지닌', 'L 아르지닌', 'L-아르기닌'은 모두 아르기닌" in " ".join(_crit180["types"]["SC"]["verdict"]), "")
 # 206. 서류 내용 지문: 내용이 같은 파일을 다른 경로로 내면 다시 읽지 않는다
 class _Docp206:
     def __init__(self):
