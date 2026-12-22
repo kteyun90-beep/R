@@ -77,9 +77,27 @@ def stamp(rules: dict, cypher_path, patch_path=None) -> dict:
 
 
 def find_cypher(rules: dict, engine_root=None) -> str:
-    cands = [os.environ.get(CYPHER_ENV), (rules.get("built") or {}).get("cypher"),
-             engine_root and os.path.join(engine_root, CYPHER_NAME), os.path.join(os.path.dirname(_ROOT), "RG", CYPHER_NAME)]
-    return next((c for c in cands if c and os.path.isfile(c)), "")
+    cands = [os.environ.get(CYPHER_ENV), (rules.get("built") or {}).get("cypher")]
+    # 기존 엔진 폴더는 설치마다 모양이 다르다: <엔진 폴더>/judge, <엔진 폴더>/engine/judge (수정 178)
+    for root in (engine_root, os.getcwd()):
+        if root:
+            cands += [os.path.join(root, CYPHER_NAME), os.path.join(root, "engine", CYPHER_NAME)]
+    hit = next((c for c in cands if c and os.path.isfile(c)), "")
+    if hit:
+        return hit
+    # 못 찾으면 이 도구 폴더의 위쪽 두 단계까지, 바로 아래 폴더들에서 찾는다. 하나뿐일 때만 쓴다 (여러 개면 어느 것인지 모름)
+    found, up = [], _ROOT
+    for _ in range(2):
+        up = os.path.dirname(up)
+        try:
+            subs = [os.path.join(up, d) for d in sorted(os.listdir(up))]
+        except OSError:
+            continue
+        for d in [up] + [s for s in subs if os.path.isdir(s)]:
+            for c in (os.path.join(d, CYPHER_NAME), os.path.join(d, "engine", CYPHER_NAME)):
+                if os.path.isfile(c) and os.path.abspath(c) not in found:
+                    found.append(os.path.abspath(c))
+    return found[0] if len(found) == 1 else ""
 
 
 def why_old(rules: dict, patch_path=None, engine_root=None) -> str:
@@ -103,7 +121,7 @@ def rebuild(rules_path, rules: dict, patch_path=None, engine_root=None):
     from .engine import validate_rules
     cy = find_cypher(rules, engine_root)
     if not cy:
-        return False, f"기존 판정 트리 파일({CYPHER_NAME})을 찾지 못함"
+        return False, f"기존 판정 트리 파일(decision_tree_init.cypher)을 찾지 못함. 환경 변수 {CYPHER_ENV}에 파일 위치를 주면 됨"
     try:
         with open(cy, encoding="utf-8-sig") as f:
             text = f.read()

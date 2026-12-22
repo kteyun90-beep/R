@@ -1,0 +1,449 @@
+"""신규 방식: 숲 보기 (수정 180).
+
+기존 판정은 단어·규칙으로 조각마다 사실을 뽑아 트리에 넣는다. 그래서 상품 전체를 보는 단계가 없다
+(나눠 낸 확약서를 한 통으로 못 봄, '개봉 후 오래 두려면 냉동'을 보관 지시로 읽음, 문구 없는 의료기기 구성품을 놓침).
+여기서는 기존 판정을 그대로 둔 채, 같은 상품을 옆에서 따로 판정해 나란히 보여 준다. 판정에는 아직 쓰지 않는다.
+
+  ② 읽기        기존 도구가 읽은 것을 그대로 쓴다 (이미지 글자, 상세 글, 고시, 서류 항목) → 자료마다 이름표를 붙여 한 묶음으로
+  ③ 참고자료    품목표(단어로), 가이드 구절·지난 사례(임베딩, 창고가 있을 때만)
+  ④ 숲 보기+판정 묶음 전체와 기준을 AI에 한 번 주고 검수유형마다 판정·이유·근거 문구·서류 점검표를 받는다
+  ⑤ 확신        판단 전용 AI(디시전 2)에 '이 판정이 맞는가'를 물어 확률을 받는다
+  ⑥ 다시 보기    애매하면 서류 원본을 붙여 한 번 더. 그래도 애매하면 사람 확인
+  ⑦ 검산        코드가 확인: 근거 문구가 실제 자료에 있는가, 근거 없는 반려는 보류로, 모르는 것은 보류로
+AI를 부르는 함수는 모두 밖에서 넣는다 (시험에서는 가짜를 넣는다).
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+
+_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+CONFIG = os.path.join(_ROOT, "rules", "forest.json")
+CRITERIA = os.path.join(_ROOT, "rules", "forest_criteria.json")
+
+TYPES = ("ALL", "ML", "MD", "DG", "TG", "HPG", "CF", "TF", "SC")
+SEV = {"DROP": 4, "REJECT": 3, "HOLD": 2, "APPROVE": 1, "NA": 0}
+KO = {"APPROVE": "승인", "REJECT": "반려", "DROP": "등록불가", "HOLD": "보류", "NA": "대상 아님"}
+SURE, AGAIN_SURE, HUMAN, NO_SCORE = "확실", "다시 봄 → 확실", "사람 확인", "확신을 재지 못함"
+STAGE_KEYS = ("find", "judge", "sure", "relook")
+
+
+def load(path=None):
+    """설정. 꺼져 있으면 None."""
+    if str(os.environ.get("ONBOARD_FOREST") or "").lower() in ("off", "0", "no"):
+        return None
+    try:
+        with open(path or CONFIG, encoding="utf-8") as f:
+            d = json.load(f)
+    except (OSError, ValueError):
+        return None
+    if not isinstance(d, dict) or not d.get("on"):
+        return None
+    st = d.get("stages") if isinstance(d.get("stages"), dict) else {}
+    cfg = {"stages": {k: dict(st.get(k) or {}) for k in STAGE_KEYS}, "max_text": int(d.get("max_text") or 60000),
+           "krw": float(d.get("krw_per_usd") or 0), "prices": {k: v for k, v in (d.get("prices") or {}).items() if not k.startswith("_")}}
+    for k in STAGE_KEYS:
+        cfg["stages"][k]["on"] = bool(cfg["stages"][k].get("on", True))
+    return cfg
+
+
+def criteria(path=None):
+    with open(path or CRITERIA, encoding="utf-8") as f:
+        d = json.load(f)
+    return {"common": list(d.get("common") or []), "types": {k: d["types"][k] for k in TYPES if k in (d.get("types") or {})}}
+
+
+def type_name(crit, t):
+    return str(((crit or {}).get("types") or {}).get(t, {}).get("name") or t)
+
+
+# ---- ② 읽은 것을 한 묶음으로 ----
+def sources_of(product):
+    """상품 자료 → [{"src": 이름표, "text": 글자, "kind": "name|notice|text|image|doc", (서류면) "no", "read"}].
+
+    이름표는 단건 화면이 근거 위치로 쓰는 말과 같다 ('상세 이미지 3번째', '구비서류 2번') — 화면에서 바로 그 자료로 갈 수 있게."""
+    p = product or {}
+    out = [{"src": "상품명", "text": str((p.get("text") or {}).get("name") or ""), "kind": "name"}]
+    iv = p.get("image_view") if isinstance(p.get("image_view"), dict) else {}
+    for t in iv.get("texts") or []:
+        if str(t.get("text") or "").strip():
+            out.append({"src": str(t.get("label") or "상세 글"), "text": str(t["text"]), "kind": "notice" if str(t.get("label", "")).startswith("고시") else "text"})
+    if not any(s["kind"] == "notice" for s in out) and str((p.get("text") or {}).get("notices") or "").strip():
+        out.append({"src": "고시정보", "text": str(p["text"]["notices"]), "kind": "notice"})
+    seen = {}
+    for r in iv.get("rows") or []:
+        label = str(r.get("label") or "이미지")
+        seen[label] = seen.get(label, 0) + 1
+        if seen[label] > 1:
+            label = f"{label} ({seen[label]})"
+        text = str(r.get("text") or "")
+        if r.get("storage") and str(r["storage"]) not in text:
+            text += f"\n(보관방법으로 읽은 글자: {r['storage']})"
+        out.append({"src": label, "text": text if r.get("read") else "", "kind": "image", "read": bool(r.get("read")),
+                    "why": str(r.get("why") or "")})
+    if not iv and str((p.get("text") or {}).get("vision") or "").strip():
+        out.append({"src": "상세 이미지 글자", "text": str(p["text"]["vision"]), "kind": "image", "read": True})
+    for d in p.get("doc_view") or []:
+        lines = [f"{k}: {v}" for k, v in d.get("fields") or []]
+        head = " · ".join(x for x in (str(d.get("kind") or ""), str(d.get("label") or ""), str(d.get("name") or "")) if x)
+        out.append({"src": f"구비서류 {d.get('no')}번", "text": "\n".join(lines), "kind": "doc", "no": d.get("no"), "head": head,
+                    "read": bool(d.get("read")), "why": str(d.get("note") or "")})
+    return out
+
+
+def bundle(sources, max_text=60000):
+    """AI에 줄 한 묶음 글 → (글, 줄인 자료 이름 목록). 길면 긴 자료부터 뒤를 줄인다 (서류·상품명·고시는 줄이지 않는다)."""
+    def block(s, text):
+        tag = s["src"] + (f" | {s['head']}" if s.get("head") else "")
+        if s["kind"] in ("image", "doc") and not s.get("read", True):
+            return f"[{tag}]\n(읽지 못함{': ' + s['why'] if s.get('why') else ''})"
+        return f"[{tag}]\n{text.strip() or '(글자 없음)'}" + (f"\n(참고: {s['why']})" if s["kind"] == "doc" and s.get("why") else "")
+
+    texts = [s["text"] for s in sources]
+    cut = []
+    over = sum(len(t) for t in texts) - max_text
+    if over > 0:
+        loose = sorted((i for i, s in enumerate(sources) if s["kind"] in ("image", "text")), key=lambda i: -len(texts[i]))
+        for i in loose:
+            if over <= 0:
+                break
+            keep = max(1500, len(texts[i]) - over)
+            if keep < len(texts[i]):
+                over -= len(texts[i]) - keep
+                texts[i] = texts[i][:keep] + f"\n… (뒤 {len(sources[i]['text']) - keep}자 줄임)"
+                cut.append(sources[i]["src"])
+    return "\n\n".join(block(s, t) for s, t in zip(sources, texts)), cut
+
+
+# ---- ③ 참고자료: 품목표는 단어로 ----
+def item_rows(table, text, limit=12):
+    """품목표에서 이 상품 글에 나온 단어가 있는 줄 → ['[위험물 검수] 탈취·방향제·초류: 방향제, 디퓨저 (메모)']."""
+    kinds = (("drop", "등록불가 품목"), ("dg", "위험물 검수 품목"), ("tg", "유해화학 검수 품목"), ("approve", "검수 없이 승인 품목"))
+    text, out = str(text or ""), []
+    for kind, ko in kinds:
+        for row in (table or {}).get(kind) or []:
+            hit = [w for w in row.get("words") or [] if w and w in text]
+            if hit:
+                note = f" ({row['note']})" if row.get("note") else ""
+                need = f" [조건: {', '.join(row['need'])} 표시가 있어야 함]" if row.get("need") else ""
+                out.append(f"[{ko}] {row.get('group', '')}: {', '.join(hit[:6])}{need}{note}")
+    return out[:limit]
+
+
+def ref_text(items=(), guide=(), cases=()):
+    parts = []
+    if items:
+        parts.append("품목표에서 이 상품 글에 나온 단어가 걸린 줄 (단어만 같고 다른 물건일 수 있으니 상품 전체를 보고 판단):\n" + "\n".join(f"- {x}" for x in items))
+    if guide:
+        parts.append("업무 가이드에서 찾은 구절 (아래 기준 요약보다 우선):\n" + "\n".join(f"- 〈{g.get('title', '')}〉 {str(g.get('text', ''))[:1200]}" for g in guide))
+    if cases:
+        parts.append("비슷한 지난 사례와 작업자 판정 (참고만. 상품이 다르면 따르지 않는다):\n" + "\n".join(
+            f"- {str(c.get('text', ''))[:300]} → 작업자: {KO.get(str(c.get('verdict')).upper(), c.get('verdict'))}"
+            + (f" ({str(c.get('reason'))[:150]})" if c.get("reason") else "") for c in cases))
+    return "\n\n".join(parts)
+
+
+# ---- ④ 숲 보기 + 판정 ----
+PROMPT = """당신은 온라인 쇼핑몰의 상품 입점 검수 담당자입니다. 아래 상품의 자료를 처음부터 끝까지 모두 읽고 판정하세요.
+자료는 이름표([상품명], [고시정보 …], [상세 이미지 N번째], [구비서류 N번 | 종류 · 이름])마다 나뉘어 있습니다.
+
+먼저 숲을 봅니다 (조각 하나로 결론 내지 말 것):
+1. 이 상품이 무엇인지, 구성품·증정품이 무엇인지, 누가 어디에 쓰는지 파악합니다.
+2. 구비서류를 묶습니다. 같은 서류를 여러 파일로 나눠 냈으면 한 통으로 합치고, 한 통으로 보았을 때 빠진 것이 있는지 봅니다.
+3. 그다음 검수유형마다 대상인지, 대상이면 기준에 따라 판정합니다.
+
+공통 원칙:
+{common}
+
+검수유형별 기준:
+{types}
+
+{refs}
+
+상품 자료:
+{bundle}
+
+JSON 하나만 답하세요. 형식:
+{{"product": "이 상품이 무엇인지 한두 문장", "parts": ["구성품·증정품"],
+ "doc_sets": [{{"kind": "서류 종류", "files": [서류 번호], "note": "나눠 낸 것을 합쳤는지, 한 통으로 보아 빠진 것"}}],
+ "types": [{{"type": "{type_keys} 중 하나", "target": "yes|no|unclear", "verdict": "APPROVE|REJECT|DROP|HOLD|NA",
+   "reason": "판정 이유 한두 문장 (무엇을 보고 그렇게 판단했는지)",
+   "quotes": [{{"src": "자료 이름표 (예: 상세 이미지 3번째, 구비서류 2번, 상품명)", "text": "근거가 된 원문 구절을 고치지 말고 그대로"}}],
+   "checks": [{{"item": "서류 점검 항목", "state": "ok|bad|unknown", "note": "어느 서류에서 무엇을 보았는지"}}],
+   "ask": "셀러에게 요청할 것 (없으면 빈 문자열)", "ref": "따른 기준 (없으면 빈 문자열)"}}]}}
+- types에는 {type_keys} 를 모두 한 번씩 넣습니다. 대상이 아니면 target "no", verdict "NA", reason에 왜 대상이 아닌지.
+- 서류 점검(checks)은 서류를 보는 유형에서만, 합친 한 통을 기준으로 채웁니다.
+- 읽지 못한 자료 때문에 판단할 수 없으면 verdict "HOLD"와 무엇을 못 읽었는지."""
+
+
+def prompt_of(crit, bundle_text, refs=""):
+    def one(k, c):
+        lines = [f"■ {k} {c.get('name', '')}", f"  대상: {c.get('target', '')}"]
+        lines += [f"  판정: {v}" for v in c.get("verdict") or []]
+        lines += [f"  서류 점검: {v}" for v in c.get("docs") or []]
+        return "\n".join(lines)
+    return PROMPT.format(common="\n".join(f"- {x}" for x in crit["common"]),
+                         types="\n".join(one(k, c) for k, c in crit["types"].items()),
+                         refs=("참고자료:\n" + refs) if refs else "", bundle=bundle_text, type_keys=", ".join(crit["types"]))
+
+
+def parse(text):
+    """AI 답 → dict 또는 None."""
+    s = str(text or "").strip()
+    s = re.sub(r"^```(?:json)?\s*|\s*```$", "", s)
+    try:
+        d = json.loads(s)
+    except ValueError:
+        a, b = s.find("{"), s.rfind("}")
+        if a < 0 or b <= a:
+            return None
+        try:
+            d = json.loads(s[a:b + 1])
+        except ValueError:
+            return None
+    return d if isinstance(d, dict) else None
+
+
+# ---- ⑦ 검산 ----
+def _squash(s):
+    return re.sub(r"\s+", "", str(s or ""))
+
+
+def find_quote(sources, src, text):
+    """근거 문구가 실제 자료에 있는지 → 그 자료의 이름표 또는 ''. AI가 적은 자료에서 먼저 찾고, 없으면 다른 자료에서 찾는다."""
+    q = _squash(text)
+    if len(q) < 2:
+        return ""
+    src = str(src or "")
+    first = [s for s in sources if s["src"] == src or (src and src in s["src"])]
+    for s in first + [s for s in sources if s not in first]:
+        if q in _squash(s["text"]):
+            return s["src"]
+    return ""
+
+
+def verify(raw, sources, crit):
+    """AI 답을 검산해 판정 묶음으로 만든다. 믿을 수 없는 부분은 보류로 내리고 notes에 적는다."""
+    notes, types = [], []
+    got = {str(t.get("type") or "").upper(): t for t in raw.get("types") or [] if isinstance(t, dict)}
+    unread = [s["src"] for s in sources if s["kind"] in ("image", "doc") and not s.get("read", True)]
+    for k in crit["types"]:
+        t = got.get(k)
+        name = type_name(crit, k)
+        if not t:
+            types.append({"type": k, "name": name, "target": "unclear", "verdict": "HOLD", "reason": "AI가 이 검수유형의 답을 주지 않음",
+                          "quotes": [], "checks": [], "ask": "", "ref": ""})
+            notes.append(f"{name}: 답 없음 → 보류")
+            continue
+        v, target = str(t.get("verdict") or "").upper(), str(t.get("target") or "").lower()
+        reason = str(t.get("reason") or "").strip()
+        quotes, lost = [], 0
+        for q in t.get("quotes") or []:
+            if not isinstance(q, dict) or not str(q.get("text") or "").strip():
+                continue
+            where = find_quote(sources, q.get("src"), q["text"])
+            if where:
+                quotes.append({"q": re.sub(r"\s+", " ", str(q["text"])).strip(), "where": where})
+            else:
+                lost += 1
+        checks = [{"item": str(c.get("item") or ""), "state": c.get("state") if c.get("state") in ("ok", "bad", "unknown") else "unknown",
+                   "note": str(c.get("note") or "")} for c in t.get("checks") or [] if isinstance(c, dict) and c.get("item")]
+        if v not in SEV:
+            notes.append(f"{name}: 판정 값이 형식에 없음('{v}') → 보류")
+            v, reason = "HOLD", reason or "AI 답의 판정 값을 읽지 못함"
+        if target == "no" and v != "NA":
+            if v in ("REJECT", "DROP"):
+                notes.append(f"{name}: 대상 아님이라면서 {KO[v]} → 보류")
+                v = "HOLD"
+            else:
+                v = "NA"
+        elif target == "unclear" and v in ("APPROVE", "NA"):
+            notes.append(f"{name}: 대상인지 모름 → 보류")
+            v = "HOLD"
+        if lost:
+            notes.append(f"{name}: 근거 문구 {lost}개가 자료에 없어 뺌")
+        if v in ("REJECT", "DROP") and not quotes and not any(c["state"] == "bad" for c in checks):
+            notes.append(f"{name}: {KO[v]}인데 자료에서 확인되는 근거가 없음 → 보류")
+            reason = f"{reason} (AI는 {KO[v]}로 보았으나 근거 문구를 자료에서 확인하지 못함)"
+            v = "HOLD"
+        if v == "APPROVE" and any(c["state"] == "unknown" for c in checks) and unread:
+            notes.append(f"{name}: 확인 못 한 점검 항목이 있고 읽지 못한 자료가 있음 → 보류")
+            reason = f"{reason} (점검 항목 일부를 확인하지 못함: 읽지 못한 자료 {', '.join(unread[:3])})"
+            v = "HOLD"
+        types.append({"type": k, "name": name, "target": target if target in ("yes", "no", "unclear") else "unclear", "verdict": v,
+                      "reason": reason, "quotes": quotes, "checks": checks, "ask": str(t.get("ask") or "").strip() if v in ("REJECT", "DROP") else "",
+                      "ref": str(t.get("ref") or "").strip()})
+    final = max((t["verdict"] for t in types), key=lambda x: SEV[x], default="HOLD")
+    if final == "NA":
+        final = "APPROVE"
+    sets = [{"kind": str(s.get("kind") or ""), "files": [str(n) for n in s.get("files") or []], "note": str(s.get("note") or "")}
+            for s in raw.get("doc_sets") or [] if isinstance(s, dict)]
+    return {"final": final, "product": str(raw.get("product") or "").strip(), "parts": [str(x) for x in raw.get("parts") or [] if str(x).strip()][:12],
+            "doc_sets": sets, "types": types, "notes": notes}
+
+
+# ---- ⑤ 확신 ----
+def sure_text(res, bundle_text, limit=6000):
+    """판단 전용 AI에 보낼 글: 판정 요약 + 자료 앞부분."""
+    lines = [f"상품: {res.get('product', '')}", f"최종 판정: {KO.get(res['final'], res['final'])}"]
+    for t in res["types"]:
+        if t["verdict"] == "NA":
+            continue
+        lines.append(f"- {t['name']}: {KO.get(t['verdict'], t['verdict'])}. {t['reason']}")
+        lines += [f"  근거({q['where']}): {q['q'][:160]}" for q in t["quotes"][:3]]
+    head = "\n".join(lines)
+    return (head + "\n\n상품 자료:\n" + bundle_text)[:limit]
+
+
+SURE_Q = "위 판정(최종 판정과 그 이유)이 아래 상품 자료에 비추어 맞는가? 근거가 자료와 맞지 않거나 중요한 것을 놓쳤으면 아니오."
+
+
+def band(p, st):
+    """확률 → "sure" | "unsure" | "none"."""
+    if p is None:
+        return "none"
+    return "sure" if p >= float(st.get("high") or 0.8) else "unsure"
+
+
+# ---- 전체 흐름 ----
+def run(product, cfg, crit, ask_judge, ask_sure=None, find=None, relook=None, book=None, table=None):
+    """상품 하나를 신규 방식으로 판정한다. 실패해도 예외를 내지 않고 {"error": …}를 돌려준다.
+
+    ask_judge(prompt) → (답 글자, 들어간 토큰, 나온 토큰, 어림 여부, 새로 불렀는지)
+    ask_sure(글, 질문) → (예일 확률 또는 None, 들어간 토큰, 나온 토큰, 어림 여부, 새로 불렀는지, 못 물은 까닭)
+    find(글, 자기 상품 번호) → ({"guide": [...], "case": [...]}, 들어간 토큰, 어림 여부, 새로 불렀는지)
+    relook(prompt, [서류 번호]) → ask_judge와 같은 모양 (서류 원본을 붙여 묻는다)
+    book: cost_book.Book. 새로 부른 호출만 적는다."""
+    st, cost = cfg["stages"], {}
+    model = lambda k: st[k].get("model") or cfg.get("model") or ""
+
+    def spend(stage, m, tin, tout, approx, fresh):
+        if book is not None and fresh:
+            book.add(stage, m, tin, tout, approx, item=cost)
+
+    out = {"final": "", "types": [], "notes": [], "refs": [], "confidence": None, "route": "", "need_human": False, "cost": cost}
+    try:
+        sources = sources_of(product)
+        text, cut = bundle(sources, cfg.get("max_text", 60000))
+        if cut:
+            out["notes"].append("글자가 많아 뒤를 줄인 자료: " + ", ".join(cut[:5]))
+        name = sources[0]["text"]
+        flat = name + " " + " ".join(s["text"] for s in sources[1:] if s["kind"] != "doc")
+        items = item_rows(table, flat) if table else []
+        guide, cases = [], []
+        if find and st["find"]["on"]:
+            try:
+                hits, tin, approx, fresh = find((name + "\n" + flat)[:2000], product.get("id"))
+                guide, cases = hits.get("guide") or [], hits.get("case") or []
+                spend("find", model("find"), tin, 0, approx, fresh)
+            except Exception as e:
+                out["notes"].append(f"참고자료를 찾지 못함: {type(e).__name__}")
+        out["refs"] = [f"가이드 〈{g.get('title', '')}〉 ({g.get('score')})" for g in guide] \
+            + [f"지난 사례 {c.get('id', '')} → {KO.get(str(c.get('verdict')).upper(), c.get('verdict'))} ({c.get('score')})" for c in cases]
+        prompt = prompt_of(crit, text, ref_text(items, guide, cases))
+        if not st["judge"]["on"]:
+            out["error"] = "숲 보기 단계가 꺼져 있음"
+            return out
+        ans, tin, tout, approx, fresh = ask_judge(prompt)
+        spend("judge", model("judge"), tin, tout, approx, fresh)
+        raw = parse(ans)
+        if raw is None:
+            out["error"] = "AI 답을 읽지 못함 (형식이 다름)"
+            return out
+        res = verify(raw, sources, crit)
+        out.update({k: res[k] for k in ("final", "product", "parts", "doc_sets", "types")})
+        out["notes"] += res["notes"]
+
+        def score(r):
+            if not ask_sure or not st["sure"]["on"]:
+                return None, ""
+            try:
+                p, tin, tout, approx, fresh, why = ask_sure(sure_text(r, text), SURE_Q)
+            except Exception as e:
+                return None, f"{type(e).__name__}"
+            spend("sure", model("sure") or "gemini-decision-2", tin, tout, approx, fresh)
+            return p, why
+
+        p, why = score(res)
+        out["confidence"] = p
+        b = band(p, st["sure"])
+        if b == "none":
+            out["route"] = NO_SCORE + (f" ({why})" if why else "")
+        elif b == "sure":
+            out["route"] = SURE
+        else:
+            out["first"] = {"final": res["final"], "confidence": p}
+            again = None
+            if relook and st["relook"]["on"]:
+                nos = doc_nos(res, sources, int(st["relook"].get("max_files") or 4))
+                try:
+                    ans2, tin, tout, approx, fresh = relook(relook_prompt(prompt, res, p), nos)
+                    spend("relook", model("relook"), tin, tout, approx, fresh)
+                    raw2 = parse(ans2)
+                    again = verify(raw2, sources, crit) if raw2 else None
+                    if again is None:
+                        out["notes"].append("다시 보기: AI 답을 읽지 못함")
+                except Exception as e:
+                    out["notes"].append(f"다시 보기를 하지 못함: {type(e).__name__}")
+            if again:
+                out.update({k: again[k] for k in ("final", "product", "parts", "doc_sets", "types")})
+                out["notes"] += [f"다시 보기: {n}" for n in again["notes"]]
+                if again["final"] != res["final"]:
+                    out["notes"].append(f"다시 보기에서 판정이 바뀜: {KO[res['final']]} → {KO[again['final']]}")
+                p2, _ = score(again)
+                out["confidence"] = p2 if p2 is not None else p
+                out["route"] = AGAIN_SURE if band(p2, st["sure"]) == "sure" else HUMAN
+            else:
+                out["route"] = HUMAN
+            out["need_human"] = out["route"] == HUMAN
+    except Exception as e:
+        out["error"] = f"{type(e).__name__}: {str(e)[:150]}"
+    return out
+
+
+def doc_nos(res, sources, limit=4):
+    """다시 볼 서류 번호: 근거·서류 묶음에 나온 것 먼저, 그다음 나머지."""
+    nos = []
+    for t in res["types"]:
+        for q in t["quotes"]:
+            m = re.match(r"구비서류 (\d+)번", q["where"])
+            if m and int(m[1]) not in nos:
+                nos.append(int(m[1]))
+    for s in res.get("doc_sets") or []:
+        for n in s.get("files") or []:
+            if str(n).isdigit() and int(n) not in nos:
+                nos.append(int(n))
+    nos += [s["no"] for s in sources if s["kind"] == "doc" and isinstance(s.get("no"), int) and s["no"] not in nos]
+    return nos[:limit]
+
+
+def relook_prompt(prompt, res, p):
+    return (prompt + "\n\n[다시 보기]\n앞서 이렇게 판정했습니다: " + KO.get(res["final"], res["final"]) + " — "
+            + " / ".join(f"{t['name']}: {KO.get(t['verdict'], t['verdict'])} ({t['reason'][:120]})" for t in res["types"] if t["verdict"] != "NA")
+            + f"\n이 판정이 맞을 확률을 따로 재 보니 {p:.2f}로 낮게 나왔습니다. 구비서류 원본 파일을 함께 붙였으니 원본을 직접 보고 "
+              "(도장, 나눠 낸 쪽, 상품 번호·목록, 제조사·판매자명) 처음부터 다시 판단해 같은 JSON 형식으로 답하세요. 앞선 판정이 맞으면 그대로 답해도 됩니다.")
+
+
+# ---- 화면·엑셀용 ----
+def to_explain(f):
+    """신규 방식 결과 → 기존 '판정 이유' 묶음과 같은 모양 (엑셀 검수결과 시트와 단건 화면이 그대로 그린다)."""
+    def item(t):
+        detail = [f"{c['item']}: {dict(ok='맞음', bad='문제', unknown='확인 못 함')[c['state']]}" + (f" ({c['note']})" if c["note"] else "") for c in t["checks"]]
+        return {"type": t["name"], "check": t["type"], "verdict": t["verdict"], "reason": t["reason"],
+                "quotes": [{"q": q["q"], "where": q["where"], "ctx": q["q"], "why": ""} for q in t["quotes"]],
+                "action": t.get("ask") or "", "detail": detail, "ref": t.get("ref") or ""}
+    types = (f or {}).get("types") or []
+    items = sorted((item(t) for t in types if t["verdict"] in ("DROP", "REJECT", "HOLD")), key=lambda x: -SEV[x["verdict"]])
+    passed = [item(t) for t in types if t["verdict"] == "APPROVE" and t["type"] != "ALL"]
+    return {"verdict": (f or {}).get("final", ""), "verdict_ko": KO.get((f or {}).get("final", ""), ""), "items": items, "passed": passed}
+
+
+def case_text(product, f=None):
+    """지난 사례로 쌓을 상품 요약 (글자만): 상품명, 무엇인지, 고시 앞부분, 서류 종류."""
+    src = sources_of(product)
+    name = src[0]["text"]
+    notice = " ".join(s["text"] for s in src if s["kind"] == "notice")[:400]
+    docs = ", ".join(dict.fromkeys(s.get("head", "").split(" · ")[0] for s in src if s["kind"] == "doc" and s.get("head")))
+    body = " ".join(s["text"] for s in src if s["kind"] in ("image", "text"))[:600]
+    return "\n".join(x for x in (name, (f or {}).get("product", ""), f"고시: {notice}" if notice else "", f"서류: {docs}" if docs else "", body) if x)

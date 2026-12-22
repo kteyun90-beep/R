@@ -12,6 +12,8 @@ import os
 import re
 
 from . import explain as ex
+from . import forest as fr
+from . import cost_book as cb
 
 SEV = {"NA": 0, "APPROVE": 1, "HOLD": 2, "REJECT": 3, "DROP": 4}  # engine.SEVERITY와 같게
 
@@ -220,13 +222,24 @@ def build_rows(results, products=None, workers=None):
         row.update({cid: by.get(cid, "") for cid in check_ids})
         lv = (p.get("legacy") or {}).get("verdict")
         lverdict, lreason = (str(lv[0]).upper(), _cut(lv[1] if len(lv) > 1 else "", 120)) if isinstance(lv, list) and lv else ("", str(lv or ""))
+        f = r.get("forest") or (p.get("legacy") or {}).get("forest")
+        if isinstance(f, dict):
+            row["_forest"] = f
+        row["내 판단"] = str(w.get("내 판단") or w.get("mine") or "").strip()  # 적혀 있으면(보류·작업자 틀림) 일치율에서 뺀다
         row.update({"작업자": wv, "작업자 사유": w.get("reason", ""),
                     "일치": ("O" if wv == r.get("final") else "X") if wv else "",
                     "기존 엔진": lverdict, "기존 엔진 사유": lreason,
                     "기존 일치": ("O" if wv == lverdict else "X") if wv and lverdict else ""})
+        if isinstance(f, dict):  # CSV에도 신규 방식 결과를 한 줄로
+            row.update({"신규 방식": f.get("final", ""), "신규 일치": ("O" if wv == f.get("final") else "X") if wv and f.get("final") else "",
+                        "신규 확신": "" if f.get("confidence") is None else f"{f['confidence']:.2f}", "신규 경로": f.get("route", ""),
+                        "신규 이유": " / ".join(f"{t['name']}: {t['reason']}" for t in f.get("types") or [] if t.get("verdict") not in ("NA", "APPROVE"))[:600]
+                                   or str(f.get("error") or ""), "신규 비용": f.get("cost_text", "")})
         rows.append(row)
     fields = (["VIID", "상품명", "새엔진", "판정 이유", "근거 문구", "판정 메모", "못 읽은 자료", "대상 근거"] + check_ids
               + ["작업자", "작업자 사유", "일치", "기존 엔진", "기존 엔진 사유", "기존 일치"])
+    if any("신규 방식" in r for r in rows):
+        fields += ["신규 방식", "신규 일치", "신규 확신", "신규 경로", "신규 이유", "신규 비용", "내 판단"]
     return fields, rows
 
 
@@ -419,9 +432,44 @@ def key_row(row):
            "셀러에게 요청": "\n".join(_asks(main)), "사람이 확인할 것": "\n".join(todo), "참고": "\n".join(_memo(main + (passed if main is not passed else [])))}
     for k in ("지난 판정", "작업자"):
         out[k] = ex.VERDICT_KO.get(row.get(k), row.get(k, ""))
-    for k in ("변화", "일치", "작업자 사유"):
+    for k in ("변화", "일치", "작업자 사유", "내 판단"):
         out[k] = row.get(k, "")
+    f = row.get("_forest_view")
+    if f:  # 신규 방식 시트: 참고 칸에는 따른 기준·찾은 참고자료·확신 경로, 확신 칸에는 확률
+        refs = list(dict.fromkeys(i["ref"] for i in main if i.get("ref")))[:2] + [str(x) for x in (f.get("refs") or [])[:2]]
+        sets = [f"{s['kind']}: 서류 {'+'.join(s['files'])}번을 한 통으로" for s in f.get("doc_sets") or [] if len(s.get("files") or []) > 1]
+        out["참고"] = "\n".join([_cut(x, 110) for x in sets + refs] + ([f.get("route")] if f.get("route") else []))
+        out["확신"] = "" if f.get("confidence") is None else f"{f['confidence']:.2f}"
+        if f.get("need_human"):
+            out["사람이 확인할 것"] = "\n".join(x for x in (out["사람이 확인할 것"], "AI가 판정을 확신하지 못함 → 사람 확인") if x)
+        if f.get("error"):
+            out["판정"], out["사람이 확인할 것"] = "", "신규 방식으로 판정하지 못함"
     return out
+
+
+def forest_rows(rows):
+    """신규 방식 시트의 줄: 기존 줄에서 판정·이유만 신규 방식 것으로 바꾼다. 신규 방식 결과가 하나도 없으면 []."""
+    if not any((r.get("_forest") or {}).get("final") for r in rows):
+        return []
+    out = []
+    for r in rows:
+        f = r.get("_forest") or {"error": "신규 방식 결과 없음"}
+        n = dict(r)
+        if f.get("final"):
+            n.update({"새엔진": f["final"], "_explain": fr.to_explain(f)})
+            n["일치"] = ("O" if r.get("작업자") == f["final"] else "X") if r.get("작업자") else ""
+        else:
+            n.update({"새엔진": "", "일치": "", "_explain": {"items": [{"type": "신규 방식", "verdict": "HOLD", "quotes": [],
+                                                                        "reason": "판정하지 못함: " + str(f.get("error") or "까닭 모름")}], "passed": []}})
+        n["_forest_view"] = f
+        n["못 읽은 자료"] = ""  # 읽지 못한 자료는 신규 방식이 이유에 직접 적는다
+        out.append(n)
+    return out
+
+
+def scored(rows):
+    """일치율을 낼 줄: 작업자 판정이 있고, '내 판단'으로 빼지 않았고, 판정이 나온 것."""
+    return [r for r in rows if r.get("작업자") and r.get("일치") and not r.get("내 판단")]
 
 
 def key_fields(rows):
@@ -430,6 +478,10 @@ def key_fields(rows):
         fields[1:1] = ["지난 판정", "변화"]
     if any(r.get("작업자") for r in rows):
         fields += ["작업자", "일치", "작업자 사유"]
+    if any(r.get("_forest_view") for r in rows):
+        fields.append("확신")
+    if any(r.get("작업자") for r in rows) and any(r.get("_forest") for r in rows):
+        fields.append("내 판단")   # 사람이 적는 칸: 보류 / 작업자 틀림 (적으면 일치율에서 빠진다)
     return fields
 
 
@@ -486,18 +538,20 @@ def _lines_needed(text, width):
     return n
 
 
-def _key_sheet(ws, rows, openpyxl):
+def _key_sheet(ws, rows, openpyxl, label=""):
     from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
     letter = openpyxl.utils.get_column_letter
     fields = key_fields(rows)
     counts = {}
     for r in rows:
         counts[r.get("새엔진", "")] = counts.get(r.get("새엔진", ""), 0) + 1
-    title = f"전체 {len(rows)}건   |   " + "   ".join(f"{ex.VERDICT_KO.get(k, k)} {counts[k]}" for k in ("DROP", "REJECT", "HOLD", "APPROVE") if counts.get(k))
-    work = [r for r in rows if r.get("작업자")]
+    title = (f"{label}   |   " if label else "") + f"전체 {len(rows)}건   |   " + "   ".join(f"{ex.VERDICT_KO.get(k, k)} {counts[k]}" for k in ("DROP", "REJECT", "HOLD", "APPROVE") if counts.get(k))
+    work = scored(rows)
     if work:
         same = sum(1 for r in work if r.get("일치") == "O")
         title += f"   |   작업자와 일치 {same}/{len(work)} ({same / len(work) * 100:.0f}%)"
+        held = sum(1 for r in rows if r.get("작업자") and r.get("내 판단"))
+        title += f"   |   내 판단으로 뺀 것 {held}건" if held else ""
     ws["A1"] = title
     ws["A1"].font = Font(name=FONT, bold=True, size=12, color="1F2933")
     ws["A1"].alignment = Alignment(vertical="center")
@@ -550,7 +604,7 @@ def _key_sheet(ws, rows, openpyxl):
     ws.print_title_rows = "2:2"
 
 
-_MID = ("판정", "VIID", "지난 판정", "변화", "작업자", "일치")
+_MID = ("판정", "VIID", "지난 판정", "변화", "작업자", "일치", "확신", "내 판단")
 
 
 # ---- '요약' 시트: 판정별 건수, 작업자와 일치율, 유형별 판정, 자주 나온 이유 ----
@@ -567,7 +621,7 @@ def summary_data(results, rows, workers=None):
             t[v] = t.get(v, 0) + 1
         for it in (r.get("explain") or {}).get("items") or []:
             top.setdefault((it["type"], _split_hold(it["reason"])[0] if it.get("verdict") == "HOLD" else it["reason"], it.get("verdict", "")), []).append(pid)
-    work, by_final = [r for r in rows if r.get("작업자")], {}
+    work, by_final = scored(rows), {}
     for r in work:
         b = by_final.setdefault(r.get("새엔진", ""), [0, 0])
         b[0] += 1
@@ -577,7 +631,36 @@ def summary_data(results, rows, workers=None):
             "missing": sum(1 for r in rows if r.get("못 읽은 자료")), "types": [(names[k], by_type[k]) for k in names],
             "top": sorted(top.items(), key=lambda kv: -len(kv[1]))[:12],
             "work": (len(work), sum(1 for r in work if r.get("일치") == "O")), "by_final": by_final,
-            "causes": mismatch_causes(results, workers, 8) if workers else []}
+            "causes": mismatch_causes(results, workers, 8) if workers else [], "forest": forest_summary(rows)}
+
+
+def forest_summary(rows, cost=None):
+    """요약 시트의 신규 방식 칸: 사람-신규·사람-기존 일치율, 판정 건수, 유형별 일치, AI 비용. 신규 방식 결과가 없으면 None."""
+    frows = forest_rows(rows)
+    if not frows:
+        return None
+    order = ("DROP", "REJECT", "HOLD", "APPROVE")
+    old, new = scored(rows), scored(frows)
+    hit = lambda rs: sum(1 for r in rs if r.get("일치") == "O")
+    by_type = {}
+    for r, n in zip(rows, frows):
+        if not (r.get("작업자") and not r.get("내 판단")):
+            continue
+        its = (r.get("_explain") or {}).get("items") or (n.get("_explain") or {}).get("items") or []
+        t = by_type.setdefault(its[0]["type"] if its else "해당 유형 없음", [0, 0, 0, 0])
+        t[0] += 1
+        t[1] += n.get("일치") == "O"
+        t[2] += r.get("일치") == "O"
+        t[3] += not n.get("일치")
+    fs = [r.get("_forest") for r in rows if r.get("_forest")]
+    if cost is None:
+        cost = cb.summary_now() or cb.summary_from(fs, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "local", "forest", "cost.json"))
+    return {"new": (len(new), hit(new)), "old": (len(old), hit(old)), "failed": sum(1 for n in frows if not n.get("새엔진")),
+            "held": sum(1 for r in rows if r.get("작업자") and r.get("내 판단")),
+            "finals": {k: (sum(1 for n in frows if n.get("새엔진") == k), sum(1 for r in rows if r.get("새엔진") == k),
+                           sum(1 for r in rows if r.get("작업자") == k)) for k in order},
+            "by_type": sorted(by_type.items(), key=lambda kv: -kv[1][0]), "human": sum(1 for f in fs if f.get("need_human")),
+            "again": sum(1 for f in fs if f.get("first")), "cost": cost}
 
 
 def _summary_sheet(ws, d, openpyxl):
@@ -603,11 +686,46 @@ def _summary_sheet(ws, d, openpyxl):
         ws.row_dimensions[at[0]].height = 24
         at[0] += 1
 
-    W = (56, 12, 12, 12, 12, 12)
+    W = (56, 16, 16, 16, 16, 12)
     for col, w in zip("ABCDEF", W):
         ws.column_dimensions[col].width = w
     if d.get("applied"):  # 이 결과를 만든 도구의 적용 상태 (수정 176)
         put([d["applied"]], bold="오래됨" in d["applied"], ink="B42318" if "오래됨" in d["applied"] else None)
+    f = d.get("forest")
+    if f:  # 신규 방식(숲 보기)을 같이 돌렸을 때 (수정 180)
+        pct = lambda a, b: f"{b / a * 100:.0f}%" if a else "-"
+        if f["new"][0] or f["old"][0]:
+            title("사람(작업자)과 비교")
+            put(["", "일치", "전체", "일치율"], head=True)
+            put(["사람 - 신규", f["new"][1], f["new"][0], pct(*f["new"])], bold=True)
+            put(["사람 - 기존", f["old"][1], f["old"][0], pct(*f["old"])], bold=True)
+            if f["held"]:
+                put([f"'내 판단'을 적어 채점에서 뺀 상품", f["held"], "", ""])
+        if f["failed"]:
+            put(["신규 방식으로 판정하지 못한 상품 (사람 - 신규에서 빠짐)", f["failed"], "", ""], ink="B42318")
+        c = f.get("cost")
+        if c:
+            title("AI 비용")
+            put(["단계", "모델", "호출 수", "금액"], head=True)
+            for row in c["rows"]:
+                put(list(row))
+            t = c.get("text") or {}
+            put(["이번 실행 합계", f"{c['items']}건" if c.get("items") else "", "", t.get("run", "")] + ([f"건당 {t['per_item']}"] if c.get("per_item") is not None else []), bold=True)
+            put(["누적", f"오늘 {t.get('today', '')}", f"이번 달 {t.get('month', '')}", f"전체 {t.get('all', '')}"], bold=True)
+            for note in c.get("notes") or []:
+                put([note])
+            put(["저장해 둔 답을 다시 쓴 것은 0원. 금액은 설정 파일의 단가와 환율로 낸 어림값"])
+        title("판정 (신규 · 기존 · 작업자)")
+        put(["판정", "신규", "기존", "작업자"], head=True)
+        for k in order:
+            put([ex.VERDICT_KO[k]] + [x or "-" for x in f["finals"][k]], ink=VERDICT_INK[k])
+        if f["again"] or f["human"]:
+            put([f"신규 방식: 확신이 낮아 다시 본 상품 {f['again']}건, 그래도 애매해 사람 확인으로 넘긴 상품 {f['human']}건"])
+        if f["by_type"]:
+            title("유형별 일치 (기존 판정의 첫 유형 기준)")
+            put(["유형", "건수", "사람 - 신규", "사람 - 기존"], head=True)
+            for name, (n, a, b, miss) in f["by_type"][:14]:
+                put([name, n, f"{a}/{n - miss}", f"{b}/{n}"])
     title("판정")
     put(["판정", "건수", "비율"], head=True)
     for k in order:
@@ -617,7 +735,7 @@ def _summary_sheet(ws, d, openpyxl):
         put(["그중 이미지·서류를 다 읽지 못한 상품", d["missing"], ""])
     n, same = d["work"]
     if n:
-        title("작업자 결과와 일치")
+        title("작업자 결과와 일치 (기존 도구, 판정별)" if f else "작업자 결과와 일치")
         put(["엔진 판정", "건수", "일치", "일치율", "불일치율"], head=True)
         for k in order:
             if k in d["by_final"]:
@@ -705,8 +823,22 @@ def write(path, fields, rows, extra=None, summary=None):
     wb = openpyxl.Workbook()
     top = wb.active
     top.title = "검수결과"
+    try:
+        frows = forest_rows(rows)
+    except Exception as e:
+        frows = []
+        print(f"신규 방식 시트를 만들지 못함: {type(e).__name__}: {e}")
+    work = any(r.get("작업자") for r in rows)
+    if frows:  # 신규 방식을 같이 돌렸으면 같은 모양의 시트 두 개 (수정 180). 작업자 결과가 있으면 '사람-신규', '사람-기존'
+        top.title = "사람-신규" if work else "신규 방식"
+        try:
+            _key_sheet(top, frows, openpyxl, "신규 방식")
+        except Exception as e:
+            top["A1"] = f"신규 방식 시트를 만들지 못함: {type(e).__name__}: {e}"
+            print(top["A1"].value)
+        top = wb.create_sheet("사람-기존" if work else "검수결과")
     try:  # 시트에서 문제가 나도 CSV는 남는다
-        _key_sheet(top, rows, openpyxl)
+        _key_sheet(top, rows, openpyxl, "기존 도구" if frows else "")
     except Exception as e:
         top["A1"] = f"핵심 시트를 만들지 못함: {type(e).__name__}: {e} (같은 이름의 CSV를 보세요)"
         print(top["A1"].value)

@@ -522,6 +522,9 @@ def attach(result, product):
     d2 = ((product or {}).get("legacy") or {}).get("decision2")
     if isinstance(d2, list) and d2:  # 판단 전용 AI 비교 기록 (판정에는 안 씀). 엑셀의 비교 시트가 이것을 읽는다
         result["explain"]["decision2"] = d2
+    fo = ((product or {}).get("legacy") or {}).get("forest")
+    if isinstance(fo, dict):  # 신규 방식(숲 보기)의 판정. 기존 판정과 나란히 보여 주기만 한다 (수정 180)
+        result["forest"] = fo
     # 구비서류 원본·읽은 글자 (화면용). 저장소 경로는 화면에 넘기지 않는다
     # 이미지에서 읽은 글자 (화면용): 화면이 일부 이미지만 그려도 판정에 쓴 글자를 전부 보여 주고 칠할 수 있게
     iv = (product or {}).get("image_view")

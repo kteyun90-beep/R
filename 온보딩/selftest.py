@@ -10,6 +10,7 @@ import tempfile
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+os.environ["ONBOARD_FOREST"] = "off"   # 신규 방식(숲 보기)은 맨 아래 180번 시험에서만 켠다
 
 from onboard_check import Engine, RuleError, validate_rules  # noqa: E402
 from onboard_check import compare as cmp  # noqa: E402
@@ -2695,11 +2696,237 @@ _l176 = (ap.line({"fix": 176, "commit": "abc1234", "rules": "최신", "built": "
          ap.line({"fix": 0, "commit": "", "rules": "", "built": "", "why": ""}))
 check("176 적용 상태 한 줄", _l176 == ("적용 상태: 수정 176까지 · 커밋 abc1234 · 판정 규칙 최신 (12-21 19:40 생성)",
                                  "적용 상태: 수정 176까지 · 판정 규칙 오래됨 (규칙 보완 파일이 바뀜. 다시 만들지 못함: 파일 없음)", "적용 상태: 수정 번호 모름"), _l176)
+# 179. 확약서를 여러 파일로 나눠 낸 경우: 앞쪽(상품목록, 도장 없음) + 뒤쪽(도장) → 한 통으로 합쳐 판단
+_d179 = lambda **k: dr.clean_detail(dict({"kind": "other"}, **k))
+_lb179 = _d179(kind="label", maker="가나화학")
+_pl179 = _d179(kind="chem_pledge", seal="stamp", ids=["111", "222"], maker="가나화학", pages_complete="yes")
+_a179 = dict(_d179(kind="chem_pledge", seal="none", ids=["222"], maker="가나화학", pages_complete="no"), _no=3, _name="a.pdf")
+_b179 = dict(_d179(kind="chem_pledge", seal="stamp", maker="가나화학", issuer="가나화학", pages_complete="no"), _no=4, _name="b.pdf")
+_s179 = dr.chem_pledge_state([_a179, _b179, _lb179], ["222"])
+check("179 나눠 낸 화학물질첨부확약서: 합치면 완전, 근거에 '서류 3·4번'", _s179[0] == "완전" and "(서류 3·4번)" in _s179[1], _s179)
+check("179 조각 하나만 있으면 그대로 불완전", dr.chem_pledge_state([_a179, _lb179], ["222"])[0] == "불완전"
+      and "양식 전체 페이지" in dr.chem_pledge_state([_b179, _lb179], ["222"])[1])
+check("179 합쳐도 도장이 없으면 불완전 (똑같은 조각 둘은 여전히 일부 쪽)",
+      "직인" in dr.chem_pledge_state([_a179, dict(_a179, _no=4), _lb179], ["222"])[1] and "양식 전체 페이지" in dr.chem_pledge_state([_a179, dict(_a179, _no=4), _lb179], ["222"])[1])
+check("179 업체 이름이 다른 조각은 합치지 않음", dr.chem_pledge_state([_a179, dict(_b179, maker="다라상사", issuer="다라상사"), _lb179], ["222"])[0] == "불완전")
+check("179 온전한 파일이 따로 있으면 그것을 그대로 씀", "(서류 5번" in dr.chem_pledge_state([_a179, _b179, dict(_pl179, _no=5), _lb179], ["222"])[1])
+_n179 = dr.pledge_match_notes([_a179, _b179], ["222"], {"maker": "가나화학"})
+check("179 메모: 합쳐 판단했다는 줄에 조각 파일 번호를 하나씩", "화학물질첨부확약서를 여러 파일로 나눠 낸 것으로 보고 한 통으로 합쳐 판단: 서류 3번 + 서류 4번" in _n179, _n179)
+_c179 = dict(_d179(kind="same_pledge", seal="none", ids=["222"], product_names=["가"], seller="나", pages_complete="no"), _no=1)
+_e179 = dict(_d179(kind="same_pledge", seal="stamp", seller="나", pages_complete="no"), _no=2)
+check("179 동일제품확약서도 같은 방식", dr.same_pledge_state([_c179, _e179], ["222"])[0] == "ok" and dr.same_pledge_state([_c179], ["222"])[0] == "bad")
+
+with _tf176.TemporaryDirectory() as _d178:   # 178. 기존 엔진 폴더 모양이 달라도 트리 파일을 찾는다
+    os.makedirs(os.path.join(_d178, "engine", "judge"))
+    _c178 = os.path.join(_d178, "engine", "judge", "decision_tree_init.cypher")
+    open(_c178, "w").close()
+    _f178 = [bool(x) and os.path.samefile(x, _c178) for x in (ap.find_cypher({}, _d178), ap.find_cypher({"built": {"cypher": _c178}}, None), ap.find_cypher({}, os.path.join(_d178, "engine")))]
+check("178 트리 파일 찾기: <엔진 폴더>/engine/judge, 지난번 위치, <엔진 폴더>/judge", all(_f178), _f178)
 _no176 = "applied" in ENG.run(CLEAN)
 ENG.applied = _l176[0]
 _yes176 = ENG.run(CLEAN).get("applied")
 ENG.applied = ""
 check("176 엔진: 적용 상태를 채우면 결과에 들어가고, 안 채우면 없다", _no176 is False and _yes176 == _l176[0], (_no176, _yes176))
+
+# ---- 180. 신규 방식(숲 보기): 기존 판정 옆에서 따로 판정, 비용 장부, 창고 ----
+from onboard_check import cost_book as cb180, forest as fr180, warehouse as wh180, report as rp180  # noqa: E402
+os.environ.pop("ONBOARD_FOREST", None)
+_cfg180 = fr180.load(os.path.join(HERE, "rules", "forest.json"))
+_crit180 = fr180.criteria()
+check("180 설정: 단계 넷이 모두 있고 기준 요약에 검수유형 아홉 개", set(_cfg180["stages"]) == set(fr180.STAGE_KEYS) and tuple(_crit180["types"]) == fr180.TYPES, (_cfg180 and list(_cfg180["stages"]), list(_crit180["types"])))
+os.environ["ONBOARD_FOREST"] = "off"
+check("180 설정: 환경 변수로 끄면 None", fr180.load() is None)
+_P180 = {"id": "9001", "text": {"name": "가나 디퓨저 200ml"}, "legacy": {},
+         "image_view": {"rows": [{"label": "상세 이미지 1번째", "text": "은은한 향기 가나 디퓨저\n직사광선을 피해 실온 보관", "read": True},
+                                 {"label": "상세 이미지 2번째", "text": "", "read": False, "why": "이미지를 열지 못함"}],
+                        "texts": [{"label": "고시정보 '품명'", "text": "디퓨저"}]},
+         "doc_view": [{"no": 1, "name": "a.pdf", "label": "확약서", "kind": "화학물질첨부확약서", "read": True, "note": "", "fields": [["페이지", "일부만 들어옴"], ["제조·수입사", "다라화학"]]},
+                      {"no": 2, "name": "b.pdf", "label": "확약서", "kind": "화학물질첨부확약서", "read": True, "note": "", "fields": [["직인", "도장 있음"], ["서류에 적힌 상품 번호", "9001"]]}]}
+_src180 = fr180.sources_of(_P180)
+_b180, _cut180 = fr180.bundle(_src180)
+check("180 묶음: 자료마다 이름표, 서류는 종류와 파일 이름, 못 읽은 자료는 그렇게 적는다",
+      "[상품명]" in _b180 and "[구비서류 2번 | 화학물질첨부확약서 · 확약서 · b.pdf]" in _b180 and "(읽지 못함: 이미지를 열지 못함)" in _b180 and not _cut180, _b180)
+_long180 = dict(_P180, image_view={"rows": [{"label": "상세 이미지 1번째", "text": "가" * 9000, "read": True}], "texts": []})
+_bl180, _cl180 = fr180.bundle(fr180.sources_of(_long180), 3000)
+check("180 묶음: 길면 이미지 글자 뒤를 줄이고 무엇을 줄였는지 알린다 (서류는 줄이지 않음)", _cl180 == ["상세 이미지 1번째"] and "자 줄임)" in _bl180 and "도장 있음" in _bl180, (_cl180, len(_bl180)))
+check("180 품목표: 상품 글에 나온 단어가 걸린 줄만", fr180.item_rows({"dg": [{"group": "방향제류", "words": ["디퓨저", "향초"]}], "approve": [{"group": "수건", "words": ["수건"]}]}, "가나 디퓨저")
+      == ["[위험물 검수 품목] 방향제류: 디퓨저"])
+
+
+def _ans180(dg="APPROVE", quote="은은한  향기", target="yes", drop=()):
+    t = [{"type": k, "target": "no", "verdict": "NA", "reason": "대상 아님"} for k in fr180.TYPES if k not in drop]
+    for x in t:
+        if x["type"] == "ALL":
+            x.update(target="yes", verdict="APPROVE", reason="한글 설명 있음")
+        if x["type"] == "DG":
+            x.update(target=target, verdict=dg, reason="디퓨저. 확약서 두 파일을 한 통으로 보면 완전", ask="서류 보완", ref="기준 요약",
+                     quotes=[{"src": "구비서류 2번", "text": quote}, {"src": "구비서류 2번", "text": "자료에 없는 문구"}],
+                     checks=[{"item": "도장", "state": "ok", "note": "서류 2번"}])
+    return json.dumps({"product": "실내용 디퓨저", "parts": [], "doc_sets": [{"kind": "화학물질첨부확약서", "files": [1, 2], "note": "합침"}], "types": t}, ensure_ascii=False)
+
+
+_v180 = fr180.verify(json.loads(_ans180()), _src180, _crit180)
+_dg180 = next(t for t in _v180["types"] if t["type"] == "DG")
+check("180 검산: 근거 문구는 자료에 있는 것만 남기고, AI가 적은 자료가 틀리면 실제로 있는 자료로 바로잡는다",
+      _v180["final"] == "APPROVE" and _dg180["quotes"] == [{"q": "은은한 향기", "where": "상세 이미지 1번째"}] and any("자료에 없어 뺌" in n for n in _v180["notes"]), (_dg180["quotes"], _v180["notes"]))
+_v180b = fr180.verify(json.loads(_ans180("REJECT", "없는 말").replace('"state": "ok"', '"state": "unknown"')), _src180, _crit180)
+check("180 검산: 근거가 자료에 없는 반려는 보류로 내린다", _v180b["final"] == "HOLD" and "근거 문구를 자료에서 확인하지 못함" in next(t for t in _v180b["types"] if t["type"] == "DG")["reason"], _v180b["notes"])
+_v180c = fr180.verify(json.loads(_ans180("REJECT", "없는 말").replace('"state": "ok"', '"state": "bad"')), _src180, _crit180)
+check("180 검산: 서류 점검에서 문제가 나온 반려는 문구가 없어도 반려 (서류가 없어서 반려하는 경우)", _v180c["final"] == "REJECT" and next(t for t in _v180c["types"] if t["type"] == "DG")["ask"] == "서류 보완")
+check("180 검산: 대상 아님이라면서 반려면 보류, 답이 빠진 유형도 보류",
+      fr180.verify(json.loads(_ans180("REJECT", target="no")), _src180, _crit180)["final"] == "HOLD" and fr180.verify(json.loads(_ans180(drop=("SC",))), _src180, _crit180)["final"] == "HOLD")
+check("180 답 읽기: 코드 울타리나 앞뒤 말이 붙어도 읽고, JSON이 아니면 None", fr180.parse("```json\n{\"a\": 1}\n```") == {"a": 1} and fr180.parse("답: {\"a\": 2} 입니다") == {"a": 2} and fr180.parse("모르겠음") is None)
+
+
+def _run180(ps, relook_ans=None, fresh=True, judge_ans=None, book=None, find=None):
+    calls, it = [], iter(ps or [])
+    os.environ.pop("ONBOARD_FOREST", None)
+    cfg = fr180.load(os.path.join(HERE, "rules", "forest.json"))
+    os.environ["ONBOARD_FOREST"] = "off"
+    cfg["stages"]["judge"]["model"] = cfg["stages"]["relook"]["model"] = "m"
+
+    def judge(p):
+        calls.append(("judge", p))
+        if judge_ans is Exception:
+            raise RuntimeError("연결 안 됨")
+        return judge_ans or _ans180(), 9000, 700, False, fresh
+
+    def sure(text, q):
+        calls.append(("sure", text))
+        return next(it), 3000, 0, False, fresh, ""
+
+    def relook(p, nos):
+        calls.append(("relook", nos))
+        return relook_ans or _ans180(), 12000, 700, False, fresh
+    r = fr180.run(_P180, cfg, _crit180, judge, sure if ps is not None else None, find, relook, book, {"dg": [{"group": "방향제류", "words": ["디퓨저"]}]})
+    return r, calls
+
+
+_bk180 = cb180.Book({"m": [{"from": "2026-01-01", "in": 0.75, "out": 3.75}], "gemini-decision-2": [{"from": "2025-01-01", "in": 0.1}]}, 1400)
+_r180, _c180 = _run180([0.92], book=_bk180)
+check("180 흐름: 확신이 높으면 한 번에 끝 (판정 1번, 확신 1번)", _r180["final"] == "APPROVE" and _r180["route"] == fr180.SURE and [c[0] for c in _c180] == ["judge", "sure"] and not _r180["need_human"], (_r180["route"], [c[0] for c in _c180]))
+check("180 흐름: AI에 준 글에 기준·품목표 줄·자료 묶음이 모두 들어간다", all(x in _c180[0][1] for x in ("■ DG 위험물", "[위험물 검수 품목] 방향제류: 디퓨저", "[구비서류 1번 |", "나눠 냈으면")), _c180[0][1][:300])
+check("180 비용: 새로 부른 호출만 단계별로 적힌다", set(_r180["cost"]) == {"judge", "sure"} and abs(cb180.item_cost(_r180["cost"]) - (9000 * 0.75 + 700 * 3.75 + 3000 * 0.1) / 1e6) < 1e-9, _r180["cost"])
+_r180b, _c180b = _run180([0.5, 0.9])
+check("180 흐름: 확신이 낮으면 서류 원본으로 다시 보고, 다시 재서 높으면 확정", _r180b["route"] == fr180.AGAIN_SURE and [c[0] for c in _c180b] == ["judge", "sure", "relook", "sure"]
+      and _c180b[2][1] == [1, 2] and _r180b["first"] == {"final": "APPROVE", "confidence": 0.5} and _r180b["confidence"] == 0.9, (_r180b["route"], [c[0] for c in _c180b]))
+_r180c, _ = _run180([0.5, 0.6], relook_ans=_ans180("REJECT").replace('"state": "ok"', '"state": "bad"'))
+check("180 흐름: 다시 봐도 애매하면 사람 확인으로 넘기고, 판정이 바뀐 것을 적는다", _r180c["route"] == fr180.HUMAN and _r180c["need_human"] and _r180c["final"] == "REJECT"
+      and any("판정이 바뀜: 승인 → 반려" in n for n in _r180c["notes"]), (_r180c["route"], _r180c["notes"]))
+_r180d, _c180d = _run180(None)
+check("180 흐름: 판단 전용 AI가 꺼져 있으면 확신 없이 판정만", _r180d["final"] == "APPROVE" and _r180d["confidence"] is None and _r180d["route"].startswith(fr180.NO_SCORE) and len(_c180d) == 1)
+_r180e, _ = _run180([0.9], judge_ans=Exception)
+check("180 흐름: AI를 못 불러도 예외 없이 까닭만 남긴다", _r180e["final"] == "" and "연결 안 됨" in _r180e["error"])
+_r180f, _ = _run180([0.9], judge_ans="죄송하지만 답할 수 없습니다")
+check("180 흐름: 답이 JSON이 아니면 판정하지 못함으로", _r180f["final"] == "" and "형식" in _r180f["error"])
+_bk180b = cb180.Book({"m": [{"from": "2026-01-01", "in": 1, "out": 1}]}, 1400)
+_r180g, _ = _run180([0.9], fresh=False, book=_bk180b)
+check("180 비용: 저장해 둔 답을 다시 쓰면 0원", _r180g["final"] == "APPROVE" and _r180g["cost"] == {} and _bk180b.total() == 0)
+_f180 = lambda text, pid: ({"guide": [{"title": "p62 서류 세트", "text": "세트 중 하나", "score": 0.81}], "case": [{"id": "77", "text": "다른 디퓨저", "verdict": "REJECT", "reason": "직인 없음", "score": 0.7}]}, 400, False, True)
+_r180h, _c180h = _run180([0.9], find=_f180)
+check("180 참고자료: 찾은 가이드 구절과 지난 사례가 AI에 준 글과 결과에 들어간다",
+      "〈p62 서류 세트〉" in _c180h[0][1] and "작업자: 반려 (직인 없음)" in _c180h[0][1] and len(_r180h["refs"]) == 2, _r180h["refs"])
+
+# 비용 장부
+with tempfile.TemporaryDirectory() as _d180:
+    _lp180 = os.path.join(_d180, "f", "cost.json")
+    _b1 = cb180.Book({"m": [{"from": "2026-01-01", "in": 1, "out": 2}, {"from": "2999-01-01", "in": 100, "out": 100}], "d": {"call": 0.001}}, 1000, _lp180)
+    _it = {}
+    _b1.add("judge", "m", 1_000_000, 500_000, item=_it)
+    _b1.add("sure", "d", 10, 0, item=_it)
+    _b1.add("find", "모르는모델", 10, 0, approx=True)
+    _b1.items = 2
+    _s1 = _b1.summary({"calls": 5, "in": 100, "out": 10, "usd": 0.5, "model": "m"})
+    check("180 장부: 날짜에 맞는 단가로 계산, 부를 때마다 얼마인 모델, 단가 모르는 모델은 금액에서 빼고 알림",
+          abs(cb180.item_cost(_it) - 2.001) < 1e-9 and abs(_s1["run"] - 2.501) < 1e-9 and ["참고자료 찾기", "모르는모델", 1, "단가 모름"] in _s1["rows"]
+          and any("단가를 모르는" in n for n in _s1["notes"]) and any("어림" in n for n in _s1["notes"]), _s1)
+    check("180 장부: 읽기 비용이 첫 줄, 합계·건당·누적을 원으로", _s1["rows"][0][:3] == ["읽기·기존 도구 질문", "m", 5] and _s1["text"]["run"] == "2,501원" and _s1["text"]["per_item"] == "1,250원" and _s1["text"]["all"] == "2,501원", _s1["text"])
+    _s1b = _b1.summary({"calls": 7, "in": 100, "out": 10, "usd": 0.7, "model": "m"})
+    check("180 장부: 읽기 비용은 늘어난 만큼만 더한다 (요약을 여러 번 내도 두 번 세지 않음)", abs(_s1b["run"] - 2.701) < 1e-9 and _s1b["rows"][0][2] == 7 and abs(_b1.summary({"calls": 7, "in": 100, "out": 10, "usd": 0.7})["run"] - 2.701) < 1e-9)
+    _b2 = cb180.Book({"m": [{"from": "2026-01-01", "in": 1, "out": 2}]}, 1000, _lp180)
+    _b2.add("judge", "m", 1_000_000, 0)
+    _t2 = _b2.totals()
+    check("180 장부: 누적은 파일에 쌓여 다음 실행에서도 이어진다", abs(_b2.total() - 1.0) < 1e-9 and abs(_t2["all"] - 3.701) < 1e-9 and abs(_t2["today"] - 3.701) < 1e-9, _t2)
+    check("180 장부: 다른 날·다른 달은 따로", abs(_b2.totals("2099-01-01")["today"]) < 1e-9 and abs(_b2.totals("2099-01-01")["month"]) < 1e-9 and abs(_b2.totals("2099-01-01")["all"] - 3.701) < 1e-9)
+
+    # 창고
+    _wp180 = os.path.join(_d180, "w", "warehouse.json")
+    _n180 = []
+
+    def _emb180(text):
+        _n180.append(text)
+        return [1.0 if "디퓨저" in text else 0.0, 1.0 if "냉장" in text else 0.0, 0.1]
+    _g180 = "# 가이드\n\n## p1 위험물\n디퓨저는 서류 세트\n\n## p2 냉장냉동\n냉장 보관은 등록불가\n"
+    check("180 창고: 가이드를 제목으로 나눈다", [t for t, _ in wh180.split_guide(_g180, "g")] == ["p1 위험물", "p2 냉장냉동"], wh180.split_guide(_g180, "g"))
+    check("180 창고: 제목이 없으면 쪽 나눔으로, 긴 글은 길이로", len(wh180.split_guide("가\f나\f다", "x")) == 3 and len(wh180.split_guide(("가" * 700 + "\n\n") * 8, "x")) >= 3)
+    _fw1 = wh180.build([("g", _g180)], _emb180, _wp180, log=None)
+    _fw2 = wh180.build([("g", _g180 + "\n## p3 꽃불류\n화약\n")], _emb180, _wp180, log=None)
+    check("180 창고: 다시 만들 때 같은 구절은 임베딩을 다시 하지 않는다", _fw1 == (2, 2) and _fw2 == (1, 3), (_fw1, _fw2))
+    wh180.add_cases([{"id": "9001", "text": "가나 디퓨저", "verdict": "APPROVE", "reason": ""}, {"id": "77", "text": "다라 디퓨저 세트", "verdict": "REJECT", "reason": "직인 없음"},
+                     {"id": "78", "text": "판정 없는 것", "verdict": ""}], _emb180, _wp180)
+    _hit180 = wh180.search([1.0, 0.0, 0.1], "guide", 1, path=_wp180)
+    _case180 = wh180.search([1.0, 0.0, 0.1], "case", 5, skip_id="9001", path=_wp180)
+    check("180 창고: 가까운 구절을 찾고, 지난 사례에서 자기 상품은 뺀다 (답을 보고 채점하지 않게)",
+          _hit180[0]["title"] == "p1 위험물" and "vec" not in _hit180[0] and [c["id"] for c in _case180] == ["77"] and wh180.counts(_wp180) == {"guide": 3, "case": 2}, (_hit180, _case180))
+
+# 결과표
+_P180["legacy"]["forest"] = dict(_r180b, cost_usd=0.01, cost_text="14.0원")
+_res180 = {"9001": {"id": "9001", "final": "REJECT", "checks": [{"check": "DG_ROOT", "name": "위험물 (DG)", "verdict": "REJECT", "findings": [{"verdict": "REJECT", "reason": "확약서 직인 없음", "action": "반려"}]}]},
+           "9002": {"id": "9002", "final": "APPROVE", "checks": []}, "9003": {"id": "9003", "final": "APPROVE", "checks": []}}
+_pr180 = {"9001": _P180, "9002": {"id": "9002", "text": {"name": "마바 수건"}, "legacy": {"forest": {"error": "연결 안 됨"}}}, "9003": {"id": "9003", "text": {"name": "사아 컵"}, "legacy": {}}}
+_wk180 = rp180._workers({"9001": "APPROVE", "9002": "APPROVE", "9003": {"verdict": "REJECT", "내 판단": "작업자 틀림"}})
+_fl180, _rw180 = rp180.build_rows(_res180, _pr180, _wk180)
+_fr180 = rp180.forest_rows(_rw180)
+_k180 = rp180.key_row(_fr180[0])
+check("180 결과표: 신규 방식 줄은 기존 줄과 같은 칸에 판정·이유·근거만 신규 것으로",
+      _k180["판정"] == "승인" and _k180["일치"] == "O" and _k180["확신"] == "0.90" and "한 통으로" in _k180["참고"] and "다시 봄 → 확실" in _k180["참고"]
+      and any("은은한 향기" in str(q) for _, _, qs in _k180["이유와 근거"] for q in qs), _k180)
+check("180 결과표: 신규 방식이 판정하지 못한 상품은 판정을 비우고 까닭을 적는다 (일치율에서 빠짐)",
+      rp180.key_row(_fr180[1])["판정"] == "" and "연결 안 됨" in rp180.key_row(_fr180[1])["이유와 근거"][0][1] and _fr180[1]["일치"] == "")
+_sm180 = rp180.forest_summary(_rw180, cost={"rows": [], "text": {}, "items": 0})
+check("180 요약: 사람-신규, 사람-기존 일치율을 따로 내고 '내 판단'을 적은 상품은 뺀다", _sm180["new"] == (1, 1) and _sm180["old"] == (2, 1) and _sm180["held"] == 1 and _sm180["failed"] == 2 and _sm180["again"] == 1, _sm180)
+check("180 결과표: 열 이름 — 신규 시트에만 '확신', 두 시트 모두 '내 판단'", rp180.key_fields(_fr180)[-2:] == ["확신", "내 판단"] and rp180.key_fields(_rw180)[-1] == "내 판단" and "확신" not in rp180.key_fields(_rw180))
+check("180 결과표: 신규 방식 결과가 없으면 예전 그대로 (시트·열이 늘지 않음)", rp180.forest_rows(rp180.build_rows({"9003": _res180["9003"]}, {"9003": _pr180["9003"]}, {})[1]) == []
+      and "신규 방식" not in rp180.build_rows({"9003": _res180["9003"]}, {"9003": _pr180["9003"]}, {})[0])
+try:
+    import openpyxl as _ox180
+except ImportError:
+    _ox180 = None
+if _ox180:
+    with tempfile.TemporaryDirectory() as _d180:
+        cb180.current.update(book=_bk180, read=None, saved=None)
+        _bk180.items = 1
+        _wb180 = _ox180.load_workbook(rp180.write_results(os.path.join(_d180, "r.csv"), _res180, _pr180, _wk180)[1])
+        _sum180 = [[v for v in row if v is not None] for row in _wb180["요약"].iter_rows(values_only=True)]
+        check("180 엑셀: 시트는 사람-신규, 사람-기존, 요약 순서", _wb180.sheetnames[:3] == ["사람-신규", "사람-기존", "요약"], _wb180.sheetnames)
+        check("180 엑셀: 요약에 일치율 두 줄과 AI 비용(단계별·이번 실행·누적)", ["사람 - 신규", 1, 1, "100%"] in _sum180 and ["사람 - 기존", 1, 2, "50%"] in _sum180
+              and ["AI 비용"] in _sum180 and any(r and r[0] == "숲 보기 + 판정" for r in _sum180) and any(r and r[0] == "이번 실행 합계" for r in _sum180) and any(r and r[0] == "누적" for r in _sum180), _sum180[:14])
+        check("180 엑셀: 두 시트 첫 줄에 각자의 일치율", "신규 방식" in _wb180["사람-신규"]["A1"].value and "작업자와 일치 1/1" in _wb180["사람-신규"]["A1"].value
+              and "기존 도구" in _wb180["사람-기존"]["A1"].value and "작업자와 일치 1/2" in _wb180["사람-기존"]["A1"].value, (_wb180["사람-신규"]["A1"].value, _wb180["사람-기존"]["A1"].value))
+        _wb180b = _ox180.load_workbook(rp180.write_results(os.path.join(_d180, "r2.csv"), {"9003": _res180["9003"]}, {"9003": _pr180["9003"]}, None)[1])
+        check("180 엑셀: 신규 방식을 안 돌렸으면 예전처럼 '검수결과' 시트 하나", _wb180b.sheetnames[0] == "검수결과" and "사람-신규" not in _wb180b.sheetnames, _wb180b.sheetnames)
+        cb180.current.update(book=None, read=None, saved=None)
+
+# 기존 도구에 붙이기: 판정은 그대로 두고 옆에 기록만
+os.environ.pop("ONBOARD_FOREST", None)
+with tempfile.TemporaryDirectory() as _d180:
+    _lg180 = lb.Legacy(os.path.join(HERE, "tests", "fake_engine"), _d180, allow_api=True)
+    _asked180 = []
+
+    def _gen180(stage, prompt, files=()):
+        _asked180.append((stage, len(files)))
+        return _ans180(quote="방향제"), 5000, 400, False, True
+    _lg180.forest_gen = _gen180
+    _lg180.forest_cfg["stages"]["judge"]["model"] = "gemini-3.8-flash"
+    _on180 = _lg180.product({"viid": "1"}, SPEC)
+    _fo180 = _on180["legacy"].get("forest") or {}
+    os.environ["ONBOARD_FOREST"] = "off"
+    _off180 = lb.Legacy(os.path.join(HERE, "tests", "fake_engine"), os.path.join(_d180, "x"), allow_api=True).product({"viid": "1"}, SPEC)
+    check("180 연결: 신규 방식이 같은 상품을 따로 판정해 기록한다", _fo180.get("final") in ("APPROVE", "HOLD", "REJECT", "DROP") and _asked180 and _asked180[0][0] == "judge" and "cost_text" in _fo180, _fo180)
+    check("180 연결: 기존 판정에 쓰는 값은 신규 방식을 켜도 꺼도 같다", _on180["facts"] == _off180["facts"] and _on180["unknown"] == _off180["unknown"] and "forest" not in _off180["legacy"])
+    _fc180 = _lg180.forest_cost()
+    check("180 연결: 비용 요약에 이번 실행의 신규 방식 단계가 잡힌다", _fc180 and _fc180["items"] == 1 and any(r[0] == "숲 보기 + 판정" for r in _fc180["rows"]), _fc180)
+    cb180.current.update(book=None, read=None, saved=None)
 
 print()
 print(f"{'실패 ' + str(len(fails)) + '건: ' + ', '.join(fails) if fails else '전부 통과'}")

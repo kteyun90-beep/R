@@ -169,6 +169,13 @@ function obPhrases(result) {
   for (const g of map.values()) g.uses.sort((a, b) => OB_RANK[a.role] - OB_RANK[b.role]);
   return map;
 }
+// 신규 방식(숲 보기)의 근거 문구 → 화면이 칠할 문구 목록 (기존 문구 목록과 같은 모양)
+function obForestPhrases(f) {
+  const out = [];
+  for (const t of (f || {}).types || []) for (const q of t.quotes || [])
+    out.push({q: q.q, why: t.reason, type: t.name, check: t.type, verdict: t.verdict, role: t.verdict === "APPROVE" || t.verdict === "NA" ? "pass" : "hit", where: q.where});
+  return out;
+}
 function obUse(u) { return [u.type, u.why].filter(Boolean).join(" · "); }
 
 function obCopy(btn, text) {
@@ -324,15 +331,11 @@ if (typeof customElements !== "undefined" && !customElements.get("ob-review")) c
 
   mount(tab) {
     const r = this.r, x = this.x = r.explain || {}, iv = r.images_view || {};
-    this.words = obPhrases(r);
-    this.rx = obRegex([...this.words.values()].map(g => g.q));
-    this.imgs = (iv.rows || []).map(i => Object.assign({}, i, {hits: this.find([i.text, i.storage, ...(i.seen || []).map(s => s[1])].filter(Boolean).join("\n"))}));
-    this.docs = (r.docs_view || []).map(d => this.docInfo(d));
-    this.texts = (iv.texts || []).map(t => Object.assign({}, t, {hits: this.find(t.text)}));
+    this.index("old");
     this.info = iv.info || [];
     this.name = x.name || "";
     // 처음 보여 줄 자료: 걸린 문구가 있는 이미지, 문제가 있는 서류
-    this.s = {tab, flt: "all", role: "all", why: true, img: Math.max(0, this.imgs.findIndex(i => i.hits.some(h => h.role === "hit"))),
+    this.s = {tab, flt: "all", role: "all", why: true, ev: "old", img: Math.max(0, this.imgs.findIndex(i => i.hits.some(h => h.role === "hit"))),
       doc: Math.max(0, this.docs.findIndex(d => d.tone === "bad"))};
     this.opened = new Set();
     const root = this.attachShadow({mode: "open"});
@@ -352,6 +355,22 @@ if (typeof customElements !== "undefined" && !customElements.get("ob-review")) c
       d.className = "empty"; d.textContent = "원본 그림을 불러오지 못했습니다."; t.replaceWith(d);
     }, true);
     this.draw();
+  }
+
+  // 칠할 근거 문구를 고른다: "old" 기존 도구가 살펴본 문구, "forest" 신규 방식이 근거로 든 문구 (수정 180)
+  index(ev) {
+    const r = this.r, iv = r.images_view || {};
+    this.words = obPhrases(ev === "forest" ? {explain: {phrases: obForestPhrases(r.forest)}} : r);
+    this.rx = obRegex([...this.words.values()].map(g => g.q));
+    this.imgs = (iv.rows || []).map(i => Object.assign({}, i, {hits: this.find([i.text, i.storage, ...(i.seen || []).map(s => s[1])].filter(Boolean).join("\n"))}));
+    this.docs = (r.docs_view || []).map(d => this.docInfo(d));
+    this.texts = (iv.texts || []).map(t => Object.assign({}, t, {hits: this.find(t.text)}));
+  }
+  tabs() { return this.r.forest ? [...OB_TABS, ["forest", "신규 방식"]] : OB_TABS; }
+  evSwitch() {
+    if (!(this.r.forest && this.r.forest.final)) return "";
+    const b = (k, ko) => `<button type="button" class="btn" data-act="ev" data-v="${k}" aria-pressed="${this.s.ev === k}">${ko}</button>`;
+    return `<span class="flt" style="margin-left:auto;flex-wrap:nowrap;align-items:center;white-space:nowrap"><span class="muted">근거 표시</span> ${b("old", "기존 도구")}${b("forest", "신규 방식")}</span>`;
   }
 
   // ---- 문구 찾기·칠하기 ----
@@ -415,7 +434,9 @@ if (typeof customElements !== "undefined" && !customElements.get("ob-review")) c
         if ((c.tone === "bad" || c.tone === "warn") && !lines.some(q => /누락:/.test(q))) notes.push({text: `${c.what} ${c.state}${c.mine ? ` (서류 '${c.theirs}', 상품 정보 '${c.mine}')` : ""}`, tone: c.tone});
       }
     }
+    const joined = lines.some(l => /한 통으로 합쳐 판단/.test(l));  // 나눠 낸 확약서의 조각: 이 파일만의 빈 곳은 결함이 아니다 (수정 179)
     for (const [k, v] of d.fields || []) {
+      if (joined && (k === "페이지" && /일부/.test(v) || k === "직인" && !/도장 있음/.test(v))) { flags[k] = {tone: "info", text: "나눠 낸 다른 파일과 합쳐서 판단"}; continue; }
       if (k === "직인" && /확약서/.test(d.kind || "")) flags[k] = /도장 있음/.test(v) ? {tone: "ok", text: "도장 확인"} : {tone: /확인 못/.test(v) ? "warn" : "bad", text: "도장이 있어야 합니다 (자필 서명은 인정하지 않음)"};
       if (k === "페이지" && /일부/.test(v)) flags[k] = {tone: "bad", text: "양식의 모든 쪽이 있어야 합니다"};
       if (k === "위험물 판정 결과") flags[k] = v === "위험물" ? {tone: "bad", text: "위험물 판정 → 등록불가"} : {tone: "ok", text: "비위험물 판정"};
@@ -451,8 +472,8 @@ if (typeof customElements !== "undefined" && !customElements.get("ob-review")) c
     app.innerHTML = `<div class="head"><span class="verdict v-${obEsc(v)}">${obEsc(x.verdict_ko || OB_KO[v] || v)}</span>
         <div><h2 class="title">${obEsc(this.name || "상품명 없음")}</h2><p class="meta">${obEsc(r.id || "")}${x.scope ? " · " + obEsc(x.scope) : ""}</p>${r.applied ? `<p class="meta applied${/오래됨|읽지 못함/.test(r.applied) ? " old" : ""}">${obEsc(r.applied)}</p>` : ""}</div>
         <button type="button" class="btn" data-act="full">${full ? "전체 화면 닫기" : "전체 화면으로 보기"}</button></div>
-      <div class="tabs" role="tablist">${OB_TABS.map(([k, ko]) => `<button type="button" class="tab" role="tab" data-act="tab" data-tab="${k}" aria-selected="${s.tab === k}">${ko}${count[k]
-        ? `<span class="n">${count[k][0]}</span>${count[k][1] ? `<span class="n bad">${count[k][1]}</span>` : ""}` : ""}</button>`).join("")}</div>
+      <div class="tabs" role="tablist">${this.tabs().map(([k, ko]) => `<button type="button" class="tab" role="tab" data-act="tab" data-tab="${k}" aria-selected="${s.tab === k}">${ko}${count[k]
+        ? `<span class="n">${count[k][0]}</span>${count[k][1] ? `<span class="n bad">${count[k][1]}</span>` : ""}` : ""}</button>`).join("")}${this.evSwitch()}</div>
       ${r.missing ? `<div class="alert">자료를 다 읽지 못한 판정입니다: ${obEsc(r.missing)}</div>` : ""}
       <div class="body${s.tab === "images" || s.tab === "docs" ? " fit" : ""}" role="tabpanel" data-keep="body-${s.tab}">${this["t_" + s.tab]()}</div>`;
     for (const [k, t, l] of keep) { const e = [...app.querySelectorAll("[data-keep]")].find(q => q.dataset.keep === k); if (e) { e.scrollTop = t; e.scrollLeft = l; } }
@@ -573,6 +594,38 @@ if (typeof customElements !== "undefined" && !customElements.get("ob-review")) c
       ${notes.length ? `<section class="sec"><h3>판정 메모 전체</h3><ul class="asks">${notes.map(n => `<li>${obEsc(n)}</li>`).join("")}</ul></section>` : ""}`;
   }
 
+  // 신규 방식(숲 보기)이 같은 상품을 어떻게 보고 판정했는지. 기존 판정과 나란히 보기만 한다 (수정 180)
+  t_forest() {
+    const f = this.r.forest || {}, old = this.x.verdict || this.r.final || "", tone = {DROP: "bad", REJECT: "bad", HOLD: "warn", APPROVE: "ok", NA: "info"};
+    const tag = v => `<span class="tagx t-${tone[v] || "info"}">${obEsc(OB_KO[v] || (v === "NA" ? "대상 아님" : v) || "-")}</span>`;
+    if (!f.final) return `<section class="sec"><h3>신규 방식</h3><p class="note bad">신규 방식으로 판정하지 못했습니다: ${obEsc(f.error || "까닭 모름")}</p></section>`;
+    const types = f.types || [], on = types.filter(t => t.verdict !== "NA"), na = types.filter(t => t.verdict === "NA");
+    const ck = {ok: ["ok", "맞음"], bad: ["bad", "문제"], unknown: ["warn", "확인 못 함"]};
+    const item = t => {
+      const quotes = (t.quotes || []).map(q => `<div class="quote"><div>“<mark class="${t.verdict === "APPROVE" ? "pass" : "hit"}">${obEsc(q.q)}</mark>”</div>${this.target(q.where)
+        ? `<button type="button" class="go" data-act="go" data-ev="forest" data-where="${obEsc(q.where)}">${obEsc(q.where)} 보기</button>` : `<span class="muted">${obEsc(q.where)}</span>`}</div>`).join("");
+      const checks = (t.checks || []).length ? `<div class="scroll"><table style="margin-top:8px"><tr><th>서류 점검</th><th style="width:90px">결과</th><th style="width:45%">본 것</th></tr>${t.checks.map(c =>
+        `<tr class="${c.state === "bad" ? "bad" : c.state === "unknown" ? "warn" : ""}"><td>${obEsc(c.item)}</td><td><span class="note ${ck[c.state][0]}" style="margin:0">${ck[c.state][1]}</span></td><td>${obEsc(c.note)}</td></tr>`).join("")}</table></div>` : "";
+      return `<div class="item"><h4>${tag(t.verdict)}${obEsc(t.name)}</h4><p class="r">${obEsc(t.reason)}</p>${quotes}${checks}
+        ${t.ask ? `<p class="note warn">셀러에게 요청: ${obEsc(t.ask)}</p>` : ""}${t.ref ? `<p class="muted">따른 기준: ${obEsc(t.ref)}</p>` : ""}</div>`;
+    };
+    const sets = (f.doc_sets || []).map(d => `<li><b>${obEsc(d.kind)}</b> ${(d.files || []).map(n => `서류 ${obEsc(n)}번`).join(" + ")}${(d.files || []).length > 1 ? " → 한 통으로 봄" : ""}${d.note ? ` <span class="muted">${obEsc(d.note)}</span>` : ""}</li>`).join("");
+    const p = f.confidence, first = f.first;
+    return `<div class="sum"><div>
+      <section class="sec"><h3>판정 비교</h3><table><tr><th scope="row">기존 도구</th><td>${tag(old)}</td></tr><tr><th scope="row">신규 방식</th><td>${tag(f.final)}
+        ${old && old !== f.final ? ` <span class="note warn" style="margin:0">기존 도구와 다름</span>` : ""}</td></tr></table>
+        <p class="muted" style="margin-top:8px">화면 맨 위 판정은 기존 도구 것입니다. 신규 방식은 나란히 보기만 합니다.</p></section>
+      <section class="sec"><h3>이 상품을 이렇게 봤습니다</h3><p>${obEsc(f.product || "-")}</p>${(f.parts || []).length ? `<p class="muted">구성품: ${obEsc(f.parts.join(", "))}</p>` : ""}
+        ${sets ? `<h4 style="margin-top:10px">서류 묶음</h4><ul class="asks">${sets}</ul>` : ""}</section>
+      <section class="sec"><h3>검수유형별 판정 ${on.length}건</h3>${on.map(item).join("") || `<p class="muted">대상인 검수유형이 없습니다.</p>`}</section></div>
+      <aside><section class="sec"><h3>확신</h3><table><tr><th scope="row">맞을 확률</th><td>${p == null ? "-" : obEsc(p.toFixed(2))}</td></tr><tr><th scope="row">경로</th><td>${obEsc(f.route || "-")}</td></tr>
+        ${first ? `<tr><th scope="row">처음 판정</th><td>${tag(first.final)} ${obEsc((first.confidence ?? 0).toFixed(2))}</td></tr>` : ""}<tr><th scope="row">이 상품 AI 비용</th><td>${obEsc(f.cost_text || "-")}</td></tr></table>
+        ${f.need_human ? `<p class="note warn">AI가 판정을 확신하지 못했습니다. 사람이 확인해 주세요.</p>` : ""}</section>
+      ${(f.notes || []).length ? `<section class="sec"><h3>검산에서 고친 것</h3><ul class="asks">${f.notes.map(n => `<li>${obEsc(n)}</li>`).join("")}</ul></section>` : ""}
+      ${(f.refs || []).length ? `<section class="sec"><h3>찾아본 참고자료</h3><ul class="asks">${f.refs.map(n => `<li>${obEsc(n)}</li>`).join("")}</ul></section>` : ""}
+      ${na.length ? `<section class="sec"><h3>대상 아닌 유형 ${na.length}개</h3><ul class="asks">${na.map(t => `<li><b>${obEsc(t.name)}</b> <span class="muted">${obEsc(t.reason)}</span></li>`).join("")}</ul></section>` : ""}</aside></div>`;
+  }
+
   // ---- 움직이기 ----
   target(where) {
     const w = String(where || ""), img = this.imgs.findIndex(i => i.label === w), no = (w.match(/^구비서류 (\d+)번/) || [])[1];
@@ -625,7 +678,8 @@ if (typeof customElements !== "undefined" && !customElements.get("ob-review")) c
     else if (a === "doc") set("doc", +b.dataset.n, ".row[aria-current=true]");
     else if (a === "flt") set("flt", b.dataset.v, ".flt [aria-pressed=true]");
     else if (a === "role") set("role", b.dataset.v, ".flt [aria-pressed=true]");
-    else if (a === "go") this.go(b.dataset.where);
+    else if (a === "ev") { this.index(b.dataset.v); set("ev", b.dataset.v, "[data-act=ev][aria-pressed=true]"); }
+    else if (a === "go") { if (b.dataset.ev && s.ev !== b.dataset.ev) { s.ev = b.dataset.ev; this.index(s.ev); } this.go(b.dataset.where); }
     else if (a === "step") { this.step(+b.dataset.d); root.querySelector(`[data-act=step][data-d="${b.dataset.d}"]`).focus({preventScroll: true}); }
     else if (a === "zoom") this.zoom();
     else if (a === "full") this.full(!this.classList.contains("full"));
@@ -637,8 +691,8 @@ if (typeof customElements !== "undefined" && !customElements.get("ob-review")) c
     const root = this.shadowRoot, d = {ArrowRight: 1, ArrowLeft: -1}[e.key];
     if (e.key === "Escape" && this.classList.contains("full")) this.full(false);
     else if (d && e.target.classList.contains("tab")) {
-      const at = OB_TABS.findIndex(t => t[0] === this.s.tab);
-      this.s.tab = OB_TABS[(at + d + OB_TABS.length) % OB_TABS.length][0];
+      const tabs = this.tabs(), at = tabs.findIndex(t => t[0] === this.s.tab);
+      this.s.tab = tabs[(at + d + tabs.length) % tabs.length][0];
       this.draw();
       root.querySelector(".tab[aria-selected=true]").focus();
     } else if (d && (this.s.tab === "images" || this.s.tab === "docs")) { this.step(d); root.querySelector(".row[aria-current=true]").focus({preventScroll: true}); }

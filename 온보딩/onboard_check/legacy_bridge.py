@@ -49,6 +49,9 @@ from . import banner as bn
 from . import chem_lookup as chem
 from . import label_match as lm
 from . import decision2 as d2
+from . import forest as fr
+from . import warehouse as wh
+from . import cost_book as cb
 from . import read_help as rh
 from . import word_lists as wl
 from .doc_rules import (chem_set_instead, DOC_IDS_PROMPT, DOC_NO_IDS, merge_details, pledge_match_notes, LABEL_HINT_RE, labels_of, where_all, DOC_PROMPT, FLASH_LIMIT_C, KIND_KO, LICENSE_PHRASE_RE, MAIN_ORIGIN_ITEMS, ORIGIN_NOINFO, TF_KINDS, TF_PROMPT,
@@ -2611,6 +2614,7 @@ class Legacy:
         self.storage_ai_dir = os.path.join(cache_dir, "storage_ai")
         self.d2_dir = os.path.join(cache_dir, "decision2")
         self.d2_cfg = d2.load()  # 판단 전용 AI 비교 모드 설정. 없으면 None (아무것도 하지 않음)
+        self._forest_init(cache_dir)  # 신규 방식(숲 보기) 설정과 비용 장부 (수정 180)
         self.scope_last = {}  # 마지막 상품의 보관 문장 구분 답 {문장: product|process|unclear} (비교 기록용)
         self.doc_ask = self._doc_ask_llm  # 테스트에서 바꿔 끼울 수 있다
         self._doc_fail_note = {}  # viid → 끝내 못 읽은 서류가 어떤 파일인지
@@ -3674,6 +3678,11 @@ class Legacy:
                     out["image_view"] = image_view_rows(env, getattr(self.config, "CDN_BASE", "") or "")
                 except Exception as e:
                     out["legacy"]["evidence_error"] = f"{type(e).__name__}: {e}"
+                if self.forest_cfg:  # 신규 방식(숲 보기). 기록만 하고 판정은 바꾸지 않는다 (수정 180)
+                    try:
+                        self.forest_run(out)
+                    except Exception as e:
+                        out["legacy"]["forest"] = {"error": f"{type(e).__name__}: {e}"}
             except Exception as e:
                 why = f"처리 중 오류: {type(e).__name__}: {e}"
                 out["failed_sources"]["all"] = why
@@ -3729,6 +3738,170 @@ class Legacy:
             leg["ai_missed"] = missed
         if other:
             leg["ai_differs"] = other
+
+    # ---- 신규 방식: 숲 보기 (수정 180). 기존 판정은 그대로 두고 옆에서 따로 판정해 기록만 한다 ----
+    def _forest_init(self, cache_dir):
+        self.forest_cfg = fr.load()
+        self.forest_dir = os.path.join(cache_dir, "forest")
+        self.forest_wh = os.path.join(self.forest_dir, "warehouse.json")
+        self.book = None
+        if not self.forest_cfg:
+            return
+        from . import ai_model
+        self.forest_crit = fr.criteria()
+        prices = dict(ai_model.load()["prices"], **self.forest_cfg["prices"])
+        self.book = cb.Book(prices, self.forest_cfg["krw"], os.path.join(self.forest_dir, "cost.json"))
+        if self.d2_cfg:
+            self.forest_cfg["stages"]["sure"]["model"] = self.d2_cfg["model"]
+        cb.current.update(book=self.book, read=self.read_cost)
+        self.forest_gen = self._forest_gen      # 테스트에서 바꿔 끼울 수 있다
+        self.forest_embed = self._forest_embed
+        self.forest_post = d2.post
+
+    def read_cost(self):
+        """기존 도구가 이번 실행에서 기록한 AI 비용 → 장부에 넣을 모양. 기록이 없으면 None."""
+        c = self.cost_summary()
+        if not c:
+            return None
+        return {"calls": c.get("total_calls") or 0, "in": c.get("total_tokens_in") or 0, "out": c.get("total_tokens_out") or 0,
+                "usd": c.get("total_cost") or 0, "model": c.get("model") or self.ai_model}
+
+    def forest_cost(self):
+        """신규 방식 비용 요약 (cost_book.Book.summary). 꺼져 있으면 None."""
+        return self.book.summary(self.read_cost()) if self.book else None
+
+    def _forest_model(self, stage):
+        from . import ai_model
+        st, s = self.forest_cfg["stages"][stage], ai_model.load()
+        if stage == "find":
+            return st.get("model") or "gemini-embedding-001", st.get("location") or "us-central1"
+        return (st.get("model") or s["model"] or self.ai_model or getattr(self.config, "GEMINI_MODEL", ""),
+                st.get("location") or s["location"] or "global")
+
+    def _forest_cached(self, kind, key):
+        p = os.path.join(self.forest_dir, kind, key + ".json")
+        try:
+            with open(p, encoding="utf-8") as f:
+                return p, json.load(f)
+        except (OSError, ValueError):
+            return p, None
+
+    @staticmethod
+    def _forest_keep(p, data):
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        with open(p, "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False)
+
+    def _forest_gen(self, stage, prompt, files=()):
+        """글(과 파일)을 AI에 한 번 묻는다 → (답, 들어간 토큰, 나온 토큰, 어림 여부, 새로 불렀는지). 같은 질문은 저장해 둔 답을 쓴다."""
+        model, loc = self._forest_model(stage)
+        h = hashlib.md5((model + "\n" + prompt).encode("utf-8"))
+        for data, mime in files:
+            h.update(hashlib.md5(data).digest())
+        p, hit = self._forest_cached("ans", f"{stage}_{h.hexdigest()}")
+        if isinstance(hit, dict) and hit.get("text"):
+            return hit["text"], 0, 0, False, False
+        if not self.allow_api:
+            raise RuntimeError("저장된 답 없음 (API 꺼짐)")
+        try:
+            from google import genai
+            from google.genai import types
+        except ImportError:
+            from . import ai_model
+            raise RuntimeError(ai_model.GENAI_HELP)
+        client = genai.Client(vertexai=True, project=getattr(self.config, "GCP_PROJECT", None), location=loc)
+        parts = [types.Part.from_text(text=prompt)] + [types.Part.from_bytes(data=d, mime_type=m) for d, m in files]
+        resp = client.models.generate_content(model=model, contents=[types.Content(role="user", parts=parts)],
+                                              config=types.GenerateContentConfig(temperature=0, response_mime_type="application/json"))
+        text = resp.text or ""
+        um = getattr(resp, "usage_metadata", None)
+        tin = getattr(um, "prompt_token_count", 0) or 0
+        tout = (getattr(um, "candidates_token_count", 0) or 0) + (getattr(um, "thoughts_token_count", 0) or 0)
+        approx = not tin
+        if approx:
+            tin, tout = cb.approx_tokens(prompt), cb.approx_tokens(text)
+        if text.strip():
+            self._forest_keep(p, {"text": text, "in": tin, "out": tout, "model": model})
+        return text, tin, tout, approx, True
+
+    def _forest_embed(self, text):
+        """글 → (벡터, 토큰, 어림 여부, 새로 불렀는지)."""
+        model, loc = self._forest_model("find")
+        p, hit = self._forest_cached("emb", hashlib.md5((model + "\n" + text).encode("utf-8")).hexdigest())
+        if isinstance(hit, dict) and hit.get("vec"):
+            return hit["vec"], 0, False, False
+        if not self.allow_api:
+            raise RuntimeError("저장된 벡터 없음 (API 꺼짐)")
+        from google import genai
+        client = genai.Client(vertexai=True, project=getattr(self.config, "GCP_PROJECT", None), location=loc)
+        resp = client.models.embed_content(model=model, contents=text)
+        emb = resp.embeddings[0]
+        vec = [round(float(x), 5) for x in emb.values]
+        tok = getattr(getattr(emb, "statistics", None), "token_count", None)
+        approx = not tok
+        tok = int(tok) if tok else cb.approx_tokens(text)
+        self._forest_keep(p, {"vec": vec, "in": tok, "model": model})
+        return vec, tok, approx, True
+
+    def _forest_find(self, text, pid):
+        if not wh.load(self.forest_wh):
+            return {}, 0, False, False
+        vec, tok, approx, fresh = self.forest_embed(text)
+        st = self.forest_cfg["stages"]["find"]
+        return ({"guide": wh.search(vec, "guide", st.get("top_guide", 5), path=self.forest_wh),
+                 "case": wh.search(vec, "case", st.get("top_cases", 3), skip_id=pid, path=self.forest_wh)}, tok, approx, fresh)
+
+    def _forest_sure(self, text, question):
+        """판단 전용 AI에 '이 판정이 맞는가' → (예일 확률, 들어간 토큰, 나온 토큰, 어림 여부, 새로 불렀는지, 못 물은 까닭)."""
+        cfg = self.d2_cfg
+        qs = {"forest_ok": {"type": "noul", "instructions": question}}
+        body = d2.body_of(cfg, text, qs)
+        p, resp = self._forest_cached("sure", hashlib.md5(json.dumps(body, ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest())
+        fresh = resp is None
+        if fresh:
+            if not self.allow_api:
+                return None, 0, 0, False, False, "저장된 답 없음 (API 꺼짐)"
+            resp = self.forest_post(cfg, body)
+        got = d2.read_answers(resp, qs, cfg["yes_cut"]).get("forest_ok")
+        if not got:
+            return None, 0, 0, False, False, "응답 형식이 예상과 다름"
+        u = resp.get("usage") if isinstance(resp.get("usage"), dict) else {}
+        tin = next((int(u[k]) for k in ("input_tokens", "prompt_token_count", "promptTokenCount", "inputTokens") if u.get(k)), 0)
+        tout = next((int(u[k]) for k in ("output_tokens", "candidates_token_count", "candidatesTokenCount", "outputTokens") if u.get(k)), 0)
+        approx = not tin
+        if approx:
+            tin = cb.approx_tokens(text) + cb.approx_tokens(question)
+        if fresh:
+            self._forest_keep(p, {"answers": resp.get("answers"), "usage": resp.get("usage")})
+        return got["p_yes"], tin, tout, approx, fresh, ""
+
+    def _forest_relook(self, viid):
+        def go(prompt, nos):
+            files, size = [], 0
+            for no in nos:
+                path = (self.doc_paths.get(str(viid)) or {}).get(int(no))
+                if not path:
+                    continue
+                try:
+                    data, mime = self._doc_bytes(path)
+                except Exception:
+                    continue
+                if size + len(data) > 15_000_000:  # 한 번에 보내는 파일은 15MB까지
+                    break
+                size += len(data)
+                files.append((data, mime))
+            return self.forest_gen("relook", prompt, files)
+        return go
+
+    def forest_run(self, out):
+        """상품 하나를 신규 방식으로 판정해 out["legacy"]["forest"]에 적는다. 기존 판정에는 영향이 없다."""
+        res = fr.run(out, self.forest_cfg, self.forest_crit, lambda p: self.forest_gen("judge", p),
+                     self._forest_sure if self.d2_cfg else None, self._forest_find, self._forest_relook(out.get("id")),
+                     self.book, load_dgtg())
+        self.book.items += 1
+        res["cost_usd"] = round(cb.item_cost(res.get("cost")), 6)
+        res["cost_text"] = self.book.fmt(res["cost_usd"])
+        out["legacy"]["forest"] = res
 
     def decision2_compare(self, env, out):
         """판단 전용 AI에 같은 질문을 물어 지금 엔진의 답과 나란히 적는다 → out["legacy"]["decision2"]. 글자만 보낸다."""

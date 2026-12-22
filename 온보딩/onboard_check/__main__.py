@@ -87,6 +87,12 @@ def _report(a):
     if not results:
         sys.exit("엔진 결과가 비어 있습니다")
     products, workers = rp.load_jsonl(a.products), rp.load_workers(a.workers)
+    try:  # 판정할 때 남긴 AI 비용 요약 (수정 180)
+        from . import cost_book
+        with open(os.path.join(os.path.dirname(os.path.abspath(a.products)), "forest_cost.json"), encoding="utf-8") as f:
+            cost_book.current["saved"] = json.load(f)
+    except (OSError, ValueError):
+        pass
     fields, rows = rp.build_rows(results, products, workers)
     # 정답 세트: 기준(지난 결과)이 있으면 비교해서 결과표에 '지난 판정', '변화' 열과 '지난 결과와 비교' 시트를 넣는다
     extra, golden_text = [], ""
@@ -365,11 +371,96 @@ def _legacy(a):
     if cost:
         print("AI 호출 비용 (기존 엔진이 기록한 토큰 기준 어림값, 이번 실행분): " + json.dumps(cost, ensure_ascii=False)[:300])
     base = os.path.dirname(os.path.abspath(a.out))
+    fc = leg.forest_cost()   # 신규 방식(숲 보기)까지 합친 비용 (수정 180). 결과표의 '요약'이 이 파일을 읽는다
+    if fc:
+        with open(os.path.join(base, "forest_cost.json"), "w", encoding="utf-8") as f:
+            json.dump(fc, f, ensure_ascii=False)
+        t = fc["text"]
+        print(f"AI 비용 (신규 방식 포함): 이번 실행 {t['run']}" + (f", 건당 {t['per_item']}" if fc.get("per_item") is not None else "")
+              + f" | 누적: 오늘 {t['today']}, 이번 달 {t['month']}, 전체 {t['all']}")
+        for row in fc["rows"]:
+            print(f"  {row[0]}: {row[1]} {row[2]}번 {row[3]}")
     w = lb.write_workers(rows, os.path.join(base, "workers.csv"))
     if w:
         with open(os.path.join(base, "alias.json"), "w", encoding="utf-8") as f:
             json.dump(lb.WORKER_ALIAS, f, ensure_ascii=False, indent=1)
         print(f"작업자 정답 {w}건 → {base}/workers.csv (대조용 alias.json 함께 생성)")
+
+
+def _guide_sources(paths):
+    """가이드 파일·폴더 → [(이름, 글)]. 글자 파일(.md, .txt)은 그대로, PDF는 pypdf가 있으면 쪽마다 글자를 뽑는다."""
+    files = []
+    for p in paths:
+        if os.path.isdir(p):
+            files += [os.path.join(p, n) for n in sorted(os.listdir(p))]
+        else:
+            files.append(p)
+    out = []
+    for p in files:
+        name, ext = os.path.splitext(os.path.basename(p))
+        if ext.lower() in (".md", ".txt"):
+            with open(p, encoding="utf-8-sig") as f:
+                out.append((name, f.read()))
+        elif ext.lower() == ".pdf":
+            try:
+                import pypdf
+            except ImportError:
+                sys.exit(f"{p}: PDF에서 글자를 뽑으려면 pypdf가 필요합니다. 아니면 가이드를 글자 파일(.md, .txt)로 바꿔서 주세요.")
+            pages = [(pg.extract_text() or "").strip() for pg in pypdf.PdfReader(p).pages]
+            if sum(len(t) for t in pages) < 200 * max(1, len(pages)) / 4:
+                print(f"경고: {p} 에서 뽑힌 글자가 적습니다 (그림으로 된 PDF일 수 있음). 글자 파일로 바꿔서 주는 편이 낫습니다.")
+            out.append((name, "\f".join(pages)))
+    return out
+
+
+def _forest_build(a):
+    from . import legacy_bridge as lb
+    from . import warehouse as wh
+    src = _guide_sources(a.guide)
+    if not src:
+        sys.exit("가이드 글이 없습니다 (.md, .txt, .pdf 파일이나 그 폴더를 주세요)")
+    leg = lb.Legacy(a.engine_root, a.cache, allow_api=True)
+    if not leg.forest_cfg:
+        sys.exit("신규 방식이 꺼져 있습니다 (rules/forest.json 의 on)")
+    used = []
+
+    def embed(text):
+        vec, tok, approx, fresh = leg.forest_embed(text)
+        if fresh:
+            used.append(leg.book.add("find", leg._forest_model("find")[0], tok, 0, approx))
+        return vec
+    fresh, n = wh.build(src, embed, leg.forest_wh)
+    c = wh.counts(leg.forest_wh)
+    print(f"창고 → {leg.forest_wh}: 가이드 {c['guide']}칸 (새로 임베딩 {fresh}칸), 지난 사례 {c['case']}건")
+    print(f"임베딩 비용: {leg.book.fmt(sum(x for x in used if x is not None))}" + (" (단가 모르는 호출 있음)" if any(x is None for x in used) else ""))
+
+
+def _forest_learn(a):
+    from . import forest as fr
+    from . import legacy_bridge as lb
+    from . import report as rp
+    from . import warehouse as wh
+    products, workers = rp.load_jsonl(a.products), rp._workers(rp.load_workers(a.workers))
+    cases = []
+    for pid, w in workers.items():
+        p = products.get(pid)
+        if p and w.get("verdict") and not (w.get("내 판단") or w.get("mine")):
+            cases.append({"id": pid, "text": fr.case_text(p, (p.get("legacy") or {}).get("forest")), "verdict": str(w["verdict"]).upper(), "reason": w.get("reason", "")})
+    if not cases:
+        sys.exit("쌓을 사례가 없습니다 (작업자 판정이 붙은 상품이 없음)")
+    leg = lb.Legacy(a.engine_root, a.cache, allow_api=True)
+    if not leg.forest_cfg:
+        sys.exit("신규 방식이 꺼져 있습니다 (rules/forest.json 의 on)")
+
+    def embed(text):
+        vec, tok, approx, fresh = leg.forest_embed(text)
+        if fresh:
+            leg.book.add("find", leg._forest_model("find")[0], tok, 0, approx)
+        return vec
+    fresh = wh.add_cases(cases, embed, leg.forest_wh)
+    c = wh.counts(leg.forest_wh)
+    print(f"지난 사례 {len(cases)}건 중 새로 쌓은 것 {fresh}건 → 창고: 가이드 {c['guide']}칸, 지난 사례 {c['case']}건")
+    print("같은 상품을 다시 판정할 때는 그 상품 자신의 사례는 참고하지 않습니다 (답을 보고 채점하지 않게).")
 
 
 def main(argv=None):
@@ -473,6 +564,19 @@ def main(argv=None):
     g.add_argument("--vision-classic", action="store_true",
                    help="이미지 분석 보강(온도 0·JSON 답, 다시 시도, 긴 이미지 잘라 읽기, 비슷한 이미지 비교)을 끄고 기존 엔진 그대로")
     g.set_defaults(fn=_legacy)
+
+    g = sub.add_parser("forest-build", help="신규 방식의 창고를 만든다: 업무 가이드 글을 구절로 나눠 임베딩 (가이드가 있는 컴퓨터에서 한 번)")
+    g.add_argument("engine_root", help="engine/ 폴더가 들어 있는 상위 폴더")
+    g.add_argument("guide", nargs="+", help="가이드 글 파일(.md, .txt, .pdf)이나 그 폴더")
+    g.add_argument("--cache", default="local")
+    g.set_defaults(fn=_forest_build)
+
+    g = sub.add_parser("forest-learn", help="작업자 판정이 붙은 상품을 신규 방식의 '지난 사례'로 창고에 쌓는다")
+    g.add_argument("engine_root", help="engine/ 폴더가 들어 있는 상위 폴더")
+    g.add_argument("--products", default="local/products.jsonl")
+    g.add_argument("--workers", default="local/workers.csv")
+    g.add_argument("--cache", default="local")
+    g.set_defaults(fn=_forest_learn)
 
     g = sub.add_parser("aicheck", help="rules/ai_model.json의 AI 모델이 실제로 답하는지 확인한다 (글자 질문 1번)")
     g.add_argument("engine_root", help="engine/ 폴더가 들어 있는 상위 폴더")

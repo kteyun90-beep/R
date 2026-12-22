@@ -1,0 +1,21 @@
+{
+ "_설명": "신규 방식(숲 보기, 수정 180) 설정. 기존 판정은 그대로 두고 옆에서 따로 판정해 나란히 보여 준다. 단계마다 켜고 끌 수 있고 모델·지역을 바꿀 수 있다. model을 비우면 rules/ai_model.json의 모델을 쓴다. 환경 변수 ONBOARD_FOREST=off 이면 전체를 끈다",
+ "on": true,
+ "stages": {
+  "find": {"on": true, "model": "gemini-embedding-001", "location": "us-central1", "top_guide": 5, "top_cases": 3,
+           "_설명": "참고자료 찾기. 창고(local/forest/warehouse.json)가 있을 때만 돈다. 창고는 'forest-build'로 만든다"},
+  "judge": {"on": true, "model": "", "location": "",
+            "_설명": "숲 보기 + 판정. 상품의 모든 자료를 한 번에 읽고 검수유형마다 판정한다"},
+  "sure": {"on": true, "low": 0.35, "high": 0.8,
+           "_설명": "확신 재기(디시전 2). local/decision2.json이 켜져 있을 때만 돈다. high 이상이면 확실, 아니면 다시 보기로"},
+  "relook": {"on": true, "model": "", "location": "", "max_files": 4,
+             "_설명": "다시 보기. 애매한 상품만, 판정에 쓴 서류 원본을 붙여 한 번 더 묻는다. 그래도 애매하면 사람 확인으로"}
+ },
+ "max_text": 60000,
+ "krw_per_usd": 1400,
+ "prices": {
+  "_설명": "ai_model.json의 prices에 없는 모델 단가. 100만 토큰당 달러(in/out) 또는 한 번 부를 때 달러(call). 실제 요금에 맞게 고칠 것",
+  "gemini-embedding-001": [{"from": "2025-01-01", "in": 0.15, "out": 0}],
+  "gemini-decision-2": [{"from": "2025-01-01", "in": 0.1, "out": 0}]
+ }
+}

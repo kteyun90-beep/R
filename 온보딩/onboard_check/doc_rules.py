@@ -146,6 +146,36 @@ def of_kind(details, *kinds):
     return [d for d in details if d.get("kind") in kinds]
 
 
+def pledge_docs(details, kind):
+    """그 종류의 확약서 목록. 한 통을 여러 파일로 나눠 냈으면 합친 것도 후보로 더한다 (수정 179).
+
+    배경: 앞쪽(조항·상품목록)과 뒤쪽(서명란·도장)을 따로 올리면 파일마다 '일부 쪽만 있음'이고, 한쪽은 도장이, 한쪽은 상품 번호가 없다.
+    파일 하나씩만 보면 둘 다 결함이지만 합치면 온전한 한 통이다.
+    합치는 조건: 같은 종류의 '일부 쪽만 있는' 파일이 둘 이상이고, 적힌 업체 이름이 서로 다르지 않을 때.
+    합친 것의 쪽: 조각끼리 가진 것이 서로 다르면(도장이 한쪽에만, 상품 번호·목록이 한쪽에만) 온전한 것으로 보고, 똑같은 조각뿐이면 그대로 '일부'."""
+    docs = of_kind(details, kind)
+    parts = [d for d in docs if d.get("pages_complete") == "no"]
+    if len(parts) < 2:
+        return docs
+    names = [n for n in (d.get("maker") or d.get("issuer") or d.get("seller") for d in parts) if n]
+    if any(name_match(a, b) == "diff" for i, a in enumerate(names) for b in names[i + 1:]):
+        return docs
+    whole = _merge_same(parts)
+    has = lambda d: (d.get("seal") == "stamp", bool(d.get("ids")) or d.get("has_product_list") == "yes")
+    if len({has(d) for d in parts}) > 1:
+        whole["pages_complete"] = "yes"
+    nos = [str(d["_no"]) for d in parts if d.get("_no")]
+    whole.update(_no="·".join(nos), _name="", _parts=nos)
+    return docs + [whole]
+
+
+def join_note(d, kind):
+    """나눠 낸 확약서를 합쳐 판단했으면 그 설명 (화면에서 조각 파일마다 보이게 '서류 N번'을 하나씩 적는다)."""
+    if not (d or {}).get("_parts"):
+        return ""
+    return f"{KIND_KO.get(kind, kind)}를 여러 파일로 나눠 낸 것으로 보고 한 통으로 합쳐 판단: " + " + ".join(f"서류 {n}번" for n in d["_parts"])
+
+
 def digits(x):
     return re.sub(r"\D", "", str(x or ""))
 
@@ -245,10 +275,12 @@ def pledge_match_notes(details, ours, info):
         return {"diff": f"{what} 다름{pct} {pair}", "unsure": f"{what} 비슷함{pct}·확인 필요 {pair}"}.get(st, f"{what} 대조 안 함(상품 정보에 값 없음)")
 
     for kind in ("chem_pledge", "same_pledge"):
-        docs = of_kind(details, kind)
+        docs = pledge_docs(details, kind)
         if not docs:
             continue
         d = min(docs, key=lambda x: tuple(len(v) for v in pledge_problems(x, kind, ours, info)))
+        if join_note(d, kind):
+            out.append(join_note(d, kind))
         st = ids_state(d, ours)
         parts = [{"ok": "상품 번호 일치" if d.get("ids") else "상품 목록 있음(번호는 없음)", "other": "이 상품 번호가 목록에 없음"}.get(st, "상품 번호 미기재")]
         if kind == "chem_pledge":
@@ -444,7 +476,7 @@ def label_issue(details, need_maker, has_msds):
 
 def same_pledge_state(details, ours, info=None):
     """동일제품확약서 → ("ok" | "missing" | "bad" | "unsure", 설명)."""
-    same = of_kind(details, "same_pledge")
+    same = pledge_docs(details, "same_pledge")
     if not same:
         return "missing", "동일제품확약서 없음"
     best, bd = min(((pledge_problems(d, "same_pledge", ours, info), d) for d in same), key=lambda x: (len(x[0][0]), len(x[0][1])))
@@ -457,7 +489,7 @@ def same_pledge_state(details, ours, info=None):
 
 def chem_pledge_state(details, ours, info=None):
     """화학물질첨부확약서 + 라벨 → ("완전" | "불완전" | "MSDS요청" | None, 설명)."""
-    chem = of_kind(details, "chem_pledge")
+    chem = pledge_docs(details, "chem_pledge")
     if not chem:
         return "불완전", "화학물질첨부확약서 없음"
     (miss, unsure), cd = min(((pledge_problems(d, "chem_pledge", ours, info), d) for d in chem), key=lambda x: (len(x[0][0]), len(x[0][1])))
