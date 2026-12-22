@@ -17,7 +17,7 @@
   "onboard_check/engine.py": "621d463ef5ff",
   "onboard_check/explain.py": "b327c521e7f6",
   "onboard_check/explain_view.js": "d9443baf6da2",
-  "onboard_check/forest.py": "ba3794aedbb4",
+  "onboard_check/forest.py": "83cdf7a3a876",
   "onboard_check/forest_steps.py": "61c8cb9e9a1e",
   "onboard_check/imgcheck.py": "982af3f581d2",
   "onboard_check/label_match.py": "4a21bdf05a69",
@@ -41,8 +41,8 @@
   "rules/dgtg_items.json": "cd7ba4b519d8",
   "rules/example_rules.json": "5b87aaf550bd",
   "rules/forest.json": "201aa27bcb4a",
-  "rules/forest_criteria.json": "2c829b88d158",
-  "rules/forest_steps.json": "5f47390d797c",
+  "rules/forest_criteria.json": "2a6a591fde9c",
+  "rules/forest_steps.json": "5089804fea6c",
   "rules/ivd_items.json": "d9b97ca68ab9",
   "rules/legacy_patch.json": "448cbae0154f",
   "rules/md_items.json": "1f948ed03eed",
@@ -50,5 +50,5 @@
   "rules/word_lists.json": "dfe284d21807"
  },
  "fix": 185,
- "sig": "f935d0"
+ "sig": "486f6c"
 }

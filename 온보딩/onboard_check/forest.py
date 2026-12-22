@@ -171,11 +171,13 @@ JSON 하나만 답하세요. 형식:
 {{"product": "이 상품이 무엇인지 한두 문장", "parts": ["구성품·증정품"],
  "doc_sets": [{{"kind": "서류 종류", "files": [서류 번호], "note": "나눠 낸 것을 합쳤는지, 한 통으로 보아 빠진 것"}}],
  "types": [{{"type": "{type_keys} 중 하나", "target": "yes|no|unclear", "verdict": "APPROVE|REJECT|DROP|HOLD|NA",
-   "reason": "판정 이유 한두 문장 (무엇을 보고 그렇게 판단했는지)",
+   "reason": "판정 이유 한두 문장 (무엇을 보고 그렇게 판단했는지, 구성품이 여럿이면 어느 구성품 때문인지)",
+   "by_part": [{{"part": "구성품 이름", "verdict": "APPROVE|REJECT|DROP|HOLD|NA", "why": "한 줄"}}],
    "quotes": [{{"src": "자료 이름표 (예: 상세 이미지 3번째, 구비서류 2번, 상품명)", "text": "근거가 된 원문 구절을 고치지 말고 그대로"}}],
    "checks": [{{"item": "서류 점검 항목", "state": "ok|bad|unknown", "note": "어느 서류에서 무엇을 보았는지"}}],
    "ask": "셀러에게 요청할 것 (없으면 빈 문자열)", "ref": "따른 기준 (없으면 빈 문자열)"}}]}}
 - types에는 {type_keys} 를 모두 한 번씩 넣습니다. 대상이 아니면 target "no", verdict "NA", reason에 왜 대상이 아닌지.
+- 구성품·증정품이 둘 이상이면 대상인 유형마다 by_part에 parts의 구성품을 빠짐없이 하나씩 적고, verdict는 그중 가장 무거운 것으로 합니다. 구성품이 하나뿐이면 by_part는 비워도 됩니다.
 - 서류 점검(checks)은 서류를 보는 유형에서만, 합친 한 통을 기준으로 채웁니다.
 - 읽지 못한 자료 때문에 판단할 수 없으면 verdict "HOLD"와 무엇을 못 읽었는지."""
 
@@ -264,6 +266,18 @@ def verify(raw, sources, crit):
         elif target == "unclear" and v in ("APPROVE", "NA"):
             notes.append(f"{name}: 대상인지 모름 → 보류")
             v = "HOLD"
+        # 구성품마다 보았는가 (수정 193): 구성품이 여럿인데 빠뜨렸으면 알리고, 구성품 판정이 더 무거우면 그쪽을 따른다
+        parts_all = [str(x).strip() for x in raw.get("parts") or [] if str(x).strip()]
+        by_part = [{"part": str(b.get("part") or "").strip(), "verdict": str(b.get("verdict") or "").upper(), "why": str(b.get("why") or "").strip()}
+                   for b in t.get("by_part") or [] if isinstance(b, dict) and str(b.get("part") or "").strip()]
+        by_part = [b for b in by_part if b["verdict"] in SEV]
+        if v in SEV and v != "NA" and target != "no" and len(parts_all) > 1:
+            if len(by_part) < len(parts_all):
+                notes.append(f"{name}: 구성품 {len(parts_all)}개 가운데 {len(by_part)}개만 따로 보았음")
+            worst = max((b for b in by_part), key=lambda b: SEV[b["verdict"]], default=None)
+            if worst and SEV[worst["verdict"]] > SEV[v]:
+                notes.append(f"{name}: 구성품 '{worst['part']}'의 판정({KO[worst['verdict']]})이 더 무거워 그쪽을 따름")
+                v, reason = worst["verdict"], f"{reason} (구성품 '{worst['part']}': {worst['why']})".strip()
         if lost:
             notes.append(f"{name}: 근거 문구 {lost}개가 자료에 없어 뺌")
         if v in ("REJECT", "DROP") and not quotes and not any(c["state"] == "bad" for c in checks):
@@ -276,7 +290,7 @@ def verify(raw, sources, crit):
             v = "HOLD"
         types.append({"type": k, "name": name, "target": target if target in ("yes", "no", "unclear") else "unclear", "verdict": v,
                       "reason": reason, "quotes": quotes, "checks": checks, "ask": str(t.get("ask") or "").strip() if v in ("REJECT", "DROP") else "",
-                      "ref": str(t.get("ref") or "").strip()})
+                      "ref": str(t.get("ref") or "").strip(), "by_part": by_part})
     final = max((t["verdict"] for t in types), key=lambda x: SEV[x], default="HOLD")
     if final == "NA":
         final = "APPROVE"

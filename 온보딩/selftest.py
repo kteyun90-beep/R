@@ -3099,6 +3099,20 @@ _js189 = bv184.view_js()
 check("189 진행 표: 칸 너비를 정해 두고 가로로 넘치지 않게 한다", "table-layout:fixed" in _js189 and "overflow-x:hidden" in _js189 and "min-width:260px" not in _js189, "")
 check("189 진행 표: 좁으면 근거를 아랫줄로 내린다", "OBB_NARROW" in _js189 and 'class="sub"' in _js189 and "ResizeObserver" in _js189, "")
 
+# ---- 수정 193: 구성품·증정품마다 본다 ----
+_a193 = json.loads(_ans180())
+_a193["parts"] = ["디퓨저", "향초"]
+next(t for t in _a193["types"] if t["type"] == "DG")["by_part"] = [{"part": "디퓨저", "verdict": "APPROVE", "why": "확약서 있음"}, {"part": "향초", "verdict": "REJECT", "why": "서류 없음"}]
+_v193 = fr180.verify(_a193, _src180, _crit180)
+_d193 = next(t for t in _v193["types"] if t["type"] == "DG")
+check("193 구성품: 구성품 판정이 더 무거우면 그쪽을 따르고 어느 구성품인지 이유에 적는다", _d193["verdict"] in ("REJECT", "HOLD") and "향초" in _d193["reason"] and any("향초" in n for n in _v193["notes"]) and len(_d193["by_part"]) == 2, (_d193["verdict"], _d193["reason"], _v193["notes"]))
+next(t for t in _a193["types"] if t["type"] == "DG")["by_part"] = [{"part": "디퓨저", "verdict": "APPROVE", "why": "확약서 있음"}]
+_v193b = fr180.verify(_a193, _src180, _crit180)
+check("193 구성품: 구성품이 여럿인데 일부만 보았으면 알린다", any("구성품 2개 가운데 1개만" in n for n in _v193b["notes"]), _v193b["notes"])
+check("193 구성품: 구성품이 하나뿐이면 예전과 같다", not any("구성품" in n for n in _v180["notes"]) and _dg180.get("by_part") == [], _v180["notes"])
+check("193 구성품: 기준과 질문 글에 구성품마다 보라는 말이 있고, 단계표의 모든 유형이 구성품마다 답한다",
+      any("구성품을 하나씩 본다" in x for x in _crit180["common"]) and "by_part" in fr180.PROMPT and all(t.get("per_part") for k, t in fs187.table()["types"].items() if k != "ALL"), "")
+
 print()
 print(f"{'실패 ' + str(len(fails)) + '건: ' + ', '.join(fails) if fails else '전부 통과'}")
 sys.exit(1 if fails else 0)
