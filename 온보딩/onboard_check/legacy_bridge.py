@@ -2042,14 +2042,22 @@ def storage_temp_rule(text, is_food=True):
         return ""
     if COLD_PLACE_RE.search(t):
         return f"'{COLD_PLACE_RE.search(t).group(0)}' 보관"
-    uppers = []
+    uppers, ranges = [], []
     for m in _TEMP_RANGE.finditer(t):
         uppers.append((_deg(m.group(3), m.group(4)), m.group(0)))
+        ranges.append((_deg(m.group(1), m.group(2)), _deg(m.group(3), m.group(4)), m.group(0)))
+    for m in _TEMP_BOTH.finditer(t):  # '5℃ 이상 30℃ 이하'는 5~30℃ 범위
+        ranges.append((_deg(m.group(1), m.group(2)), _deg(m.group(4), m.group(5)), m.group(0)))
     for m in _TEMP_UPPER.finditer(t):
         uppers.append((_deg(m.group(1), m.group(2)), m.group(0)))
     for hi, raw in uppers:
         if hi <= FOOD_TEMP_UPPER:  # 식품·비식품 모두: 상한이 15℃ 이하면 냉장·냉동 보관 (비식품 'X℃ 이하' 기준도 같음)
             return f"보관 온도 '{raw.strip()}' (상한 {hi:g}℃ ≤ {FOOD_TEMP_UPPER:g}℃)"
+    # 양쪽이 다 적힌 범위는 0~30℃ 전체를 품어야 통과 (수정 192, 업무 확인: '실온(1~35℃)'은 0℃가 빠져 등록불가)
+    for lo, hi, raw in ranges:
+        lo, hi = min(lo, hi), max(lo, hi)
+        if not temp_in_room(lo, hi):
+            return f"보관 온도 '{raw.strip()}' (0~30℃ 전체를 품지 못함)"
     return ""
 
 
@@ -2143,8 +2151,10 @@ _NF_CLAUSE_RE = re.compile(r"[,\n;/()]|(?<!\d)\.(?!\d)|\s{2,}")
 
 
 def temp_in_room(lo, hi):
-    """보관 온도 범위가 등록가능인가: 0~30℃ 안이거나, 0~30℃를 포함하고 더 넓으면 True (가이드의 온도 표)."""
-    return (lo >= NF_ROOM[0] and hi <= NF_ROOM[1]) or (lo <= NF_ROOM[0] and hi >= NF_ROOM[1])
+    """보관 온도 범위가 등록가능인가: 적힌 범위가 0~30℃ 전체를 품어야 True (수정 190, 업무 확인).
+
+    -1~30℃, 0~30℃, -10~50℃는 품는다. 1~30℃(0℃가 빠짐), 5~25℃, -5~20℃(30℃가 빠짐)는 품지 못한다."""
+    return lo <= NF_ROOM[0] and hi >= NF_ROOM[1]
 
 
 def nonfood_storage_line(line, field=False):
@@ -2183,10 +2193,10 @@ def nonfood_storage_line(line, field=False):
             if hi <= FOOD_TEMP_UPPER:  # 0~30℃ 안이어도 상한이 15℃ 이하면 냉장 온도 (기존 기준 유지: '0~10℃', '2~8℃')
                 bad.append(f"'{raw}' (상한 {hi:g}℃ ≤ {FOOD_TEMP_UPPER:g}℃, 냉장 온도)")
                 continue
-            (good if temp_in_room(lo, hi) else bad).append(f"'{raw}'" + ("" if temp_in_room(lo, hi) else " (0~30℃를 벗어남)"))
+            (good if temp_in_room(lo, hi) else bad).append(f"'{raw}'" + ("" if temp_in_room(lo, hi) else " (0~30℃ 전체를 품지 못함)"))
         for lo, hi, raw in ups:
             # 업무 확인: '25℃ 이하 보관'은 0~30℃를 벗어나는 구간이 있어 등록불가. 0~30℃를 다 포함하면('30℃ 이하', '0℃ 이상') 등록가능
-            (good if temp_in_room(lo, hi) else bad).append(f"'{raw}'" + ("" if temp_in_room(lo, hi) else " (0~30℃를 벗어나는 구간이 있음)"))
+            (good if temp_in_room(lo, hi) else bad).append(f"'{raw}'" + ("" if temp_in_room(lo, hi) else " (0~30℃ 전체를 품지 못함)"))
         good += [f"'{w}'" for w in dict.fromkeys(NF_GOOD_RE.findall(c))]
     if bad and good:
         return "CONDITIONAL", f"등록불가 보관방법({', '.join(bad)})과 등록가능 보관방법({', '.join(good)})이 함께 있음"

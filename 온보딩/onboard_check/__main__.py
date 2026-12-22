@@ -413,6 +413,15 @@ def _guide_sources(paths):
     return out
 
 
+def _share(a):
+    from . import applied, share
+    try:
+        sig = applied.code_state()["sig"]
+    except Exception:
+        sig = ""
+    print("\n".join(share.summary(a.xlsx, a.before or None, sig)))
+
+
 def _forest_build(a):
     from . import legacy_bridge as lb
     from . import warehouse as wh
@@ -564,6 +573,11 @@ def main(argv=None):
     g.add_argument("--vision-classic", action="store_true",
                    help="이미지 분석 보강(온도 0·JSON 답, 다시 시도, 긴 이미지 잘라 읽기, 비슷한 이미지 비교)을 끄고 기존 엔진 그대로")
     g.set_defaults(fn=_legacy)
+
+    g = sub.add_parser("share", help="결과 엑셀을 상품명·업체명 없이 숫자와 유형만 한 화면으로 요약한다 (화면을 찍어 공유할 때)")
+    g.add_argument("xlsx", help="신규 방식을 같이 돌린 결과 엑셀")
+    g.add_argument("--before", default="", help="지난 결과 엑셀. 주면 불일치→일치, 일치→불일치 건수도 낸다")
+    g.set_defaults(fn=_share)
 
     g = sub.add_parser("manifest", help="지금 코드의 지문을 code_manifest.json에 남긴다 (올리기 전에)")
     g.set_defaults(fn=lambda a: print("코드 지문 " + __import__("onboard_check.applied", fromlist=["x"]).write_manifest()["sig"] + " → code_manifest.json"))

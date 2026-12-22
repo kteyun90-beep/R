@@ -575,9 +575,9 @@ check("25 입점취소·판매종료 문구", lb.CANCEL_RE.search("[입점취소
 check("25 위험물 표시: '해당없음·아님·비위험물'이 붙으면 표시로 보지 않음", lb.HAZARD_RE.search("제4류 제2석유류")
       and not lb.HAZARD_RE.search("위험물안전관리법: 제4류 해당없음") and not lb.HAZARD_RE.search("비위험물 (제4류 아님)"))
 _tr = lb.storage_temp_rule
-check("25 보관 온도: 상한 15℃ 이하·찬 곳은 냉장 보관, 실온 범위·사용법·개봉 후는 아님",
+check("25 보관 온도: 상한 15℃ 이하·찬 곳은 냉장 보관, 0~30℃를 다 품지 못하는 범위는 등록불가, 사용법·개봉 후는 아님",
       _tr("2~10℃ 냉장 보관") and _tr("10℃ 이하에서 보관") and _tr("서늘하고 찬 곳에 보관") and _tr("영하 18도 이하 보관")
-      and not _tr("1~30℃ 실온 보관") and not _tr("25℃ 이하 보관") and not _tr("물 온도 10℃ 이하로 세탁") and not _tr("개봉 후 5℃ 이하 보관"))
+      and _tr("1~30℃ 실온 보관") and _tr("직사광선을 피하여 실온(1~35℃)에 보관") and not _tr("-1~30℃ 보관") and not _tr("0~30℃ 실온 보관") and not _tr("-10~50℃ 보관") and not _tr("25℃ 이하 보관") and not _tr("물 온도 10℃ 이하로 세탁") and not _tr("개봉 후 5℃ 이하 보관"))
 _tp = pi.build({"name": "수제 쿠키", "notices": {"보관방법": "10℃ 이하에서 보관하세요"}, "image_texts": ["수제 쿠키 선물세트 정성으로 구운 쿠키입니다 맛있게 드세요 촉촉하고 고소한 맛"],
                 "images_total": 1, "images_read": 1, "understand": {"product_type": "쿠키", "is_food": True}})
 check("25 보관 온도 숫자로 냉장냉동 대상·보관방법 판단", _tp["facts"].get("gate_CF") is True and _tp["facts"].get("storage_class") == "DROP",
@@ -1451,8 +1451,9 @@ check("94 엑셀·글자에 걸린 문구", "걸린 문구 " in _x94["text"] and
 # 95. 비식품 보관방법은 가이드 기준(0~30℃ 범위, 냉장·냉동·냉소·냉암, 권장·개봉 후·사용방법, 함께 적힌 경우, 저온보관)으로 본다
 _c95 = {"-5℃ ~ 20℃ 보관": "DROP", "20℃ ~ 40℃ 보관": "DROP", "냉소에 보관": "DROP", "냉암소에 보관": "DROP", "냉장 보관": "DROP",
         "2~8℃에서 보관": "DROP", "25℃ 이하 보관": "DROP", "35℃ 이상 보관": "DROP",
-        "5℃ ~ 30℃ 보관": "APPROVE", "-10℃ ~ 50℃ 보관": "APPROVE", "실온 보관": "APPROVE", "30℃ 이하 보관": "APPROVE",
-        "5℃ 이상 30℃ 이하 보관": "APPROVE", "개봉 후 냉장보관": "APPROVE", "냉장보관 권장": "APPROVE",
+        "5℃ ~ 30℃ 보관": "DROP", "1~30℃ 보관": "DROP", "-1~30℃ 보관": "APPROVE", "0~30℃ 보관": "APPROVE",
+        "-10℃ ~ 50℃ 보관": "APPROVE", "실온 보관": "APPROVE", "30℃ 이하 보관": "APPROVE",
+        "5℃ 이상 30℃ 이하 보관": "DROP", "1~30℃ 실온 보관": "CONDITIONAL", "개봉 후 냉장보관": "APPROVE", "냉장보관 권장": "APPROVE",
         "냉동실에 최소 2시간 이상 보관 후 팩에 넣어 사용하세요": "APPROVE",
         "보관 환경 -10~70℃, 10~80% RH(No Condensation), 50~106kPa": "APPROVE",
         "냉장보관 또는 실온보관": "CONDITIONAL", "냉암소 또는 서늘한 곳에 보관": "CONDITIONAL",
@@ -1462,7 +1463,7 @@ check("95 비식품 보관 문장 분류", _g95 == _c95, {t: v for t, v in _g95.
 check("95 보관 문장이 아니면 안 본다", all(lb.nonfood_storage_line(t) is None for t in (
     "동작 환경 10~40℃", "고온(30℃ 이상)·저온(0℃ 이하)을 피하여 보관", "냉장 보관하지 마세요", "편안하게 쓰는 생활용품"))
       and lb.nonfood_storage_line("2~8℃", True)[0] == "DROP" and lb.nonfood_storage_line("냉동실에 넣으면 더 재미있게 놀 수 있어요", True)[0] == "APPROVE")
-check("95 온도 표", lb.temp_in_room(5, 30) and lb.temp_in_room(-10, 50) and lb.temp_in_room(0, 30)
+check("95 온도 표", not lb.temp_in_room(5, 30) and not lb.temp_in_room(1, 30) and lb.temp_in_room(-1, 30) and lb.temp_in_room(-10, 50) and lb.temp_in_room(0, 30)
       and not lb.temp_in_room(-5, 20) and not lb.temp_in_room(20, 40))
 _n95 = lb.nonfood_storage(["실온 보관", "냉암소에 보관"])
 check("95 여러 문장은 무거운 쪽", _n95[0] == "DROP" and _n95[1] == "냉암소에 보관" and lb.nonfood_storage(["사이즈 안내"]) is None, _n95)
@@ -3064,6 +3065,39 @@ check("187 단계표: 판정에 요청할 것이 같이 나온다", fs187.walk("
 check("187 단계표: 한 세트가 부족하면 다른 세트로 넘어가 본다",
       fs187.path_text(fs187.walk("DG", {"D1": "no", "D2": "no", "D3": "yes", "D4": "yes", "D5": "no", "D6": "MSDS", "D9": "yes", "D10": "no", "D14": "확약서", "D13": "no", "D13b": "yes"})["path"]).endswith("D14 확약서 → D13 아니오 → D13b 예"))
 check("187 단계표: 여러 판정 중 무거운 것이 최종", fs187.heaviest(["APPROVE", "REJECT", "NA"]) == "REJECT" and fs187.heaviest(["REJECT", "DROP"]) == "DROP" and fs187.heaviest([]) == "NA")
+
+# ---- 수정 188: 공유용 요약 (결과 엑셀 → 이름 없는 숫자 요약) ----
+from onboard_check import share as sh188  # noqa: E402
+try:
+    import openpyxl as _ox188  # noqa: F401
+except ImportError:
+    _ox188 = None
+if _ox188:
+    def _mk188(spec, path):
+        res, pr, wk = {}, {}, {}
+        for i, (name, legacy, new, tname, reason, conf, worker) in enumerate(spec):
+            pid = str(96500000100 + i * 37)
+            res[pid] = {"id": pid, "final": legacy, "checks": []}
+            types = [{"type": "X", "name": tname, "target": "yes", "verdict": new, "reason": reason, "quotes": [], "checks": [], "ask": "", "human": ""}] if tname else []
+            pr[pid] = {"id": pid, "text": {"name": name}, "legacy": {"forest": {"final": new, "types": types, "notes": [], "refs": [], "confidence": conf, "route": "사람 확인", "need_human": True, "cost": {}}}}
+            wk[pid] = worker
+        rp180.write_results(path, res, pr, wk)
+    _sp188 = [("가나상사 디퓨저", "REJECT", "REJECT", "위험물", "확약서가 나뉘어 있고 작성일자가 미래", .38, "APPROVE"), ("다라 찜질기", "APPROVE", "APPROVE", "오인광고", "소명 문구 있음", .44, "APPROVE"),
+              ("마바 수건", "HOLD", "APPROVE", "", "", .85, "APPROVE"), ("사아 마스크팩", "APPROVE", "DROP", "냉장냉동", "라벨에 건냉암소만 있음", .40, {"verdict": "APPROVE", "reason": "사아 업체 문의함"})]
+    with tempfile.TemporaryDirectory() as _d188:
+        _mk188(_sp188, os.path.join(_d188, "now.xlsx"))
+        _mk188([_sp188[0], ("다라 찜질기", "APPROVE", "REJECT", "오인광고", "효능 문구", .38, "APPROVE"), _sp188[2], ("사아 마스크팩", "APPROVE", "APPROVE", "냉장냉동", "0~30도", .45, "APPROVE")], os.path.join(_d188, "old.xlsx"))
+        _t188 = "\n".join(sh188.summary(os.path.join(_d188, "now.xlsx"), os.path.join(_d188, "old.xlsx"), "abc123"))
+    check("188 공유용 요약: 일치율·불일치 방향·확신·지문이 나온다", all(x in _t188 for x in ("코드 지문 abc123", "2/4 (50%)", "사람-신규 불일치 2건", "0.8 이상 1건")) and
+          any("냉장냉동" in ln and "등록불가" in ln and "승인" in ln and ln.rstrip().endswith("1") for ln in _t188.split("\n")), _t188)
+    check("188 공유용 요약: 상품명·업체명·작업자 사유 같은 글자 칸은 나오지 않는다", not any(x in _t188 for x in ("가나상사", "디퓨저", "찜질기", "마스크팩", "문의함", "작성일자가 미래")) and "…0100" in _t188, _t188)
+    check("188 공유용 요약: 정해 둔 낱말만 센다", "확약서 1" in _t188 and "건냉암소 1" in _t188 and "작성일 1" in _t188, _t188)
+    check("188 공유용 요약: 지난 결과와 견줘 고쳐진 것과 새로 틀어진 것을 센다", "불일치 → 일치 1건: …0137 오인광고" in _t188 and "일치 → 불일치 1건: …0211 냉장냉동 (등록불가/승인)" in _t188, _t188)
+
+# ---- 수정 189: 일괄 진행 표에 가로 스크롤이 생기지 않게 ----
+_js189 = bv184.view_js()
+check("189 진행 표: 칸 너비를 정해 두고 가로로 넘치지 않게 한다", "table-layout:fixed" in _js189 and "overflow-x:hidden" in _js189 and "min-width:260px" not in _js189, "")
+check("189 진행 표: 좁으면 근거를 아랫줄로 내린다", "OBB_NARROW" in _js189 and 'class="sub"' in _js189 and "ResizeObserver" in _js189, "")
 
 print()
 print(f"{'실패 ' + str(len(fails)) + '건: ' + ', '.join(fails) if fails else '전부 통과'}")
