@@ -3461,6 +3461,17 @@ check("214 기준: 확약서의 동일·상이 양식이 틀리면 반려, 파�
       any("맞지 않는 양식이거나" in x for x in _crit180["types"]["DG"]["verdict"]) and any("한 파일로 냈든 여러 파일로 따로 냈든" in x and "양식의 종류가 틀린 것" in x for x in _crit180["common"])
       and any("라벨이나 상세페이지에서 읽히는 제조·수입사명과 견주고" in x for x in _crit180["common"]) and "서식·양식 차이" not in json.dumps(_crit180, ensure_ascii=False), "")
 
+# ---- 215. 소명 문구의 자리, 확인 못 한 것은 보류가 아니라 반려, 상품 조회 값에 이름 ----
+_s215 = fr180.sources_of(dict(_P180, image_view=dict(_P180["image_view"], info=[["제조사", "다라화학"], ["상품 번호 (서류 대조에 쓴 것)", "9001000, 7700123"]],
+                                                    lookup=[["옵션 번호", "7700123"], ["업체 번호", "A00123456"], ["옵션명", "200ml 1개"], ["판매자명", "마바상사"]])))
+_i215 = next(s["text"] for s in _s215 if s["src"] == "상품 정보")
+check("215 상품 조회 값: 번호마다 이름을 붙여 신규 방식 자료에 넣는다 (옵션 번호, 업체 번호, 옵션명, 판매자명)",
+      "옵션 번호: 7700123" in _i215 and "업체 번호: A00123456" in _i215 and "옵션명: 200ml 1개" in _i215 and "판매자명: 마바상사" in _i215, _i215)
+check("215 기준: 소명 문구는 상세페이지나 구비서류에만, 확인하지 못한 것은 보류가 아니라 반려",
+      "상품명, 검색 태그, 고시정보, 옵션명에만 있는 것은 소명이 아니다" in json.load(open(os.path.join(HERE, "rules", "forest_steps.json"), encoding="utf-8"))["types"]["ML"]["steps"]["L4"]["note"]
+      and any("HOLD가 아니라 REJECT(보관방법 확인 서류 요청)" in x for x in _crit180["types"]["CF"]["verdict"])
+      and any("필요한 서류나 표시가 없어서 확인하지 못하는 것은 HOLD가 아니라 REJECT" in x for x in _crit180["common"]), "")
+
 print()
 print(f"{'실패 ' + str(len(fails)) + '건: ' + ', '.join(fails) if fails else '전부 통과'}")
 sys.exit(1 if fails else 0)

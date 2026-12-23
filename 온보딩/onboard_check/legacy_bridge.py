@@ -4580,6 +4580,12 @@ class Legacy:
         ours = [viid, s3_data.get("vendor_id"), row.get("product_id"), row.get("seller_product_id"), s3_data.get("product_id")]
         # 확약서 대조용 상품 정보. 등록상품 ID·판매자 상품명·제조사·판매자명은 상품 조회 응답에서 넘어올 때만 쓴다 (없으면 대조하지 않음)
         ours.append(s3_data.get("vendor_inventory_id"))
+        # 상품 조회에서 온 값에 이름을 붙여 둔다 (수정 215). 신규 방식이 어느 번호가 무엇인지 알고 서류와 견주게. 화면에는 쓰지 않는다
+        lookup = [[k, str(v)] for k, v in (("옵션 번호", viid), ("업체 번호", s3_data.get("vendor_id")),
+                                          ("상품 번호", s3_data.get("product_id") or row.get("product_id")),
+                                          ("판매자 상품 번호", row.get("seller_product_id")), ("등록상품 번호", s3_data.get("vendor_inventory_id")),
+                                          ("옵션명", s3_data.get("option_name")), ("판매자가 등록한 상품명", s3_data.get("seller_product_name")),
+                                          ("제조사", s3_data.get("manufacturer")), ("판매자명", s3_data.get("vendor_name"))) if str(v or "").strip()]
         doc_info = {"names": [str(x) for x in (s3_data.get("seller_product_name"), s3_data.get("product_name")) if x],
                     "maker": str(s3_data.get("manufacturer") or ""), "seller": str(s3_data.get("vendor_name") or "")}
         # 상세페이지(상세 이미지 글자·상세 글)나 셀러 제출 서류에 '의약외품' 표시가 있어야 위험물에서 뺀다.
@@ -4653,7 +4659,7 @@ class Legacy:
         return {"name": name, "notices": notices, "tags": tags, "s3": s3_data, "ctx": ctx, "d2_scope": legacy_scope,
                 "categories": categories, "cats": cat_names, "vision": parsed, "vision_text": vision_text,
                 "docs": good, "n_sdp": len(_sdp_paths(s3_data)), "sdp_text": sdp_text, "attached": attached,
-                "details": details, "detail_missing": detail_missing, "ours": [x for x in ours if x], "doc_info": doc_info, "doc_text": doc_text,
+                "details": details, "detail_missing": detail_missing, "ours": [x for x in ours if x], "lookup": lookup, "doc_info": doc_info, "doc_text": doc_text,
                 "vision_pairs": vision_pairs, "img_why": img_why, "doc_src": doc_src, "hpg_suspect": suspect, "gas_mark": gas_mark, "gas_mark_two": gas_mark_two, "attrs_text": attrs_text,
                 "ptype": f"{understanding.get('product_type', '')} {understanding.get('summary', '')}", "rg_cat": rg_cat,
                 "product_type": str(understanding.get("product_type") or ""),
@@ -5851,7 +5857,7 @@ def image_view_rows(env, base=""):
             ["제조사", di.get("maker")], ["판매자명", di.get("seller")],
             ["상품 번호 (서류 대조에 쓴 것)", ", ".join(dict.fromkeys(str(x) for x in env.get("ours") or []))]]
     return {"total": len(_image_paths(s3)) if s3 else len(rows), "rows": rows, "texts": texts,
-            "info": [[k, str(v)] for k, v in info if str(v or "").strip()]}
+            "info": [[k, str(v)] for k, v in info if str(v or "").strip()], "lookup": env.get("lookup") or []}
 
 
 _SEEN_SPRAY = {"aerosol_valve": "에어로졸 밸브", "finger_pump": "손가락 펌프", "trigger": "방아쇠식 분무기", "dropper": "스포이드"}
