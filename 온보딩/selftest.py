@@ -3505,7 +3505,7 @@ _l217 = [{"kind": "label", "ext_maker": "다라소방", "ext_type": "분말(ABC)
 _e217 = lambda rows, name="가나 차량용 소화기", lab=_l217: lb.Legacy.ext_lines(_K217(rows), name, "", lab)
 check("217 소화기: 라벨 네 항목과 형식승인 조회 결과(일치·불일치·조회 못 함)를 줄로 만든다. 소화기가 아니면 만들지 않는다",
       "일치" in _e217([{"업체명": "다라소방", "형식": "분말(ABC)"}])[1] and "불일치" in _e217([{"업체명": "하늘방재", "형식": "분말(ABC)"}])[1]
-      and "조회하지 못함" in _e217(None)[1] and "확인되지 않은 항목: 형식승인번호" in _e217(None, lab=[{"kind": "label", "ext_maker": "다라소방", "ext_type": "분말(ABC)", "ext_agent_weight": "0.5kg"}])[0]
+      and "조회 결과 없음" in _e217(None)[1] and "확인되지 않은 항목: 형식승인번호" in _e217(None, lab=[{"kind": "label", "ext_maker": "다라소방", "ext_type": "분말(ABC)", "ext_agent_weight": "0.5kg"}])[0]
       and _e217(None, name="가나 디퓨저") == [], _e217([{"업체명": "다라소방", "형식": "분말(ABC)"}]))
 
 # ---- 218. 알코올류·수용성 인화성 액체 50% 초과를 코드가 셈한다 ----
@@ -3516,6 +3516,68 @@ check("218 알코올 함량: MSDS 3번의 알코올류 함량을 더해 50%를 �
       and any("50% 이하" in x for x in _a218([{"cas": "64-17-5", "percent": "8%"}]))
       and any("견주지 못함" in x for x in _a218([{"cas": "64-17-5", "percent": ""}]))
       and not any("알코올류" in x for x in _a218([{"cas": "91-20-3", "percent": "30%"}])), _a218([{"cas": "64-17-5", "percent": "60~70%"}]))
+
+# ---- 219. 조회 실패와 미등록을 가름, 지금까지의 질문으로 전체 흐름 (김서림 방지 스프레이) ----
+class _F219:
+    allow_api = True
+
+    def __init__(self, rows=None, fail=""):
+        self.rows, self.fail = rows, fail
+
+    def kfi_rows(self, no):
+        if self.fail:
+            self.__dict__.setdefault("_kfi_fail", {})[no] = self.fail
+        return self.rows
+
+
+_k219 = lambda **k: lb.Legacy.kfi_state(_F219(**k), "수소19-9")
+check("219 형식승인 조회: 사이트에 닿지 못한 것(조회 실패)과 조회했는데 없는 것(결과 없음)을 가른다",
+      _k219(rows=[{"업체명": "다라소방"}])[0] == "found" and _k219()[0] == "none" and _k219(fail="URLError") == ("error", "URLError")
+      and fs209.walk("HPG", {"H1": "yes", "H2": "yes", "H3": "yes", "H4": "unknown"})["verdict"] == "HOLD", "")
+
+
+def _all219(dg_steps, dg_verdict):
+    na = dict(_NA209, CF=[("C0", "no"), ("N1", "no")])
+    na.pop("DG")
+    fv = dict(_FV209, CF="APPROVE")
+    types = [{"type": k, "target": "yes" if k in fv else "no", "verdict": fv.get(k, "NA"), "reason": "해당 없음",
+              "steps": [{"step": s_, "part": "", "answer": a_, "src": "", "text": ""} for s_, a_ in v]} for k, v in na.items()]
+    types.append({"type": "DG", "target": "yes", "verdict": dg_verdict, "reason": "서류를 봄", "quotes": [{"src": "구비서류 2번", "text": "Flash point 93"}],
+                  "steps": [{"step": s_, "part": "", "answer": a_, "src": "구비서류 2번", "text": "Flash point 93" if s_ == "D9e" else ""} for s_, a_ in dg_steps]})
+    return json.dumps({"product": "김서림 방지 분무 세정제", "parts": [], "doc_sets": [], "types": types}, ensure_ascii=False)
+
+
+_P219 = {"id": "9219", "text": {"name": "가나 김서림 방지 스프레이"}, "legacy": {},
+         "image_view": {"rows": [{"label": "상세 이미지 1번째", "text": "가나 김서림 방지 스프레이\n안경, 헬멧에 뿌려 쓰는 세정제", "read": True}], "texts": [],
+                        "lookup": [["옵션 번호", "7700123"], ["판매자명", "마바상사"]],
+                        "match": ["동일제품확약서 (서류 1번)와 상품 정보 대조: 상품 번호 일치, 판매자명 일치 100%"]},
+         "doc_view": [{"no": 1, "name": "a.pdf", "label": "기타", "kind": "동일제품확약서", "read": True, "note": "", "fields": [["직인", "도장 있음"], ["서류에 적힌 상품 번호", "7700123"]]},
+                      {"no": 2, "name": "b.pdf", "label": "기타", "kind": "MSDS", "read": True, "note": "", "fields": [["MSDS 9번 인화점", "Flash point 93 C"], ["요약", "영문 SDS"]]},
+                      {"no": 3, "name": "c.pdf", "label": "기타", "kind": lb.doc_view_rows([{"path": "c.pdf", "parse": {"doc_type": "성적서", "summary": "안전확인대상생활화학제품 확인결과서"}}], [], {})[0]["kind"],
+                       "read": True, "note": "", "fields": [["요약", "유해물질 불검출, 용기·포장 기준 적합"]]}]}
+_DG219 = [("D1", "no"), ("D2", "no"), ("D3", "yes"), ("D4", "yes"), ("D5", "no"), ("D6", "MSDS"), ("D9", "no"), ("D9e", "yes")]
+_seen219 = []
+
+
+def _go219(verdict):
+    cfg = _copy209.deepcopy(_cfg180)
+    cfg["steps"] = {"mode": "record", "cut": 0.5, "max_ask": 14}
+
+    def judge(p):
+        _seen219.append(p)
+        return _all219(_DG219, verdict), 100, 100, False, True
+    return fr180.run(_P219, cfg, _crit180, judge, None, None, None, None, {}, today="2026-12-23")
+
+
+_r219 = _go219("DROP")
+check("219 전체 흐름: 생활화학제품 확인결과서는 그 이름으로, 상품 조회 값과 코드 대조 결과가 판정 AI에게 가는 글에 들어간다",
+      "생활화학제품 확인결과서" in _seen219[0] and "옵션 번호: 7700123" in _seen219[0] and "상품 정보 대조: 상품 번호 일치" in _seen219[0]
+      and "같은 것: 7700123" in _seen219[0], "")
+check("219 전체 흐름: 영문 MSDS에 인화점 93℃ → 단계표로 걸으면 등록불가",
+      _r219["steps"]["types"]["DG"]["verdict"] == "DROP" and _r219["steps"]["final"] == "DROP" and not _r219.get("error"), _r219.get("steps"))
+_r219b = _go219("APPROVE")
+check("219 전체 흐름: AI가 승인이라고 해도 단계로 걸은 판정이 등록불가면 어긋난 것으로 의심 단계에 남긴다",
+      _r219b["steps"]["types"]["DG"]["verdict"] == "DROP" and bool(_r219b["steps"].get("doubts")), {k: v for k, v in _r219b["steps"].items() if k != "types"})
 
 print()
 print(f"{'실패 ' + str(len(fails)) + '건: ' + ', '.join(fails) if fails else '전부 통과'}")

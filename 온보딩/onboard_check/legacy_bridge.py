@@ -3586,10 +3586,23 @@ class Legacy:
             rows = importlib.import_module("engine.analyze.kfi_checker").query_kfi(approval_no)
         except Exception as e:
             MON.record(f"형식승인 조회: {type(e).__name__}")
+            self.__dict__.setdefault("_kfi_fail", {})[approval_no] = type(e).__name__   # 조회 자체가 실패한 번호 (결과 없음과 구분, 수정 219)
             return None
         rows = [rows] if isinstance(rows, dict) else rows
         seen[approval_no] = [r for r in rows or [] if isinstance(r, dict)] or None
         return seen[approval_no]
+
+    def kfi_state(self, approval_no):
+        """형식승인 조회 → ("found", 줄들) | ("none", 까닭) | ("error", 까닭). 사이트에 닿지 못한 것(error)과 조회했는데 없는 것(none)을 가른다."""
+        if not approval_no:
+            return "none", "번호 없음"
+        if not self.allow_api:
+            return "error", "조회 꺼짐"
+        rows = self.kfi_rows(approval_no)
+        if rows:
+            return "found", rows
+        why = (self.__dict__.get("_kfi_fail") or {}).get(approval_no)
+        return ("error", why) if why else ("none", "조회 결과 없음")
 
     def ext_lines(self, name, text, details):
         """소화기 라벨 네 항목과 형식승인 조회 대조 줄 (가이드 46~47쪽). 소화기가 아니면 []. 기존 판정의 고압가스 갈래와 같은 대조다 (수정 217)."""
@@ -3600,9 +3613,11 @@ class Legacy:
             miss = [k for k, x in lab.items() if not x]
             out = ["소화기 라벨 항목: " + ", ".join(f"{k} '{str(v)[:30]}'" for k, v in lab.items() if v) + (" / 확인되지 않은 항목: " + ", ".join(miss) if miss else "")]
             if lab["형식승인번호"]:
-                rows = self.kfi_rows(lab["형식승인번호"])
-                if not rows:
-                    out.append(f"형식승인 조회({lab['형식승인번호']}): 조회하지 못함 또는 조회 결과 없음")
+                st, rows = self.kfi_state(lab["형식승인번호"]) if hasattr(self, "kfi_state") else (("found", self.kfi_rows(lab["형식승인번호"])) if self.kfi_rows(lab["형식승인번호"]) else ("none", ""))
+                if st == "error":
+                    out.append(f"형식승인 조회({lab['형식승인번호']}): 조회 실패 (조회 사이트에 닿지 못함: {rows}) → 등록 여부를 알 수 없음")
+                elif st == "none":
+                    out.append(f"형식승인 조회({lab['형식승인번호']}): 조회 결과 없음 (사이트는 응답했으나 이 번호가 없음)")
                 else:
                     ok = any(same_name(lab["업체명"], r.get("업체명")) and (same_name(lab["소화기 유형"], r.get("형식")) or same_name(lab["소화기 유형"], r.get("종별"))) for r in rows)
                     out.append(f"형식승인 조회({lab['형식승인번호']}): 업체명·형식 " + ("일치" if ok else

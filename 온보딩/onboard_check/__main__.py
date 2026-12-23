@@ -312,6 +312,66 @@ def _aicheck(a):
     print(f"답: {str(text).strip()[:40]} ({time.time() - t:.1f}초) → 사용 가능")
 
 
+def _lookups(a):
+    """코드가 하는 바깥 조회가 이 컴퓨터에서 실제로 되는지 확인한다 (AI를 부르지 않는다). 값은 찍지 않고 되는지만 알린다."""
+    from . import chem_lookup as cl
+    from . import legacy_bridge as lb
+    n = len(cl.load())
+    hit = cl.lookup("91-20-3")
+    print(f"1. 화학물질 목록: {n}개" + (" → 사용 가능 (나프탈렌 기준 " + ", ".join(f"{k} {p:g}% {op}" for k, p, op in hit["limits"]) + ")" if n and hit else " → 읽지 못함 (rules/chem_substances.json)"))
+    leg = lb.Legacy(a.engine_root, a.cache, allow_api=True)
+    st, got = leg.kfi_state("0-0")
+    print("2. 형식승인 조회 사이트: " + {"none": "응답함 (없는 번호로 물어 '결과 없음'을 받음)", "found": "응답함",
+                                       "error": f"닿지 못함 ({got}) → 소화기 상품은 '조회 실패'로 보류됩니다. 회사망·방화벽·조회 모듈을 확인하세요"}[st])
+    for no in a.approval or []:
+        st, got = leg.kfi_state(no)
+        if st == "found":
+            keys = sorted({k for r in got for k in r})
+            print(f"   번호 {no}: 조회됨 {len(got)}건 (돌아온 칸: {', '.join(keys)})" + ("" if {"업체명"} <= set(keys) and ({"형식", "종별"} & set(keys)) else " → 업체명·형식 칸이 없어 라벨과 견줄 수 없음"))
+        else:
+            print(f"   번호 {no}: " + ("조회 결과 없음 (번호 모양이 사이트와 다를 수 있음: 띄어쓰기·줄표를 바꿔 다시 넣어 보세요)" if st == "none" else f"조회 실패 ({got})"))
+    if not a.approval:
+        print("   실제 소화기 라벨의 형식승인번호로도 확인하려면: --approval 번호")
+
+
+def _forest_test(a):
+    """시험 문제(tests/forest_cases.json: 지금까지 정한 기준의 사례)를 실제 판정 AI에 물어 기준대로 답하는지 본다.
+    상품 자료 대신 사례 설명 글을 넣는다. 확신 재기·다시 보기·찾기는 부르지 않는다 (판정 호출만)."""
+    import time
+
+    from . import forest as fr
+    from . import legacy_bridge as lb
+    here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    with open(os.path.join(here, "tests", "forest_cases.json"), encoding="utf-8") as f:
+        cases = json.load(f)["cases"]
+    cases = [c for c in cases if not a.type or c["type"] in a.type][: a.limit or None]
+    leg = lb.Legacy(a.engine_root, a.cache, allow_api=True)
+    if not leg.forest_cfg:
+        sys.exit("신규 방식이 꺼져 있습니다 (rules/forest.json 의 on)")
+    print(f"시험 문제 {len(cases)}개를 판정 AI에 묻습니다 (문제마다 한 번 호출, 같은 문제는 저장된 답을 씁니다)")
+    rows, by = [], {}
+    for c in cases:
+        prod = {"id": f"case-{c['id']}", "text": {"name": c["materials"].split("/")[0].replace("상품명:", "").strip()[:60]}, "legacy": {},
+                "image_view": {"rows": [], "texts": [{"label": "상세 글", "text": c["materials"]}]}, "doc_view": []}
+        res = fr.run(prod, leg.forest_cfg, leg.forest_crit, lambda p: leg.forest_gen("judge", p), None, None, None, leg.book, lb.load_dgtg(), today=time.strftime("%Y-%m-%d"))
+        t = next((x for x in res.get("types") or [] if x.get("type") == c["type"]), {})
+        walked = ((res.get("steps") or {}).get("types") or {}).get(c["type"], {}).get("verdict")
+        ok, ok2 = t.get("verdict") == c["verdict"], walked == c["verdict"]
+        s = by.setdefault(c["type"], [0, 0, 0])
+        s[0] += 1
+        s[1] += ok
+        s[2] += ok2
+        rows.append((c, t.get("verdict"), walked, res.get("error")))
+        if not (ok and ok2):
+            print(f"  어긋남 {c['id']:>3} [{c['type']}] {c['what'][:44]} → 기대 {c['verdict']}, AI 판정 {t.get('verdict')}, 단계표로 걸은 판정 {walked}" + (f" ({res['error']})" if res.get("error") else ""))
+    print("유형별 (문제 수 / AI 판정이 기대와 같음 / 단계표로 걸은 판정이 기대와 같음):")
+    for k, (n, x, y) in sorted(by.items()):
+        print(f"  {k:<4} {n:>3} / {x:>3} / {y:>3}")
+    n = len(rows)
+    print(f"모두 {n}개: AI 판정 일치 {sum(1 for c, v, w, e in rows if v == c['verdict'])}, 단계표 일치 {sum(1 for c, v, w, e in rows if w == c['verdict'])}")
+    print("이번에 새로 부른 AI 비용: " + leg.book.fmt(leg.book.total()))
+
+
 def _legacy(a):
     from collections import Counter
 
@@ -594,6 +654,19 @@ def main(argv=None):
     g.add_argument("--workers", default="local/workers.csv")
     g.add_argument("--cache", default="local")
     g.set_defaults(fn=_forest_learn)
+
+    g = sub.add_parser("lookups", help="코드가 하는 바깥 조회(화학물질 목록, 소화기 형식승인 사이트)가 이 컴퓨터에서 되는지 확인한다 (AI를 부르지 않음)")
+    g.add_argument("engine_root", help="engine/ 폴더가 들어 있는 상위 폴더")
+    g.add_argument("--approval", action="append", help="실제 소화기 라벨의 형식승인번호 (여러 번 줄 수 있음)")
+    g.add_argument("--cache", default="local")
+    g.set_defaults(fn=_lookups)
+
+    g = sub.add_parser("forest-test", help="시험 문제(지금까지 정한 기준의 사례)를 실제 판정 AI에 물어 기준대로 답하는지 본다 (문제마다 AI 한 번)")
+    g.add_argument("engine_root", help="engine/ 폴더가 들어 있는 상위 폴더")
+    g.add_argument("--limit", type=int, default=0, help="앞에서부터 몇 문제만")
+    g.add_argument("--type", action="append", help="이 검수유형만 (DG, CF, ML, MD, HPG, SC, TG, ALL)")
+    g.add_argument("--cache", default="local")
+    g.set_defaults(fn=_forest_test)
 
     g = sub.add_parser("aicheck", help="rules/ai_model.json의 AI 모델이 실제로 답하는지 확인한다 (글자 질문 1번)")
     g.add_argument("engine_root", help="engine/ 폴더가 들어 있는 상위 폴더")

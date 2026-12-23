@@ -101,7 +101,7 @@ def sources_of(product):
                     "why": str(r.get("why") or "")})
     if not iv and str((p.get("text") or {}).get("vision") or "").strip():
         out.append({"src": "상세 이미지 글자", "text": str(p["text"]["vision"]), "kind": "image", "read": True})
-    ours = set(re.findall(r"\d{6,}", " ".join(x for x in info if x.startswith("상품 번호"))))
+    ours = set(re.findall(r"\d{6,}", " ".join(x for x in info if "번호" in x.split(":", 1)[0])))
     for d in p.get("doc_view") or []:
         # 파일 하나만 보고 붙인 '일부 쪽만 있음'·'미완성' 꼬리표는 넣지 않는다. 다 들어왔는지는 합친 한 통에서 본다 (수정 194)
         lines = [f"{k}: {_FILE_FLAG_RE.sub('', str(v)).strip()}" for k, v in d.get("fields") or [] if k != "페이지"]
