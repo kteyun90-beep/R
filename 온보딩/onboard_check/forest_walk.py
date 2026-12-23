@@ -303,7 +303,7 @@ def docs_for(doubts, walked, tb, sources, limit=2):
     for d in doubts:
         st = tb["types"][d["type"]]["steps"].get(d["step"]) or {}
         spot = str(st.get("where") or "") + " " + str(st.get("q") or "")
-        words = [w for w in _DOC_WORDS if w in spot]
+        words = [] if st.get("files") is False else [w for w in _DOC_WORDS if w in spot]   # files: false = 읽은 글로 충분한 단계 (파일을 붙이지 않음)
         if not words:
             continue
         hit = [s for s in docs if any(w in s.get("head", "") for w in words if w != "서류")]
