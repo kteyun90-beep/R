@@ -3309,6 +3309,92 @@ check("201 장부: 종류마다 한 줄씩 그 모델 단가로 적고, 늘어�
 check("201 장부: 길목에서 센 것이 없으면 예전처럼 한 줄(읽기·기존 도구 질문)로 적는다",
       [r[0] for r in (lambda b: (b.sync_read({"calls": 1, "in": 10, "out": 1, "usd": 0.01, "model": "m-a"}), b.summary())[1])(cb180.Book({}, 1000))["rows"]] == ["읽기·기존 도구 질문"], "")
 
+# ---- 209. 단계 방식: 숲 보기 AI가 단계마다 답하고, 코드가 단계표를 걸어 판정. 좁은 물음은 판단 전용 AI, 의심이 남으면 반려 + 볼 곳 ----
+import copy as _copy209  # noqa: E402
+from onboard_check import forest_walk as fw209, msds as ms209, forest_steps as fs209  # noqa: E402
+_tb209 = fs209.table()
+check("209 단계표: 단계마다 종류(kind)가 있고, 온도 단계에는 코드 검사가 붙어 있다",
+      all(d.get("kind") in fw209.KIND_KO for t in _tb209["types"].values() for d in t["steps"].values())
+      and _tb209["types"]["CF"]["steps"]["N2"].get("check") == "temp" and _tb209["types"]["CF"]["steps"]["F2t"].get("check") == "temp" and not fs209.problems(_tb209), "")
+check("209 온도: 0~30℃를 모두 품어야 한다 — 5~25℃·1~30℃·25℃ 이하·10℃ 이상은 못 품고, -10~40℃·0~30℃·30℃ 이하·0℃ 이상은 품고, 숫자가 없으면 모름",
+      [fw209.temp_fails(x) for x in ("5~25℃ 보관", "1 ~ 30℃에서 보관", "25℃ 이하 보관", "10℃ 이상에서 보관", "-10~40℃", "0-30℃ 보관", "30℃ 이하의 서늘한 곳", "0℃ 이상", "실온 보관")]
+      == [True, True, True, True, False, False, False, False, None], "")
+check("209 CAS: 검사 숫자가 맞는 번호만 통과 (한 글자 잘못 읽힌 번호를 거른다)", ms209.cas_ok("64-17-5") and ms209.cas_ok("7732-18-5") and not ms209.cas_ok("64-17-6") and not ms209.cas_ok("7732-18-8"), "")
+_m209 = ms209.read("물질안전보건자료 MSDS\n3. 구성성분의 명칭 및 함유량\n에탄올 64-17-5 10~20%\n정제수 7732-18-5 70 - 80\n향료 영업비밀 64-17-6 1%\n9. 인화점 : 자료없음\n15. 법적 규제현황\n산업안전보건법: 해당\n위험물안전관리법 : 해당없음")
+check("209 MSDS: CAS와 함량(범위는 위쪽 값), 영업비밀, 인화점, 15번의 위험물안전관리법 줄을 꺼내고 15번 대목으로 믿을 만한지 본다",
+      [(c["no"], c["ok"], c["content"], c["max"]) for c in _m209["cas"]] == [("64-17-5", True, "10~20%", 20.0), ("7732-18-5", True, "70~80%", 80.0), ("64-17-6", False, "영업비밀", None)]
+      and _m209["flash"] == "자료없음" and _m209["flash_c"] is None and _m209["law"] == "해당없음" and _m209["law_sure"] and _m209["secret"]
+      and any("번호 검사에 걸림" in x for x in ms209.lines(_m209)), _m209)
+_NA209 = {"ALL": [("A1", "no"), ("A2", "no")], "MD": [("M1", "no"), ("M6", "no")], "ML": [("L0", "yes"), ("L1", "no")], "DG": [("D1", "no"), ("D2", "no"), ("D3", "no")],
+          "TG": [("T1", "no")], "HPG": [("H1", "no")], "TF": [("B1", "no")], "SC": [("S1", "no"), ("S2", "no")]}
+_FV209 = {"ALL": "APPROVE", "ML": "APPROVE", "SC": "APPROVE"}
+
+
+def _ans209(cf_steps, cf_verdict, parts=()):
+    types = [{"type": k, "target": "no" if k not in _FV209 else "yes", "verdict": _FV209.get(k, "NA"), "reason": "해당 없음",
+              "steps": [{"step": s_, "part": "", "answer": a_, "src": "", "text": ""} for s_, a_ in v]} for k, v in _NA209.items()]
+    types.append({"type": "CF", "target": "yes", "verdict": cf_verdict, "reason": "보관방법을 봄", "quotes": [{"src": "상세 이미지 1번째", "text": cf_steps[-1][3]}] if cf_steps[-1][3] else [],
+                  "steps": [{"step": s_, "part": p_, "answer": a_, "src": "상세 이미지 1번째", "text": q_} for s_, p_, a_, q_ in cf_steps]})
+    return json.dumps({"product": "차 안에 두는 방향제", "parts": list(parts), "doc_sets": [], "types": types}, ensure_ascii=False)
+
+
+_P209 = {"id": "9209", "text": {"name": "가나 차량용 방향제"}, "legacy": {},
+         "image_view": {"rows": [{"label": "상세 이미지 1번째", "text": "가나 차량용 방향제\n보관방법: 5~25℃에서 보관하세요\n개봉 후 냉장 보관을 권장합니다", "read": True}], "texts": []}, "doc_view": []}
+
+
+def _run209(mode, first, again=None, sure=None):
+    cfg = _copy209.deepcopy(_cfg180)
+    cfg["steps"]["mode"] = mode
+    seen = {"prompts": [], "sure": [], "relook": []}
+
+    def judge(prompt):
+        seen["prompts"].append(prompt)
+        return first, 100, 50, False, True
+
+    def ask(text, q):
+        seen["sure"].append((text, q))
+        return (sure(text, q) if sure else 0.95), 10, 0, False, True, ""
+
+    def relook(prompt, nos):
+        seen["relook"].append(prompt)
+        return again, 100, 50, False, True
+    return fr180.run(_P209, cfg, _crit180, judge, ask, None, relook if again is not None else None), seen
+
+
+_cf209 = [("C0", "", "no", ""), ("N1", "", "yes", "5~25℃에서 보관하세요"), ("N2", "", "no", "5~25℃에서 보관하세요"), ("N3", "", "no", "")]
+_o209, _s209 = _run209("record", _ans209(_cf209, "APPROVE"))
+check("209 기록: 판정은 지금 그대로 두고, 단계표로 걸은 판정과 길, 의심 가는 단계를 옆에 적는다 (코드가 AI가 짚은 문장의 온도를 다시 봄)",
+      _o209["final"] == "APPROVE" and _o209["steps"]["mode"] == "record" and _o209["steps"]["types"]["CF"]["parts"][0]["path"] == "C0 아니오 → N1 예 → N2 아니오 → N3 아니오"
+      and any(d["type"] == "CF" and d["step"] == "N2" and "품지 못함" in d["why"] for d in _o209["steps"]["doubts"]) and "단계표 (판정 기준을" in _s209["prompts"][0], _o209.get("steps") or _o209)
+_o209x, _s209x = _run209("off", _ans209(_cf209, "APPROVE"))
+check("209 끄기: 꺼 두면 물음 글이 예전 그대로이고 단계 기록도 없다", "단계표 (판정 기준을" not in _s209x["prompts"][0] and "steps" not in _o209x, "")
+_fix209 = json.dumps({"steps": [{"type": "CF", "step": "N2", "part": "", "answer": "yes", "src": "상세 이미지 1번째", "text": "5~25℃에서 보관하세요"}]}, ensure_ascii=False)
+_o209j, _s209j = _run209("judge", _ans209(_cf209, "APPROVE"), _fix209)
+check("209 판정: 의심 가는 단계만 다시 보고, 답이 바뀌면 단계표를 다시 걸어 그 판정을 쓴다 (승인 → 등록불가, 다시 봄 → 확실)",
+      _o209j["final"] == "DROP" and _o209j["route"] == fr180.AGAIN_SURE and _o209j["first"]["final"] == "APPROVE" and len(_s209j["relook"]) == 1
+      and "CF N2" in _s209j["relook"][0] and not _o209j["need_human"], (_o209j["final"], _o209j["route"], _o209j["notes"]))
+_same209 = json.dumps({"steps": [{"type": "CF", "step": "N2", "part": "", "answer": "no", "src": "상세 이미지 1번째", "text": "5~25℃에서 보관하세요"}]}, ensure_ascii=False)
+_o209k, _ = _run209("judge", _ans209(_cf209, "APPROVE"), _same209)
+_cf209k = next(t for t in _o209k["types"] if t["type"] == "CF")
+check("209 판정: 다시 봐도 의심이 남으면 사람 확인이 아니라 반려하고, 무엇을 어디서 확인할지를 요청에 적는다",
+      _o209k["final"] == "REJECT" and _o209k["route"] == fr180.ASKED and not _o209k["need_human"] and "상세페이지와 라벨의 보관 온도" in _cf209k["ask"], (_o209k["final"], _o209k["route"], _cf209k))
+_food209 = [("C0", "", "yes", ""), ("F1", "", "yes", "개봉 후 냉장 보관을 권장합니다"), ("F2", "", "yes", "개봉 후 냉장 보관을 권장합니다"), ("F3", "", "yes", "개봉 후 냉장 보관을 권장합니다"), ("F5", "", "no", "")]
+_o209d, _s209d = _run209("record", _ans209(_food209, "APPROVE"), sure=lambda text, q: 0.2 if "추천·권장·개봉 후" in q else 0.95)
+_f3209 = next((t for t, q in _s209d["sure"] if "추천·권장·개봉 후" in q), "")
+check("209 판단 전용 AI: 좁은 물음은 직접 묻되 문장만 주지 않고 상품·자료·앞뒤 글을 같이 준다. 숲 보기 AI와 달리 보면 의심 단계로 적는다",
+      "상품: 차 안에 두는 방향제" in _f3209 and "자료: 상세 이미지 1번째" in _f3209 and "5~25℃에서 보관하세요" in _f3209
+      and any(d["step"] == "F3" and "달리 봄" in d["why"] for d in _o209d["steps"]["doubts"]), (_f3209[:200], _o209d["steps"]["doubts"]))
+_w209 = fw209.walk_type("CF", {"": {"C0": {"a": "no"}}, "본품": {"N1": {"a": "no"}}, "증정 냉매": {"N1": {"a": "yes"}, "N2": {"a": "yes"}}}, ["본품", "증정 냉매"], _tb209)
+check("209 구성품: 구성품마다 따로 걷고 가장 무거운 판정을 쓴다 (증정품도 같이)", _w209["verdict"] == "DROP" and [r["verdict"] for r in _w209["parts"]] == ["APPROVE", "DROP"], _w209)
+check("209 의심의 범위: 답이 달라도 판정이 같으면 묻지 않는다", not fw209.flip_matters({"go": {"yes": "APPROVE", "no": "APPROVE"}}, "yes", "APPROVE") and fw209.flip_matters(_tb209["types"]["CF"]["steps"]["N2"], "no", "APPROVE"), "")
+check("209 MSDS 참고: 서류 글에서 꺼낸 값이 있으면 AI에 같이 주고, 없으면 아무것도 붙이지 않는다",
+      "CAS·함량: 64-17-5 10~20%" in fr180.msds_note([{"kind": "doc", "src": "구비서류 1번", "head": "MSDS", "text": "성분: 에탄올 64-17-5 10~20%"}]) and fr180.msds_note(_src180) == "", "")
+
+_r209 = [{"새엔진": "APPROVE", "작업자": "DROP", "일치": "X", "_forest": dict(_o209, final="APPROVE")}, {"새엔진": "DROP", "작업자": "DROP", "일치": "O", "_forest": _o209j}]
+_fs209 = rp180.forest_summary(_r209, cost={})["steps"]
+check("209 엑셀 요약: 단계표로 걸은 판정이 작업자·숲 보기 판정과 같은 건수, 의심 간 단계별 건수",
+      _fs209["n"] == 2 and _fs209["graded"] == 2 and _fs209["hit"] == 1 and _fs209["same"] == 2 and _fs209["doubt"] == 1 and _fs209["by_step"][0][0][:2] == ("냉장냉동", "N2"), _fs209)
+
 print()
 print(f"{'실패 ' + str(len(fails)) + '건: ' + ', '.join(fails) if fails else '전부 통과'}")
 sys.exit(1 if fails else 0)

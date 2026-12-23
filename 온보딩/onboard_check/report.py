@@ -664,6 +664,18 @@ def forest_summary(rows, cost=None):
         b = bands.setdefault("확신 없음" if not isinstance(p, (int, float)) else "0.8 이상" if p >= 0.8 else "0.35 ~ 0.8" if p >= 0.35 else "0.35 미만", [0, 0])
         b[0] += 1
         b[1] += n["일치"] == "O"
+    steps = None   # 단계 방식 (수정 209): 단계표로 걸은 판정이 작업자·숲 보기 판정과 얼마나 같은지, 어느 단계가 의심됐는지
+    ss = [(r, r["_forest"]["steps"]) for r in rows if (r.get("_forest") or {}).get("steps")]
+    if ss:
+        graded = [(r, x) for r, x in ss if r.get("작업자") and not r.get("내 판단")]
+        by_step = {}
+        for _, x in ss:
+            for k in dict.fromkeys((d.get("name") or d["type"], d["step"], d.get("q", "")) for d in x.get("doubts") or []):
+                by_step[k] = by_step.get(k, 0) + 1
+        steps = {"mode": ss[0][1].get("mode", ""), "n": len(ss), "same": sum(1 for r, x in ss if x.get("final") == r["_forest"].get("final")),
+                 "graded": len(graded), "hit": sum(1 for r, x in graded if x.get("final") == r.get("작업자")),
+                 "doubt": sum(1 for _, x in ss if x.get("doubts")), "asked": sum(int(x.get("asked") or 0) for _, x in ss),
+                 "by_step": sorted(by_step.items(), key=lambda kv: -kv[1])[:15]}
     if cost is None:
         cost = cb.summary_now() or cb.summary_from(fs, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "local", "forest", "cost.json"))
     return {"new": (len(new), hit(new)), "old": (len(old), hit(old)), "failed": sum(1 for n in frows if not n.get("새엔진")),
@@ -672,7 +684,7 @@ def forest_summary(rows, cost=None):
                            sum(1 for r in rows if r.get("작업자") == k)) for k in order},
             "cross": sorted(cross.items(), key=lambda kv: -kv[1]), "bands": [(k, bands[k]) for k in ("0.8 이상", "0.35 ~ 0.8", "0.35 미만", "확신 없음") if k in bands],
             "by_type": sorted(by_type.items(), key=lambda kv: -kv[1][0]), "human": sum(1 for f in fs if f.get("need_human")),
-            "again": sum(1 for f in fs if f.get("first")), "cost": cost}
+            "again": sum(1 for f in fs if f.get("first")), "cost": cost, "steps": steps}
 
 
 def _summary_sheet(ws, d, openpyxl):
@@ -727,6 +739,17 @@ def _summary_sheet(ws, d, openpyxl):
             put(["확신", "건수", "일치", "일치율"], head=True)
             for name, (cnt, ok) in f["bands"]:
                 put([name, cnt, ok, pct(cnt, ok)])
+        sp = f.get("steps")
+        if sp:  # 단계 방식 (수정 209)
+            title("단계 방식 (" + ("기록만: 판정에는 쓰지 않음" if sp["mode"] == "record" else "판정에 씀") + ")")
+            put(["", "같음", "전체", "비율"], head=True)
+            put(["단계표로 걸은 판정 = 작업자", sp["hit"], sp["graded"], pct(sp["graded"], sp["hit"])], bold=True)
+            put(["단계표로 걸은 판정 = 숲 보기 판정", sp["same"], sp["n"], pct(sp["n"], sp["same"])])
+            put([f"의심 가는 단계가 있는 상품 {sp['doubt']}건 · 판단 전용 AI에 물은 단계 {sp['asked']}개"])
+            if sp["by_step"]:
+                put(["의심 간 단계", "건수", "물음"], head=True)
+                for (name, step, q), cnt in sp["by_step"]:
+                    put([f"{name} {step}", cnt, q])
         if f["by_type"]:
             title("유형별 일치 (신규 방식이 붙인 첫 유형 기준)")
             put(["유형", "건수", "사람 - 신규"], head=True)

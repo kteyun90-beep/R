@@ -26,6 +26,7 @@ TYPES = ("ALL", "ML", "MD", "DG", "TG", "HPG", "CF", "TF", "SC")
 SEV = {"DROP": 4, "REJECT": 3, "HOLD": 2, "APPROVE": 1, "NA": 0}
 KO = {"APPROVE": "승인", "REJECT": "반려", "DROP": "등록불가", "HOLD": "보류", "NA": "대상 아님"}
 SURE, AGAIN_SURE, HUMAN, NO_SCORE = "확실", "다시 봄 → 확실", "사람 확인", "확신을 재지 못함"
+ASKED = "확인 요청"        # 단계 방식: 다시 봐도 의심이 남아 반려하고 볼 곳을 적음 (수정 209)
 STAGE_KEYS = ("find", "judge", "sure", "relook")
 TODAY_MARK = "오늘 날짜:"
 
@@ -46,6 +47,9 @@ def load(path=None):
            "krw": float(d.get("krw_per_usd") or 0), "prices": {k: v for k, v in (d.get("prices") or {}).items() if not k.startswith("_")}}
     for k in STAGE_KEYS:
         cfg["stages"][k]["on"] = bool(cfg["stages"][k].get("on", True))
+    sp = d.get("steps") if isinstance(d.get("steps"), dict) else {}
+    mode = str(os.environ.get("ONBOARD_FOREST_STEPS") or sp.get("mode") or "off").lower()
+    cfg["steps"] = {"mode": mode if mode in ("off", "record", "judge") else "off", "cut": float(sp.get("cut") or 0.5), "max_ask": int(sp.get("max_ask") or 14)}
     return cfg
 
 
@@ -433,6 +437,15 @@ def run(product, cfg, crit, ask_judge, ask_sure=None, find=None, relook=None, bo
         out["refs"] = [f"가이드 〈{g.get('title', '')}〉 ({g.get('score')})" for g in guide] \
             + [f"지난 사례 {c.get('id', '')} → {KO.get(str(c.get('verdict')).upper(), c.get('verdict'))} ({c.get('score')})" for c in cases]
         prompt = prompt_of(crit, text, ref_text(items, guide, cases), today)
+        sp = cfg.get("steps") or {"mode": "off"}
+        tb = None
+        if sp["mode"] != "off":      # 단계 방식 (수정 209): 유형마다 단계표의 물음에도 답하게 한다
+            from . import forest_walk as fw
+            tb = fw.fs.table()
+            extra = msds_note(sources)
+            prompt += ("\n\n" + extra if extra else "") + "\n" + fw.prompt_tail(tb, list(crit["types"]))
+            if extra:
+                out["msds"] = extra
         if not st["judge"]["on"]:
             out["error"] = "숲 보기 단계가 꺼져 있음"
             return out
@@ -470,6 +483,85 @@ def run(product, cfg, crit, ask_judge, ask_sure=None, find=None, relook=None, bo
             spend("sure", model("sure") or "gemini-decision-2", tin, tout, approx, fresh)
             return f"기준에 없는 것을 사유로 삼은 것으로 보임 ({q:.2f})" if q is not None and q >= float(st["sure"].get("extra_cut") or 0.6) else ""
 
+        def stepped(raw_):
+            """AI의 단계 답 → ({유형: {구성품: {단계: 답}}}, {유형: 걸은 결과})"""
+            got = {str(t.get("type") or "").upper(): t for t in raw_.get("types") or [] if isinstance(t, dict)}
+            ans = {k: fw.answers(got.get(k), sources, find_quote)[0] for k in crit["types"] if k in tb["types"]}
+            return ans, {k: fw.walk_type(k, ans[k], res["parts"], tb) for k in ans}
+
+        def doubt_of(walked, against=None):
+            ask = ask_sure if (ask_sure and st["sure"]["on"]) else None
+            ds, n = fw.check(walked, tb, sources, res.get("product", ""), crit, ask, sp["cut"], sp["max_ask"],
+                             lambda tin, tout, approx, fresh: spend("sure", model("sure") or "gemini-decision-2", tin, tout, approx, fresh))
+            for t in against or []:       # 단계표로 걸은 판정이 숲 보기 판정과 다르면 그 유형을 다시 본다
+                w = walked.get(t["type"])
+                if w and not w["error"] and w["verdict"] != t["verdict"]:
+                    row = min(w["parts"], key=lambda r: fw.fs.VERDICTS.index(r["verdict"]))
+                    ds.append({"type": t["type"], "step": row["path"][-1][0] if row["path"] else tb["types"][t["type"]]["start"], "part": row["part"],
+                               "why": f"단계표로는 {KO[w['verdict']]}, 숲 보기 판정은 {KO[t['verdict']]}", "p": None, "where": ""})
+            return ds, n
+
+        def step_record(ans, walked, doubts, asked):
+            types = {}
+            for k, w in walked.items():
+                steps = tb["types"][k]["steps"]
+                types[k] = {"verdict": w["verdict"], "ask": w["ask"], "error": w["error"],
+                            "parts": [{"part": r["part"], "verdict": r["verdict"], "path": fw.path_line(r),
+                                       "rows": [{"step": s_, "q": steps[s_].get("q", ""), "a": a_, "kind": steps[s_].get("kind", ""),
+                                                 "quote": (r["answers"].get(s_) or {}).get("q", ""), "where": (r["answers"].get(s_) or {}).get("where", ""),
+                                                 "p": (r["answers"].get(s_) or {}).get("p")} for s_, a_ in r["path"]]} for r in w["parts"]]}
+            return {"mode": sp["mode"], "final": fw.final_of(walked), "types": types, "asked": asked,
+                    "doubts": [dict(d, q=(tb["types"][d["type"]]["steps"].get(d["step"]) or {}).get("q", ""), name=type_name(crit, d["type"])) for d in doubts]}
+
+        if sp["mode"] == "judge":
+            ans, walked = stepped(raw)
+            doubts, asked = doubt_of(walked, res["types"])
+            first_final, relooked = fw.final_of(walked), False
+            if doubts and relook and st["relook"]["on"]:
+                try:
+                    ans2, tin, tout, approx, fresh = relook(fw.relook_prompt(prompt, tb, doubts), doc_nos(res, sources, int(st["relook"].get("max_files") or 4)))
+                    spend("relook", model("relook"), tin, tout, approx, fresh)
+                    raw2 = fw.parse(ans2)
+                    if raw2:
+                        fw.merge(ans, raw2, sources, find_quote)
+                        walked = {k: fw.walk_type(k, ans[k], res["parts"], tb) for k in ans}
+                        relooked = True
+                        doubts, more = doubt_of(walked)
+                        asked += more
+                    else:
+                        out["notes"].append("단계 다시 보기: AI 답을 읽지 못함")
+                except Exception as e:
+                    out["notes"].append(f"단계 다시 보기를 하지 못함: {type(e).__name__}")
+            if not relooked:   # 다시 보지 못했으면 숲 보기 판정과 다른 것만으로는 반려하지 않는다 (단계표의 판정을 따름)
+                doubts = [d for d in doubts if not d["why"].startswith("단계표로는")]
+            bad = {}
+            for d in doubts:
+                bad.setdefault(d["type"], []).append(d)
+            for t in out["types"]:
+                w = walked.get(t["type"])
+                if not w:
+                    continue
+                flash = t["verdict"]
+                if t["type"] in bad:
+                    asks = list(dict.fromkeys(fw.where_text(tb, d) for d in bad[t["type"]]))
+                    t.update(verdict="REJECT", ask=" / ".join(asks), reason="확인되지 않는 단계가 있어 반려: " + "; ".join(f"{d['step']} ({d['why']})" for d in bad[t["type"]]))
+                else:
+                    line = fw.path_line(min(w["parts"], key=lambda r: fw.fs.VERDICTS.index(r["verdict"])))
+                    t.update(verdict=w["verdict"], ask=(w["ask"] or t.get("ask") or "") if w["verdict"] in ("REJECT", "DROP") else "",
+                             reason=t["reason"] if flash == w["verdict"] else f"단계표: {line}. {t['reason']}")
+                t["path"] = " / ".join((f"{r['part']}: " if r["part"] else "") + fw.path_line(r) for r in w["parts"])
+            final = max((t["verdict"] for t in out["types"]), key=lambda x: SEV[x], default="HOLD")
+            out["final"] = "APPROVE" if final == "NA" else final
+            ps = [r_["p"] for w in walked.values() for r in w["parts"] for r_ in [r["answers"].get(s_) or {} for s_, _ in r["path"]] if r_.get("p") is not None]
+            out["confidence"] = min(ps) if ps else None
+            out["route"] = ASKED if doubts else AGAIN_SURE if relooked else SURE
+            if relooked:
+                out["first"] = {"final": first_final, "confidence": None}
+            out["notes"] += [f"의심 단계 {d['type']} {d['step']}: {d['why']}" for d in doubts]
+            out["steps"] = step_record(ans, walked, doubts, asked)
+            return out
+
+        again = raw2 = None
         p, why = score(res)
         off = beyond(res)
         if off:
@@ -484,7 +576,7 @@ def run(product, cfg, crit, ask_judge, ask_sure=None, find=None, relook=None, bo
             out["route"] = SURE
         else:
             out["first"] = {"final": res["final"], "confidence": p}
-            again = None
+            again = raw2 = None
             if relook and st["relook"]["on"]:
                 nos = doc_nos(res, sources, int(st["relook"].get("max_files") or 4))
                 try:
@@ -510,9 +602,32 @@ def run(product, cfg, crit, ask_judge, ask_sure=None, find=None, relook=None, bo
             else:
                 out["route"] = HUMAN
             out["need_human"] = out["route"] == HUMAN
+        if sp["mode"] == "record":   # 판정에는 쓰지 않고, 단계표로 걸었다면 어땠을지만 적는다
+            try:
+                used = raw2 if again else raw
+                res = again or res
+                ans, walked = stepped(used)
+                doubts, asked = doubt_of(walked, res["types"])
+                out["steps"] = step_record(ans, walked, doubts, asked)
+            except Exception as e:
+                out["notes"].append(f"단계 방식 기록을 하지 못함: {type(e).__name__}")
     except Exception as e:
         out["error"] = f"{type(e).__name__}: {str(e)[:150]}"
     return out
+
+
+def msds_note(sources):
+    """서류 글에서 코드가 꺼낸 MSDS 값 (CAS 번호·함량, 인화점, 15번의 위험물안전관리법 줄) → AI에 줄 참고 글 또는 ''."""
+    from . import msds
+    lines = []
+    for s in sources:
+        if s["kind"] != "doc" or not s.get("text") or not msds.looks_like(s.get("head", "") + "\n" + s["text"]):
+            continue
+        got = msds.read(s["text"])
+        one = msds.lines(got)
+        if one:
+            lines.append(f"[{s['src']}] " + " / ".join(one))
+    return ("코드가 MSDS에서 꺼낸 값 (숫자는 이 값을 우선해서 봅니다. 번호 검사에 걸린 CAS는 잘못 읽힌 것일 수 있습니다):\n" + "\n".join(lines)) if lines else ""
 
 
 def doc_nos(res, sources, limit=4):
