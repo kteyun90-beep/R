@@ -3508,6 +3508,15 @@ check("217 소화기: 라벨 네 항목과 형식승인 조회 결과(일치·�
       and "조회하지 못함" in _e217(None)[1] and "확인되지 않은 항목: 형식승인번호" in _e217(None, lab=[{"kind": "label", "ext_maker": "다라소방", "ext_type": "분말(ABC)", "ext_agent_weight": "0.5kg"}])[0]
       and _e217(None, name="가나 디퓨저") == [], _e217([{"업체명": "다라소방", "형식": "분말(ABC)"}]))
 
+# ---- 218. 알코올류·수용성 인화성 액체 50% 초과를 코드가 셈한다 ----
+_a218 = lambda comps: lb.chem_lines([{"kind": "msds", "components": comps}], [])
+check("218 알코올 함량: MSDS 3번의 알코올류 함량을 더해 50%를 넘는지 줄로 만든다. 그런 성분이 없으면 만들지 않는다",
+      any("50% 초과" in x and "에탄올" in x for x in _a218([{"cas": "64-17-5", "percent": "60~70%"}]))
+      and any("합계 최대 55%, 50% 초과" in x for x in _a218([{"cas": "64-17-5", "percent": "30%"}, {"cas": "67-63-0", "percent": "25%"}]))
+      and any("50% 이하" in x for x in _a218([{"cas": "64-17-5", "percent": "8%"}]))
+      and any("견주지 못함" in x for x in _a218([{"cas": "64-17-5", "percent": ""}]))
+      and not any("알코올류" in x for x in _a218([{"cas": "91-20-3", "percent": "30%"}])), _a218([{"cas": "64-17-5", "percent": "60~70%"}]))
+
 print()
 print(f"{'실패 ' + str(len(fails)) + '건: ' + ', '.join(fails) if fails else '전부 통과'}")
 sys.exit(1 if fails else 0)

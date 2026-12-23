@@ -5972,6 +5972,7 @@ def chem_lines(details, docs):
                     comps[chem.norm_cas(c["cas"])] = str(c.get("percent") or "") or comps.get(chem.norm_cas(c["cas"]), "")
                 else:
                     blanks.append(str(c.get("cas") or "").strip())
+        alc = alcohol_line(comps)
         if not comps:
             if blanks and all(CAS_NONE_RE.fullmatch(x) for x in blanks):
                 return ["MSDS 성분 조회: CAS 번호가 모두 " + "·".join(dict.fromkeys(x or "빈칸" for x in blanks)) + " → 유해성 없는 물질로 보고 진행 (가이드 85쪽)"]
@@ -5994,9 +5995,26 @@ def chem_lines(details, docs):
                 out.append(f"{who}: {rule}, MSDS 함량 '{text[:20] or '안 적힘'}' → " + ("함량을 읽지 못해 견주지 못함" if over is None else "기준에 해당 (유해화학물질)" if over else "기준 미만 (해당 아님)"))
         tail = [f"규제 함량기준이 없는 성분 {plain}개"] if plain else []
         tail += [f"목록에 없는 번호 {len(absent)}개 ({', '.join(absent[:4])})"] if absent else []
-        return ["MSDS 성분 조회(화학물질 목록, 성분 " + str(len(comps)) + "개): " + ("; ".join(out[:8]) if out else "함량기준이 걸린 성분 없음") + (" / " + ", ".join(tail) if tail else "")]
+        return ["MSDS 성분 조회(화학물질 목록, 성분 " + str(len(comps)) + "개): " + ("; ".join(out[:8]) if out else "함량기준이 걸린 성분 없음") + (" / " + ", ".join(tail) if tail else "")] + alc
     except Exception:
         return []
+
+
+# 물에 녹는 인화성 액체 가운데 생활 제품에 흔한 것 (체크리스트 1단계의 '알코올류, 수용성 인화성액체 50% 초과'를 셈하는 데 쓴다)
+ALCOHOL_CAS = {"64-17-5": "에탄올", "67-63-0": "이소프로판올", "67-56-1": "메탄올", "71-23-8": "프로판올", "67-64-1": "아세톤"}
+
+
+def alcohol_line(comps):
+    """MSDS 성분({CAS: 함량 원문})에서 알코올류·수용성 인화성 액체의 함량을 더해 50%를 넘는지 (수정 218). 그런 성분이 없으면 []."""
+    mine = [(ALCOHOL_CAS[c], t, _percent_of(t)) for c, t in (comps or {}).items() if c in ALCOHOL_CAS]
+    if not mine:
+        return []
+    shown = ", ".join(f"{n} '{t[:20] or '안 적힘'}'" for n, t, _ in mine)
+    if any(p is None for _, _, p in mine):
+        known = sum(p for _, _, p in mine if p is not None)
+        return [f"알코올류·수용성 인화성 액체 함량(MSDS 3번): {shown} → " + ("읽힌 것만으로 50% 초과" if known > 50 else "함량을 읽지 못한 성분이 있어 50% 초과인지 견주지 못함")]
+    total = sum(p for _, _, p in mine)
+    return [f"알코올류·수용성 인화성 액체 함량(MSDS 3번): {shown} → 합계 최대 {total:g}%, " + ("50% 초과" if total > 50 else "50% 이하")]
 
 
 def doc_title_kind(text):
