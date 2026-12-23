@@ -3579,13 +3579,37 @@ class Legacy:
         """소화기 형식승인 조회 (기존 엔진의 조회 함수). 조회하지 못하면 None."""
         if not (self.allow_api and approval_no):
             return None
+        seen = self.__dict__.setdefault("_kfi_seen", {})   # 같은 번호는 한 번만 조회 (기존 판정과 신규 방식 자료가 같이 쓴다, 수정 217)
+        if approval_no in seen:
+            return seen[approval_no]
         try:
             rows = importlib.import_module("engine.analyze.kfi_checker").query_kfi(approval_no)
         except Exception as e:
             MON.record(f"형식승인 조회: {type(e).__name__}")
             return None
         rows = [rows] if isinstance(rows, dict) else rows
-        return [r for r in rows or [] if isinstance(r, dict)] or None
+        seen[approval_no] = [r for r in rows or [] if isinstance(r, dict)] or None
+        return seen[approval_no]
+
+    def ext_lines(self, name, text, details):
+        """소화기 라벨 네 항목과 형식승인 조회 대조 줄 (가이드 46~47쪽). 소화기가 아니면 []. 기존 판정의 고압가스 갈래와 같은 대조다 (수정 217)."""
+        if "소화기" not in str(name or ""):
+            return []
+        try:
+            lab = ext_label(text, details)
+            miss = [k for k, x in lab.items() if not x]
+            out = ["소화기 라벨 항목: " + ", ".join(f"{k} '{str(v)[:30]}'" for k, v in lab.items() if v) + (" / 확인되지 않은 항목: " + ", ".join(miss) if miss else "")]
+            if lab["형식승인번호"]:
+                rows = self.kfi_rows(lab["형식승인번호"])
+                if not rows:
+                    out.append(f"형식승인 조회({lab['형식승인번호']}): 조회하지 못함 또는 조회 결과 없음")
+                else:
+                    ok = any(same_name(lab["업체명"], r.get("업체명")) and (same_name(lab["소화기 유형"], r.get("형식")) or same_name(lab["소화기 유형"], r.get("종별"))) for r in rows)
+                    out.append(f"형식승인 조회({lab['형식승인번호']}): 업체명·형식 " + ("일치" if ok else
+                               f"불일치 (조회 {rows[0].get('업체명', '')}/{rows[0].get('형식', '') or rows[0].get('종별', '')}, 라벨 {lab['업체명']}/{lab['소화기 유형']})"))
+            return out
+        except Exception:
+            return []
 
     def md_item_answer(self, name, text, hits):
         """의료기기 품목인지 AI에게 묻는다 (상품당 한 번, 결과는 저장). MEDICAL / OTHER / UNSURE / None(못 물음)."""
@@ -4659,7 +4683,7 @@ class Legacy:
         return {"name": name, "notices": notices, "tags": tags, "s3": s3_data, "ctx": ctx, "d2_scope": legacy_scope,
                 "categories": categories, "cats": cat_names, "vision": parsed, "vision_text": vision_text,
                 "docs": good, "n_sdp": len(_sdp_paths(s3_data)), "sdp_text": sdp_text, "attached": attached,
-                "details": details, "detail_missing": detail_missing, "ours": [x for x in ours if x], "lookup": lookup, "doc_match": doc_match_lines(details, ours, doc_info), "doc_info": doc_info, "doc_text": doc_text,
+                "details": details, "detail_missing": detail_missing, "ours": [x for x in ours if x], "lookup": lookup, "doc_match": doc_match_lines(details, ours, doc_info) + chem_lines(details, good) + self.ext_lines(name, f"{vision_text} {sdp_text} {doc_text}", details), "doc_info": doc_info, "doc_text": doc_text,
                 "vision_pairs": vision_pairs, "img_why": img_why, "doc_src": doc_src, "hpg_suspect": suspect, "gas_mark": gas_mark, "gas_mark_two": gas_mark_two, "attrs_text": attrs_text,
                 "ptype": f"{understanding.get('product_type', '')} {understanding.get('summary', '')}", "rg_cat": rg_cat,
                 "product_type": str(understanding.get("product_type") or ""),
@@ -5924,6 +5948,53 @@ def doc_match_lines(details, ours, doc_info):
     신규 방식도 쓸 수 있게 서류가 있으면 늘 만들어 둔다 (수정 216). 실패해도 판정을 막지 않는다."""
     try:
         return list(dict.fromkeys(pledge_match_notes(details, [x for x in ours if x], doc_info) + pledge_name_notes(details, doc_info)))
+    except Exception:
+        return []
+
+
+def chem_lines(details, docs):
+    """MSDS 3번 성분의 CAS 번호를 화학물질 목록에서 찾아 함량을 물질별 기준과 견준 줄 (가이드 84~89쪽). 기존 판정의 유해화학 갈래와 같은 조회다.
+    신규 방식도 쓸 수 있게 MSDS가 있으면 늘 만든다 (수정 217). AI를 부르지 않는다."""
+    try:
+        comps, blanks = {}, []
+        for p in docs or []:
+            if not isinstance(p, dict) or p.get("doc_type") != "MSDS":
+                continue
+            for c in p.get("cas_numbers") or []:
+                if chem.norm_cas(c):
+                    comps.setdefault(chem.norm_cas(c), "")
+            for c in p.get("cas_detail") or []:
+                if isinstance(c, dict) and chem.norm_cas(c.get("cas")):
+                    comps[chem.norm_cas(c.get("cas"))] = str(c.get("concentration") or "") or comps.get(chem.norm_cas(c.get("cas")), "")
+        for d in of_kind(details or [], "msds"):
+            for c in d.get("components") or []:
+                if chem.norm_cas(c.get("cas")):
+                    comps[chem.norm_cas(c["cas"])] = str(c.get("percent") or "") or comps.get(chem.norm_cas(c["cas"]), "")
+                else:
+                    blanks.append(str(c.get("cas") or "").strip())
+        if not comps:
+            if blanks and all(CAS_NONE_RE.fullmatch(x) for x in blanks):
+                return ["MSDS 성분 조회: CAS 번호가 모두 " + "·".join(dict.fromkeys(x or "빈칸" for x in blanks)) + " → 유해성 없는 물질로 보고 진행 (가이드 85쪽)"]
+            return []
+        if not chem.load():
+            return ["MSDS 성분 조회: 화학물질 목록 파일을 읽지 못해 조회하지 못함"]
+        out, plain, absent = [], 0, []
+        for cas, text in comps.items():
+            info = chem.lookup(cas)
+            if not info:
+                absent.append(cas)
+                continue
+            if not info["limits"]:
+                plain += 1
+                continue
+            who = f"{info['name']}({cas})" if info["name"] else cas
+            for lim in info["limits"]:
+                over = chem.over_limit(_percent_of(text), lim)
+                rule = f"{lim[0]} 기준 {lim[1]:g}% {lim[2]}" if lim[1] is not None else f"{lim[0]} (기준 숫자 없음)"
+                out.append(f"{who}: {rule}, MSDS 함량 '{text[:20] or '안 적힘'}' → " + ("함량을 읽지 못해 견주지 못함" if over is None else "기준에 해당 (유해화학물질)" if over else "기준 미만 (해당 아님)"))
+        tail = [f"규제 함량기준이 없는 성분 {plain}개"] if plain else []
+        tail += [f"목록에 없는 번호 {len(absent)}개 ({', '.join(absent[:4])})"] if absent else []
+        return ["MSDS 성분 조회(화학물질 목록, 성분 " + str(len(comps)) + "개): " + ("; ".join(out[:8]) if out else "함량기준이 걸린 성분 없음") + (" / " + ", ".join(tail) if tail else "")]
     except Exception:
         return []
 

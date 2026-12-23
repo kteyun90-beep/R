@@ -3483,6 +3483,31 @@ check("216 코드 대조: 확약서의 상품 번호·제조사·판매자명을
 check("216 소명 문구가 상세·서류에 없으면 반려하고 넣어 달라고 요청한다",
       fs209.walk("ML", {"L0": "yes", "L1": "yes", "L2": "yes", "L3": "no", "L4": "no"})["ask"].endswith("상세페이지나 구비서류에 '의료기기 아님' 소명 문구 요청"), "")
 
+# ---- 217. MSDS 성분의 함량기준 조회와 소화기 형식승인 조회를 신규 방식 자료에 잇는다 ----
+_c217 = lambda comps: lb.chem_lines([{"kind": "msds", "components": comps}], [])
+check("217 성분 조회: CAS 번호를 화학물질 목록에서 찾아 MSDS 함량을 물질별 기준과 견준다 (나프탈렌 기준 25% 이상)",
+      "기준에 해당" in _c217([{"cas": "91-20-3", "percent": "30~40%"}, {"cas": "64-17-5", "percent": "10%"}])[0]
+      and "기준 미만" in _c217([{"cas": "91-20-3", "percent": "5%"}])[0] and "견주지 못함" in _c217([{"cas": "91-20-3", "percent": ""}])[0]
+      and "함량기준이 걸린 성분 없음" in _c217([{"cas": "64-17-5", "percent": "10%"}])[0], _c217([{"cas": "91-20-3", "percent": "30~40%"}, {"cas": "64-17-5", "percent": "10%"}]))
+check("217 성분 조회: CAS 번호가 모두 빈칸·영업비밀이면 유해성 없는 물질로 보고, MSDS가 없으면 줄을 만들지 않는다",
+      "유해성 없는 물질" in _c217([{"cas": "영업비밀", "percent": "1%"}, {"cas": "", "percent": ""}])[0] and lb.chem_lines([], []) == [] and lb.chem_lines(None, None) == [], "")
+
+
+class _K217:
+    def __init__(self, rows):
+        self.rows = rows
+
+    def kfi_rows(self, no):
+        return self.rows
+
+
+_l217 = [{"kind": "label", "ext_maker": "다라소방", "ext_type": "분말(ABC)", "ext_approval_no": "수소19-9", "ext_agent_weight": "0.5kg", "maker": ""}]
+_e217 = lambda rows, name="가나 차량용 소화기", lab=_l217: lb.Legacy.ext_lines(_K217(rows), name, "", lab)
+check("217 소화기: 라벨 네 항목과 형식승인 조회 결과(일치·불일치·조회 못 함)를 줄로 만든다. 소화기가 아니면 만들지 않는다",
+      "일치" in _e217([{"업체명": "다라소방", "형식": "분말(ABC)"}])[1] and "불일치" in _e217([{"업체명": "하늘방재", "형식": "분말(ABC)"}])[1]
+      and "조회하지 못함" in _e217(None)[1] and "확인되지 않은 항목: 형식승인번호" in _e217(None, lab=[{"kind": "label", "ext_maker": "다라소방", "ext_type": "분말(ABC)", "ext_agent_weight": "0.5kg"}])[0]
+      and _e217(None, name="가나 디퓨저") == [], _e217([{"업체명": "다라소방", "형식": "분말(ABC)"}]))
+
 print()
 print(f"{'실패 ' + str(len(fails)) + '건: ' + ', '.join(fails) if fails else '전부 통과'}")
 sys.exit(1 if fails else 0)
