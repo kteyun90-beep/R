@@ -6,8 +6,8 @@
   "onboard_check/ai_review.py": "ae2a0cdd56ab",
   "onboard_check/applied.py": "ddbebac972cd",
   "onboard_check/banner.py": "820301ce11ee",
-  "onboard_check/batch_view.js": "9791992f3850",
-  "onboard_check/batch_view.py": "d5bba1a22fa9",
+  "onboard_check/batch_view.js": "8e0b54a75e36",
+  "onboard_check/batch_view.py": "033e0bd34982",
   "onboard_check/chem_lookup.py": "e8f805314d61",
   "onboard_check/compare.py": "acb137133c24",
   "onboard_check/cost_book.py": "37560d383d94",
@@ -16,7 +16,7 @@
   "onboard_check/doc_rules.py": "b01f8f5436e2",
   "onboard_check/engine.py": "621d463ef5ff",
   "onboard_check/explain.py": "b327c521e7f6",
-  "onboard_check/explain_view.js": "53ab39a94e6c",
+  "onboard_check/explain_view.js": "2a23c2d9abc5",
   "onboard_check/forest.py": "7fcfbf63d8c6",
   "onboard_check/forest_steps.py": "61c8cb9e9a1e",
   "onboard_check/forest_walk.py": "712f3338e142",
@@ -52,5 +52,5 @@
   "rules/word_lists.json": "dfe284d21807"
  },
  "fix": 185,
- "sig": "a38960"
+ "sig": "370f79"
 }

@@ -381,7 +381,7 @@ if (typeof customElements !== "undefined" && !customElements.get("ob-review")) c
     this.texts = (iv.texts || []).map(t => Object.assign({}, t, {hits: this.find(t.text)}));
   }
   onlyNew() { return !!(this.r.forest && this.r.forest.final); }
-  tabs() { return this.onlyNew() ? [...OB_TABS.filter(t => t[0] !== "types"), ["forest", "판정 자세히"]] : this.r.forest ? [...OB_TABS, ["forest", "신규 방식"]] : OB_TABS; }
+  tabs() { return this.onlyNew() ? OB_TABS.filter(t => t[0] !== "types") : this.r.forest ? [...OB_TABS, ["forest", "신규 방식"]] : OB_TABS; }
   evSwitch() {
     return "";   // 기존 도구와 나란히 보는 단추는 없앴다 (수정 222)
   }

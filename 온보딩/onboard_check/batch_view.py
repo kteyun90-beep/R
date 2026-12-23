@@ -34,11 +34,18 @@ def view_js() -> str:
         return f.read()
 
 
-def _why(x, cut=300):
+def _why(x, cut=300, quotes=False):
     """판정 이유 묶음 → 화면 한 칸에 들어갈 글. 걸린 유형을 줄이지 않고 모두 적는다 (수정 211: '그 밖에 N개 유형'으로 줄이지 않음).
     걸린 것이 없으면 통과한 이유, 그것도 없으면 '해당하지 않음'."""
     items = (x or {}).get("items") or (x or {}).get("passed") or []
-    out = [f"{i.get('type', '')}: {str(i.get('reason', '')).strip()}"[:cut] for i in items]
+
+    def near(i):   # 근거 구절과 그것이 있는 곳 (수정 223): 이유에 이미 적힌 구절은 되풀이하지 않는다
+        if not quotes:
+            return ""
+        reason = str(i.get("reason", ""))
+        qs = [q for q in i.get("quotes") or [] if str(q.get("q") or "").strip() and str(q.get("q")).strip()[:20] not in reason][:2]
+        return "".join(f" [근거: {str(q.get('where') or '').strip()} '{str(q['q']).strip()[:80]}']" for q in qs)
+    out = [f"{i.get('type', '')}: {str(i.get('reason', '')).strip()}"[:cut] + near(i) for i in items]
     return " / ".join(out) or "검수유형에 해당하지 않음"
 
 
@@ -58,7 +65,7 @@ def row_of(pid, result, product=None, worker=None, no=0) -> dict:
             "worker": w, "worker_ko": KO.get(w, w), "worker_reason": str(r.get("작업자 사유") or ""), "mine": mine,
             "old": old, "old_ko": KO.get(old, old), "old_match": _match(w, old, mine), "old_why": _why(r.get("_explain")),
             "has_new": bool(f), "new": new, "new_ko": KO.get(new, new), "new_match": _match(w, new, mine),
-            "new_why": _why(fr.to_explain(f)) if new else ("판정하지 못함: " + str(f.get("error") or "까닭 모름") if f else ""),
+            "new_why": _why(fr.to_explain(f), quotes=True) if new else ("판정하지 못함: " + str(f.get("error") or "까닭 모름") if f else ""),
             "conf": "" if f.get("confidence") is None else f"{f['confidence']:.2f}", "route": f.get("route", ""),
             "human": bool(f.get("need_human")), "missing": str(r.get("못 읽은 자료") or ""), "error": ""}
 

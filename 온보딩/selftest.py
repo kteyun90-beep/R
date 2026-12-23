@@ -3628,6 +3628,18 @@ check("220 쉬운 상품: 구비서류가 있는 상품은 처음부터 원래 �
 check("220 답을 짧게: 판정 글에 길이 제한이 들어 있다 (이유 한 문장, 근거 구절 80자·2개까지, 대상 아닌 유형은 비움)",
       "reason은 15자 안쪽" in fr180.PROMPT and "많아야 2개" in fr180.PROMPT and "80자까지" in fw209.STEP_FORMAT, "")
 
+_bj223 = open(os.path.join(HERE, "onboard_check", "batch_view.js"), encoding="utf-8").read()
+check("223 일괄 표: 신규 방식을 돌렸으면 기존 판정·기존 일치 열, '사람 - 기존' 상자, '신규·기존이 다름' 단추가 없다",
+      "기존 판정" not in _bj223 and "사람 - 기존" not in _bj223 and "신규·기존이 다름" not in _bj223 and "<th>이유와 근거</th>" in _bj223 and "O = !N" in _bj223, "")
+check("223 일괄 표: 가로 막대가 생기지 않게 긴 글이 칸 안에서 줄을 바꾼다 (진행 안내 글 포함)",
+      ".card{box-sizing:border-box;max-width:100%;overflow-wrap:anywhere" in _bj223 and ":host{display:block;max-width:100%;min-width:0;overflow-x:hidden" in _bj223, "")
+_w223 = bv211._why({"items": [{"type": "위험물", "reason": "구비서류 2번의 '인화점 23℃'가 기준에 해당",
+                              "quotes": [{"q": "인화점 23℃", "where": "구비서류 2번"}, {"q": "제4류 제2석유류", "where": "구비서류 2번"}]}]}, quotes=True)
+check("223 일괄 표: 이유와 근거 칸에 근거 구절과 있는 곳을 붙인다 (이유에 이미 적힌 구절은 되풀이하지 않음)",
+      "[근거: 구비서류 2번 '제4류 제2석유류']" in _w223 and _w223.count("인화점 23℃") == 1, _w223)
+check("223 단건 화면: 신규 판정이 있으면 탭은 요약·문구·이미지·구비서류·상품정보 (판정 자세히·검수유형 탭 없음)",
+      "판정 자세히" not in _js222 and 'this.onlyNew() ? OB_TABS.filter(t => t[0] !== "types")' in _js222, "") if "_js222" in dir() else None
+
 check("222 사유: 걸린 유형의 이유는 어디서·무엇을·기준의 무엇에 걸리는지 구체적으로 쓰게 한다",
       "① 어디서" in fr180.PROMPT and "② 무엇을" in fr180.PROMPT and "150자 안쪽" in fr180.PROMPT and "어디의 무엇인지 없는 말로 쓰지 않습니다" in fr180.PROMPT, "")
 
