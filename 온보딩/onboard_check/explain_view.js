@@ -343,11 +343,12 @@ if (typeof customElements !== "undefined" && !customElements.get("ob-review")) c
 
   mount(tab) {
     const r = this.r, x = this.x = r.explain || {}, iv = r.images_view || {};
-    this.index("old");
+    const ev0 = this.onlyNew() ? "forest" : "old";   // 신규 방식의 판정이 있으면 그것만 보여 준다 (수정 222). 없을 때만 기존 도구 것
+    this.index(ev0);
     this.info = iv.info || [];
     this.name = x.name || "";
     // 처음 보여 줄 자료: 걸린 문구가 있는 이미지, 문제가 있는 서류
-    this.s = {tab, flt: "all", role: "all", why: true, ev: "old", img: Math.max(0, this.imgs.findIndex(i => i.hits.some(h => h.role === "hit"))),
+    this.s = {tab, flt: "all", role: "all", why: true, ev: ev0, img: Math.max(0, this.imgs.findIndex(i => i.hits.some(h => h.role === "hit"))),
       doc: Math.max(0, this.docs.findIndex(d => d.tone === "bad"))};
     this.opened = new Set();
     const root = this.attachShadow({mode: "open"});
@@ -379,11 +380,10 @@ if (typeof customElements !== "undefined" && !customElements.get("ob-review")) c
     this.docs = (r.docs_view || []).map(d => this.docInfo(d));
     this.texts = (iv.texts || []).map(t => Object.assign({}, t, {hits: this.find(t.text)}));
   }
-  tabs() { return this.r.forest ? [...OB_TABS, ["forest", "신규 방식"]] : OB_TABS; }
+  onlyNew() { return !!(this.r.forest && this.r.forest.final); }
+  tabs() { return this.onlyNew() ? [...OB_TABS.filter(t => t[0] !== "types"), ["forest", "판정 자세히"]] : this.r.forest ? [...OB_TABS, ["forest", "신규 방식"]] : OB_TABS; }
   evSwitch() {
-    if (!(this.r.forest && this.r.forest.final)) return "";
-    const b = (k, ko) => `<button type="button" class="btn" data-act="ev" data-v="${k}" aria-pressed="${this.s.ev === k}">${ko}</button>`;
-    return `<span class="flt" style="margin-left:auto;flex-wrap:nowrap;align-items:center;white-space:nowrap"><span class="muted">보기</span> ${b("old", "기존 도구")}${b("forest", "신규 방식")}</span>`;
+    return "";   // 기존 도구와 나란히 보는 단추는 없앴다 (수정 222)
   }
 
   // ---- 문구 찾기·칠하기 ----
@@ -517,8 +517,7 @@ if (typeof customElements !== "undefined" && !customElements.get("ob-review")) c
   t_sum() {
     const x = this.xv || this.x, items = x.items || [], passed = x.passed || [], asks = obAsks(items), na = x.types_na || [];
     const f = this.r.forest || {}, fo = this.s.ev === "forest", ov = this.x.verdict || this.r.final || "", ko = v => OB_KO[v] || v || "판정 없음";
-    const both = this.evSwitch() ? `<section class="sec"><h3>판정 비교</h3><p>기존 도구 <b>${obEsc(ko(ov))}</b> · 신규 방식 <b>${obEsc(ko(f.final))}</b>${f.confidence != null ? ` (확신 ${Number(f.confidence).toFixed(2)})` : ""}${ov && f.final ? (ov === f.final ? " · 같음" : " · <b>다름</b>") : ""}</p>
-      <p class="muted">지금 보는 쪽: ${fo ? "신규 방식" : "기존 도구"}${fo && f.route ? " · " + obEsc(f.route) : ""}${fo && f.need_human ? " · 사람 확인 필요" : ""}</p></section>` : "";
+    const both = fo ? `<section class="sec"><h3>판정</h3><p><b>${obEsc(ko(f.final))}</b>${f.confidence != null ? ` (확신 ${Number(f.confidence).toFixed(2)})` : ""}${f.route ? " · " + obEsc(f.route) : ""}${f.need_human ? " · 사람 확인 필요" : ""}</p></section>` : "";
     const hitN = [...this.words.values()].filter(g => g.role === "hit").length;
     const stat = (tab, k, v) => `<button type="button" class="stat" data-act="tab" data-tab="${tab}"><span>${k}</span><b>${v}</b></button>`;
     const list = (title, a, tag, more) => a.length ? `<section class="sec"><h3>${title}</h3><${tag} class="asks">${a.map(t => `<li>${obEsc(t)}</li>`).join("")}</${tag}>${more || ""}</section>` : "";
@@ -628,9 +627,6 @@ if (typeof customElements !== "undefined" && !customElements.get("ob-review")) c
     const sets = (f.doc_sets || []).map(d => `<li><b>${obEsc(d.kind)}</b> ${(d.files || []).map(n => `서류 ${obEsc(n)}번`).join(" + ")}${(d.files || []).length > 1 ? " → 한 통으로 봄" : ""}${d.note ? ` <span class="muted">${obEsc(d.note)}</span>` : ""}</li>`).join("");
     const p = f.confidence, first = f.first;
     return `<div class="sum"><div>
-      <section class="sec"><h3>판정 비교</h3><table><tr><th scope="row">기존 도구</th><td>${tag(old)}</td></tr><tr><th scope="row">신규 방식</th><td>${tag(f.final)}
-        ${old && old !== f.final ? ` <span class="note warn" style="margin:0">기존 도구와 다름</span>` : ""}</td></tr></table>
-        <p class="muted" style="margin-top:8px">화면 맨 위 판정은 기존 도구 것입니다. 신규 방식은 나란히 보기만 합니다.</p></section>
       <section class="sec"><h3>이 상품을 이렇게 봤습니다</h3><p>${obEsc(f.product || "-")}</p>${(f.parts || []).length ? `<p class="muted">구성품: ${obEsc(f.parts.join(", "))}</p>` : ""}
         ${sets ? `<h4 style="margin-top:10px">서류 묶음</h4><ul class="asks">${sets}</ul>` : ""}</section>
       <section class="sec"><h3>검수유형별 판정 ${on.length}건</h3>${on.map(item).join("") || `<p class="muted">대상인 검수유형이 없습니다.</p>`}</section></div>

@@ -2927,7 +2927,10 @@ if _ox180:
 # 기존 도구에 붙이기: 판정은 그대로 두고 옆에 기록만
 os.environ.pop("ONBOARD_FOREST", None)
 with tempfile.TemporaryDirectory() as _d180:
+    _new222 = lb.Legacy(os.path.join(HERE, "tests", "fake_engine"), os.path.join(_d180, "n"), allow_api=True)
+    os.environ["ONBOARD_OLD_AI"] = "on"   # 기존 판정만 쓰는 AI 질문도 부르게 해야 두 쪽의 값이 같다 (수정 222)
     _lg180 = lb.Legacy(os.path.join(HERE, "tests", "fake_engine"), _d180, allow_api=True)
+    os.environ.pop("ONBOARD_OLD_AI")
     _asked180 = []
 
     def _gen180(stage, prompt, files=()):
@@ -2939,7 +2942,18 @@ with tempfile.TemporaryDirectory() as _d180:
     os.environ["ONBOARD_FOREST"] = "off"
     _off180 = lb.Legacy(os.path.join(HERE, "tests", "fake_engine"), os.path.join(_d180, "x"), allow_api=True).product({"viid": "1"}, SPEC)
     check("180 연결: 신규 방식이 같은 상품을 따로 판정해 기록한다", _fo180.get("final") in ("APPROVE", "HOLD", "REJECT", "DROP") and _asked180 and _asked180[0][0] == "judge" and "cost_text" in _fo180, _fo180)
-    check("180 연결: 기존 판정에 쓰는 값은 신규 방식을 켜도 꺼도 같다", _on180["facts"] == _off180["facts"] and _on180["unknown"] == _off180["unknown"] and "forest" not in _off180["legacy"])
+    check("180 연결: 기존 판정에 쓰는 값은 신규 방식을 켜도 꺼도 같다 (기존 AI 질문을 켰을 때)", _on180["facts"] == _off180["facts"] and _on180["unknown"] == _off180["unknown"] and "forest" not in _off180["legacy"])
+    _off222 = lb.Legacy(os.path.join(HERE, "tests", "fake_engine"), os.path.join(_d180, "y"), allow_api=True)
+    check("222 기존 판정만 쓰는 AI 질문: 신규 방식을 쓰면 새로 부르지 않고, 신규 방식을 끄거나 설정으로 켜면 부른다",
+          _new222.old_ai is False and _new222.ucache.ask is False and _lg180.old_ai is True and _off222.old_ai is True, (_new222.old_ai, _lg180.old_ai, _off222.old_ai))
+    _n222 = []
+    _new222.md_ask = lambda p: _n222.append(p) or "{}"
+    check("222 기존 판정만 쓰는 AI 질문: 꺼져 있으면 품목·보관·단일 품목 물음이 AI를 부르지 않고 '못 물음'으로 돌아온다",
+          _new222.single_item_ai("가나 세정제", "세정제", "글") is None and _new222.item_pick_ai("가나", "", ["방향제"], "글") is None
+          and _new222.storage_scope_ai(["냉장 보관한 원료"], "") == [] and _new222.ucache._path and not _n222, _n222)
+    _js222 = open(os.path.join(HERE, "onboard_check", "explain_view.js"), encoding="utf-8").read()
+    check("222 화면: 신규 방식의 판정이 있으면 그것만 보여 준다 (기존 도구 단추와 판정 비교 칸이 없다)",
+          "판정 비교" not in _js222 and '${b("old", "기존 도구")}' not in _js222 and 'this.onlyNew() ? "forest" : "old"' in _js222, "")
     _fc180 = _lg180.forest_cost()
     check("180 연결: 비용 요약에 이번 실행의 신규 방식 단계가 잡힌다", _fc180 and _fc180["items"] == 1 and any(r[0] == "숲 보기 + 판정" for r in _fc180["rows"]), _fc180)
     check("180 연결: 모델 칸을 비워 둬도 실제 모델 이름으로 단가를 찾는다 (단가 모름이 아님)", _lg180.forest_cfg["stages"]["judge"]["model"] and not _fo180["cost"]["judge"]["unknown"] and _fo180["cost_usd"] > 0, (_lg180.forest_cfg["stages"]["judge"], _fo180.get("cost")))
@@ -3612,7 +3626,10 @@ check("220 쉬운 상품: 싼 모델이 걸린 유형이 있다고 하면 원래
       _d220 == ["easy", "main"] and _b220["final"] == "DROP" and _b220["judge_model"] == "gemini-3.8-flash" and any("원래 모델로 다시 판정" in n for n in _b220["notes"]), (_d220, _b220.get("notes")))
 check("220 쉬운 상품: 구비서류가 있는 상품은 처음부터 원래 모델이 판정한다", _f220 == ["main"] and _e220["judge_model"] == "gemini-3.8-flash", _f220)
 check("220 답을 짧게: 판정 글에 길이 제한이 들어 있다 (이유 한 문장, 근거 구절 80자·2개까지, 대상 아닌 유형은 비움)",
-      "reason은 한 문장 60자 안쪽" in fr180.PROMPT and "많아야 2개" in fr180.PROMPT and "80자까지" in fw209.STEP_FORMAT, "")
+      "reason은 15자 안쪽" in fr180.PROMPT and "많아야 2개" in fr180.PROMPT and "80자까지" in fw209.STEP_FORMAT, "")
+
+check("222 사유: 걸린 유형의 이유는 어디서·무엇을·기준의 무엇에 걸리는지 구체적으로 쓰게 한다",
+      "① 어디서" in fr180.PROMPT and "② 무엇을" in fr180.PROMPT and "150자 안쪽" in fr180.PROMPT and "어디의 무엇인지 없는 말로 쓰지 않습니다" in fr180.PROMPT, "")
 
 print()
 print(f"{'실패 ' + str(len(fails)) + '건: ' + ', '.join(fails) if fails else '전부 통과'}")

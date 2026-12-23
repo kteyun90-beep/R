@@ -16,13 +16,13 @@
   "onboard_check/doc_rules.py": "b01f8f5436e2",
   "onboard_check/engine.py": "621d463ef5ff",
   "onboard_check/explain.py": "b327c521e7f6",
-  "onboard_check/explain_view.js": "d9443baf6da2",
-  "onboard_check/forest.py": "601f795d95aa",
+  "onboard_check/explain_view.js": "53ab39a94e6c",
+  "onboard_check/forest.py": "7fcfbf63d8c6",
   "onboard_check/forest_steps.py": "61c8cb9e9a1e",
   "onboard_check/forest_walk.py": "712f3338e142",
   "onboard_check/imgcheck.py": "982af3f581d2",
   "onboard_check/label_match.py": "4a21bdf05a69",
-  "onboard_check/legacy_bridge.py": "1e367ff8bd70",
+  "onboard_check/legacy_bridge.py": "47bc346b48f8",
   "onboard_check/msds.py": "d208a36a7baf",
   "onboard_check/page_input.py": "a48f233a4cb1",
   "onboard_check/read_help.py": "52443634e122",
@@ -52,5 +52,5 @@
   "rules/word_lists.json": "dfe284d21807"
  },
  "fix": 185,
- "sig": "0d6453"
+ "sig": "a38960"
 }

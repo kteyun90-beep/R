@@ -2442,6 +2442,8 @@ class UnderstandCache:
             if os.path.exists(p):
                 with open(p, encoding="utf-8") as f:
                     return fix_pet_food(json.load(f), product_name)
+            if not getattr(self, "ask", True):   # 신규 방식만 쓸 때는 새로 묻지 않는다 (수정 222). 못 읽은 자료로 치지 않는다
+                return {}
             if not self.allow_api:
                 self.last_failed = "저장된 상품 이해 결과 없음 (--no-api)"
                 return {}
@@ -2652,6 +2654,7 @@ def _percent_of(conc):
 
 
 class Legacy:
+    old_ai = True   # 기존 판정만 쓰는 AI 질문을 새로 부를지 (수정 222). __init__에서 정한다
     def __init__(self, engine_root, cache_dir, allow_api=True, vision_plus=True):
         root = os.path.abspath(engine_root)
         if not os.path.isdir(os.path.join(root, "engine")):
@@ -2705,6 +2708,9 @@ class Legacy:
         self.d2_dir = os.path.join(cache_dir, "decision2")
         self.d2_cfg = d2.load()  # 판단 전용 AI 비교 모드 설정. 없으면 None (아무것도 하지 않음)
         self._forest_init(cache_dir)  # 신규 방식(숲 보기) 설정과 비용 장부 (수정 180)
+        # 기존 판정만 쓰는 AI 질문(상품 파악, 보관 문장·품목 가리기, 의료기기 품목 물음 등)을 새로 부를지 (수정 222).
+        # 신규 방식을 쓰면 부르지 않는다(저장된 답은 그대로 쓴다). 이미지·서류 읽기는 신규 방식도 쓰므로 그대로다. 되돌리기: ONBOARD_OLD_AI=on
+        self.old_ai = not self.forest_cfg or os.environ.get("ONBOARD_OLD_AI", "").lower() == "on"
         self.scope_last = {}  # 마지막 상품의 보관 문장 구분 답 {문장: product|process|unclear} (비교 기록용)
         self.doc_ask = self._doc_ask_llm  # 테스트에서 바꿔 끼울 수 있다
         self._doc_fail_note = {}  # viid → 끝내 못 읽은 서류가 어떤 파일인지
@@ -2715,6 +2721,7 @@ class Legacy:
         self._s3_memo = {}
         self.timing = {}
         self.ucache = UnderstandCache(os.path.join(cache_dir, "understand"), allow_api)
+        self.ucache.ask = self.old_ai
         self.classify.understand_product = self.ucache.wrap(self.classify.understand_product)
         for mod, name in ((self.classify, "_get_neo4j"), (self.de, "_get_driver")):
             if hasattr(mod, name):
@@ -3298,7 +3305,7 @@ class Legacy:
                 return json.load(f)
         except (OSError, ValueError):
             pass
-        if not self.allow_api:
+        if not self.allow_api or not getattr(self, "old_ai", True):  # 기존 판정만 쓰는 질문은 신규 방식을 쓸 때 새로 묻지 않는다 (수정 222)
             return None
         try:
             ans = _parse_vision({"result": self.md_ask(TF_PROMPT.format(name=name, text=text[:AI_TEXT_MAX])) or ""})
@@ -3327,7 +3334,7 @@ class Legacy:
         except (OSError, ValueError):
             pass
         if ans is None:
-            if not self.allow_api:
+            if not self.allow_api or not getattr(self, "old_ai", True):
                 return None
             try:
                 raw = _parse_vision({"result": self.md_ask(STORAGE_AI_PROMPT.format(ptype=ptype or "-", text=text, labels=labels)) or ""})
@@ -3358,7 +3365,7 @@ class Legacy:
                 return json.load(f)
         except (OSError, ValueError):
             pass
-        if not self.allow_api:
+        if not self.allow_api or not getattr(self, "old_ai", True):
             return None
         try:
             raw = _parse_vision({"result": self.md_ask(SCENT_AI_PROMPT.format(word=word, name=name, text=text or "-")) or ""})
@@ -3384,7 +3391,7 @@ class Legacy:
                 return json.load(f)
         except (OSError, ValueError):
             pass
-        if not self.allow_api:
+        if not self.allow_api or not getattr(self, "old_ai", True):
             return None
         try:
             raw = _parse_vision({"result": self.md_ask(ITEM_PICK_PROMPT.format(name=name, ptype=ptype or "-", cands=", ".join(cands), text=text or "-")) or ""})
@@ -3452,7 +3459,7 @@ class Legacy:
                 return json.load(f)
         except (OSError, ValueError):
             pass
-        if not self.allow_api:
+        if not self.allow_api or not getattr(self, "old_ai", True):
             return None
         try:
             raw = _parse_vision({"result": self.md_ask(SINGLE_AI_PROMPT.format(word=word, name=name, text=text or "-")) or ""})
@@ -3483,7 +3490,7 @@ class Legacy:
         except (OSError, ValueError):
             pass
         if ans is None:
-            if not self.allow_api:
+            if not self.allow_api or not getattr(self, "old_ai", True):
                 return []
             try:
                 raw = _parse_vision({"result": self.md_ask(SCOPE_AI_PROMPT.format(ptype=ptype or "-", lines=lines)) or ""})
@@ -3518,7 +3525,7 @@ class Legacy:
                 return json.load(f)
         except (OSError, ValueError):
             pass
-        if not self.allow_api:
+        if not self.allow_api or not getattr(self, "old_ai", True):
             return None
         try:
             ans = _parse_vision({"result": self.md_ask(LANG_PROMPT.format(name=name, text=text)) or ""})
@@ -3554,7 +3561,7 @@ class Legacy:
                 return wj.clean_answer(json.load(f), words, text)
         except (OSError, ValueError):
             pass
-        if not self.allow_api:
+        if not self.allow_api or not getattr(self, "old_ai", True):
             return {}
         try:
             raw = _parse_vision({"result": self.md_ask(prompt) or ""})
@@ -3636,7 +3643,7 @@ class Legacy:
                     return json.load(f).get("answer")
             except (OSError, ValueError):
                 pass
-        if not self.allow_api:
+        if not self.allow_api or not getattr(self, "old_ai", True):
             return None
         try:
             ans = parse_md_answer(self.md_ask(MD_ITEM_PROMPT.format(
@@ -3683,7 +3690,7 @@ class Legacy:
                 return d["words"], d.get("device"), d.get("why", "")
             except (OSError, ValueError, KeyError):
                 pass
-        if not self.allow_api:
+        if not self.allow_api or not getattr(self, "old_ai", True):
             return None
         if not cdn:
             return "fail"
@@ -3909,7 +3916,7 @@ class Legacy:
         except (OSError, ValueError):
             pass
         if raw is None:
-            if not self.allow_api:
+            if not self.allow_api or not getattr(self, "old_ai", True):
                 return None
             try:
                 raw = _parse_vision({"result": self.md_ask(prompt) or ""})
