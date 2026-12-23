@@ -3453,6 +3453,14 @@ check("213 번호 대조: 서류에 적힌 번호와 이 상품의 번호를 코
 check("213 확약서에서 볼 것: 자필 서명은 직인이 아님, 동일제품확약서의 번호·제품명·판매자명·도장, 확약서 세트의 라벨에 제조·수입사",
       all(any(w in x for x in _crit180["types"]["DG"]["docs"]) for w in ("자필 서명만 있는 것은 직인이 아니다", "동일제품확약서: 상품 목록", "동일제품확약서: 판매자명", "제조사나 수입사를 알 수 있어야")), "")
 
+# ---- 214. 영문 MSDS에서 위험물로 나오면 등록불가, 확약서 양식 선택, 견줄 곳 ----
+_w214 = lambda **k: fs209.walk("DG", dict({"D1": "no", "D2": "no", "D3": "yes", "D4": "yes", "D5": "no", "D6": "MSDS", "D9": "no"}, **k))
+check("214 영문 MSDS: 위험물로 나오면 등록불가, 아니면 국문 MSDS 요청으로 반려",
+      _w214(D9e="yes")["verdict"] == "DROP" and _w214(D9e="no")["verdict"] == "REJECT" and _w214(D9e="no")["ask"] == "국문 MSDS 요청", "")
+check("214 기준: 확약서의 동일·상이 양식이 틀리면 반려, 파일을 나눠 낸 것은 반려 사유가 아님, 제조·수입사명은 라벨·상세와 견줌",
+      any("맞지 않는 양식이거나" in x for x in _crit180["types"]["DG"]["verdict"]) and any("한 파일로 냈든 여러 파일로 따로 냈든" in x and "양식의 종류가 틀린 것" in x for x in _crit180["common"])
+      and any("라벨이나 상세페이지에서 읽히는 제조·수입사명과 견주고" in x for x in _crit180["common"]) and "서식·양식 차이" not in json.dumps(_crit180, ensure_ascii=False), "")
+
 print()
 print(f"{'실패 ' + str(len(fails)) + '건: ' + ', '.join(fails) if fails else '전부 통과'}")
 sys.exit(1 if fails else 0)

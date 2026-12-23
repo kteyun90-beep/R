@@ -1334,6 +1334,44 @@
    },
    "verdict": "DROP",
    "why": "확약서로 대신할 수 없는 품목은 등록불가 (가이드 70쪽)"
+  },
+  {
+   "id": 89,
+   "when": "12-23",
+   "what": "영문 MSDS뿐인데 인화점 93℃",
+   "materials": "서류: 영문 MSDS(15번 없음, Flash point 93℃), 동일제품확약서, 라벨",
+   "type": "DG",
+   "answers": {
+    "D1": "no",
+    "D2": "no",
+    "D3": "yes",
+    "D4": "yes",
+    "D5": "no",
+    "D6": "MSDS",
+    "D9": "no",
+    "D9e": "yes"
+   },
+   "verdict": "DROP",
+   "why": "위험물로 나오면 국문을 요청하지 않고 등록불가 (가이드 62쪽, 사용자 결정)"
+  },
+  {
+   "id": 90,
+   "when": "12-23",
+   "what": "영문 MSDS뿐이고 위험물로 나오지 않음",
+   "materials": "서류: 영문 MSDS(Flash point: not applicable), 라벨",
+   "type": "DG",
+   "answers": {
+    "D1": "no",
+    "D2": "no",
+    "D3": "yes",
+    "D4": "yes",
+    "D5": "no",
+    "D6": "MSDS",
+    "D9": "no",
+    "D9e": "no"
+   },
+   "verdict": "REJECT",
+   "why": "국문 MSDS 요청 (체크리스트 1.2.1)"
   }
  ]
 }
