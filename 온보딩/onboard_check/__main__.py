@@ -348,6 +348,9 @@ def _forest_test(a):
     leg = lb.Legacy(a.engine_root, a.cache, allow_api=True)
     if not leg.forest_cfg:
         sys.exit("신규 방식이 꺼져 있습니다 (rules/forest.json 의 on)")
+    if a.model:
+        leg.forest_cfg["stages"]["judge"]["model"] = a.model
+    print(f"판정 모델: {leg._forest_model('judge')[0]}")
     print(f"시험 문제 {len(cases)}개를 판정 AI에 묻습니다 (문제마다 한 번 호출, 같은 문제는 저장된 답을 씁니다)")
     rows, by = [], {}
     for c in cases:
@@ -665,6 +668,7 @@ def main(argv=None):
     g.add_argument("engine_root", help="engine/ 폴더가 들어 있는 상위 폴더")
     g.add_argument("--limit", type=int, default=0, help="앞에서부터 몇 문제만")
     g.add_argument("--type", action="append", help="이 검수유형만 (DG, CF, ML, MD, HPG, SC, TG, ALL)")
+    g.add_argument("--model", default="", help="판정 모델을 바꿔서 시험 (예: gemini-2.5-flash). 두 모델의 결과를 견줄 때")
     g.add_argument("--cache", default="local")
     g.set_defaults(fn=_forest_test)
 

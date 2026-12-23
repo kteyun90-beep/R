@@ -4004,9 +4004,9 @@ class Legacy:
         with open(p, "w", encoding="utf-8") as f:
             json.dump(data, f, ensure_ascii=False)
 
-    def _forest_gen(self, stage, prompt, files=()):
+    def _forest_gen(self, stage, prompt, files=(), model=None):
         """글(과 파일)을 AI에 한 번 묻는다 → (답, 들어간 토큰, 나온 토큰, 어림 여부, 새로 불렀는지). 같은 질문은 저장해 둔 답을 쓴다."""
-        model, loc = self._forest_model(stage)
+        model, loc = (model, self._forest_model(stage)[1]) if model else self._forest_model(stage)
         # 오늘 날짜는 저장 키에서 뺀다: 날이 바뀌었다고 같은 상품을 다시 묻지 않게 (수정 194)
         h = hashlib.md5((model + "\n" + re.sub(re.escape(fr.TODAY_MARK) + r" \d{4}-\d{2}-\d{2}", fr.TODAY_MARK, prompt)).encode("utf-8"))
         for data, mime in files:
@@ -4112,9 +4112,11 @@ class Legacy:
 
     def forest_run(self, out):
         """상품 하나를 신규 방식으로 판정해 out["legacy"]["forest"]에 적는다. 기존 판정에는 영향이 없다."""
+        easy = str(self.forest_cfg["stages"]["judge"].get("easy_model") or "") if os.environ.get("ONBOARD_FOREST_EASY", "").lower() != "off" else ""
         res = fr.run(out, self.forest_cfg, self.forest_crit, lambda p: self.forest_gen("judge", p),
                      self._forest_sure if self.d2_cfg else None, self._forest_find, self._forest_relook(out.get("id")),
-                     self.book, load_dgtg(), today=time.strftime("%Y-%m-%d"))
+                     self.book, load_dgtg(), today=time.strftime("%Y-%m-%d"),
+                     ask_easy=(lambda p: self.forest_gen("judge", p, model=easy)) if easy else None)
         self.book.items += 1
         res["cost_usd"] = round(cb.item_cost(res.get("cost")), 6)
         res["cost_text"] = self.book.fmt(res["cost_usd"])

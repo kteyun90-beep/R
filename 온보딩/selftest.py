@@ -3579,6 +3579,37 @@ _r219b = _go219("APPROVE")
 check("219 전체 흐름: AI가 승인이라고 해도 단계로 걸은 판정이 등록불가면 어긋난 것으로 의심 단계에 남긴다",
       _r219b["steps"]["types"]["DG"]["verdict"] == "DROP" and bool(_r219b["steps"].get("doubts")), {k: v for k, v in _r219b["steps"].items() if k != "types"})
 
+# ---- 220. 쉬운 상품(구비서류 없음)은 싼 모델이 먼저 판정, 걸리면 원래 모델이 다시. 답은 짧게 ----
+def _run220(prod, easy_ans, main_ans):
+    cfg = _copy209.deepcopy(_cfg180)
+    cfg["steps"]["mode"] = "record"
+    cfg["stages"]["judge"]["easy_model"] = "gemini-2.5-flash"
+    cfg["stages"]["judge"]["model"] = "gemini-3.8-flash"
+    calls = []
+
+    def easy(p):
+        calls.append("easy")
+        return easy_ans, 100, 50, False, True
+
+    def main(p):
+        calls.append("main")
+        return main_ans, 100, 50, False, True
+    return fr180.run(prod, cfg, _crit180, main, None, None, None, None, {}, today="2026-12-23", ask_easy=easy), calls
+
+
+_ok220 = _ans209([("C0", "", "no", ""), ("N1", "", "no", "")], "APPROVE")
+_bad220 = _ans209([("C0", "", "no", ""), ("N1", "", "yes", "보관방법: 5~25℃에서 보관하세요"), ("N2", "", "yes", "보관방법: 5~25℃에서 보관하세요")], "DROP")
+_a220, _c220 = _run220(_P209, _ok220, _bad220)
+_b220, _d220 = _run220(_P209, _bad220, _bad220)
+_e220, _f220 = _run220(_P219, _ok220, _all219(_DG219, "DROP"))
+check("220 쉬운 상품: 서류가 없고 싼 모델이 걸린 것 없다고 하면 그 판정을 쓴다 (원래 모델을 부르지 않음)",
+      _c220 == ["easy"] and _a220["final"] == "APPROVE" and _a220["judge_model"] == "gemini-2.5-flash", (_c220, _a220.get("final")))
+check("220 쉬운 상품: 싼 모델이 걸린 유형이 있다고 하면 원래 모델이 다시 판정한다",
+      _d220 == ["easy", "main"] and _b220["final"] == "DROP" and _b220["judge_model"] == "gemini-3.8-flash" and any("원래 모델로 다시 판정" in n for n in _b220["notes"]), (_d220, _b220.get("notes")))
+check("220 쉬운 상품: 구비서류가 있는 상품은 처음부터 원래 모델이 판정한다", _f220 == ["main"] and _e220["judge_model"] == "gemini-3.8-flash", _f220)
+check("220 답을 짧게: 판정 글에 길이 제한이 들어 있다 (이유 한 문장, 근거 구절 80자·2개까지, 대상 아닌 유형은 비움)",
+      "reason은 한 문장 60자 안쪽" in fr180.PROMPT and "많아야 2개" in fr180.PROMPT and "80자까지" in fw209.STEP_FORMAT, "")
+
 print()
 print(f"{'실패 ' + str(len(fails)) + '건: ' + ', '.join(fails) if fails else '전부 통과'}")
 sys.exit(1 if fails else 0)

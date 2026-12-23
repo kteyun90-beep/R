@@ -208,19 +208,22 @@ PROMPT = """당신은 온라인 쇼핑몰의 상품 입점 검수 담당자입�
 {bundle}
 
 JSON 하나만 답하세요. 형식:
-{{"product": "이 상품이 무엇인지 한두 문장", "parts": ["구성품·증정품"],
- "doc_sets": [{{"kind": "서류 종류", "files": [서류 번호], "note": "나눠 낸 것을 합쳤는지, 한 통으로 보아 빠진 것"}}],
+{{"product": "이 상품이 무엇인지 한 문장", "parts": ["구성품·증정품"],
+ "doc_sets": [{{"kind": "서류 종류", "files": [서류 번호], "note": "나눠 낸 것을 합쳤는지, 한 통으로 보아 빠진 것 (없으면 빈 문자열)"}}],
  "types": [{{"type": "{type_keys} 중 하나", "target": "yes|no|unclear", "verdict": "APPROVE|REJECT|DROP|HOLD|NA",
-   "reason": "판정 이유 한두 문장 (무엇을 보고 그렇게 판단했는지, 구성품이 여럿이면 어느 구성품 때문인지)",
-   "by_part": [{{"part": "구성품 이름", "verdict": "APPROVE|REJECT|DROP|HOLD|NA", "why": "한 줄"}}],
+   "reason": "판정 이유 한 문장 (무엇을 보고 그렇게 판단했는지, 구성품이 여럿이면 어느 구성품 때문인지)",
+   "by_part": [{{"part": "구성품 이름", "verdict": "APPROVE|REJECT|DROP|HOLD|NA", "why": "짧은 한 줄"}}],
    "quotes": [{{"src": "자료 이름표 (예: 상세 이미지 3번째, 구비서류 2번, 상품명)", "text": "근거가 된 원문 구절을 고치지 말고 그대로"}}],
-   "checks": [{{"item": "서류 점검 항목", "state": "ok|bad|unknown", "note": "어느 서류에서 무엇을 보았는지"}}],
-   "ask": "셀러에게 요청할 것 (없으면 빈 문자열)", "ref": "따른 기준의 이름만 짧게 (예: 위험물 서류 세트, 가이드 27쪽. 기준 문장을 옮겨 적지 않는다)"}}]}}
+   "checks": [{{"item": "서류 점검 항목", "state": "ok|bad|unknown", "note": "서류 번호와 본 것만 짧게"}}],
+   "ask": "셀러에게 요청할 것 한 문장 (없으면 빈 문자열)", "ref": "따른 기준의 이름만 짧게 (예: 위험물 서류 세트, 가이드 27쪽. 기준 문장을 옮겨 적지 않는다)"}}]}}
 - types에는 {type_keys} 를 모두 한 번씩 넣습니다. 대상이 아니면 target "no", verdict "NA", reason에 왜 대상이 아닌지.
 - 구성품·증정품이 둘 이상이면 대상인 유형마다 by_part에 parts의 구성품을 빠짐없이 하나씩 적고, verdict는 그중 가장 무거운 것으로 합니다. 구성품이 하나뿐이면 by_part는 비워도 됩니다.
 - 서류 점검(checks)은 서류를 보는 유형에서만, 합친 한 통을 기준으로 채웁니다. item에는 기준의 '서류에서 볼 것'에 적힌 항목만 넣습니다.
 - reason과 ask에는 APPROVE·REJECT 같은 코드를 쓰지 않고 우리말로 적습니다.
-- 읽지 못한 자료 때문에 판단할 수 없으면 verdict "HOLD"와 무엇을 못 읽었는지."""
+- 읽지 못한 자료 때문에 판단할 수 없으면 verdict "HOLD"와 무엇을 못 읽었는지.
+- 짧게 씁니다 (답이 길수록 비용이 듭니다). reason은 한 문장 60자 안쪽, 대상이 아닌 유형의 reason은 15자 안쪽('식품 아님', '가스 제품 아님'). ask는 한 문장.
+  quotes는 판정을 가른 구절만 유형마다 많아야 2개, 구절은 원문 그대로의 한 토막으로 80자까지. 대상이 아닌 유형과 승인인 유형은 quotes·checks·by_part를 비웁니다(걸린 것이 없을 때).
+  같은 말을 reason, ask, note에 되풀이하지 않습니다."""
 
 
 def prompt_of(crit, bundle_text, refs="", today=""):
@@ -416,7 +419,7 @@ EXTRA_Q = ("위 판정 이유가, 함께 적힌 판정 기준에 없는 것을 �
            "예를 들어 서류의 작성일자, 파일을 나눠 낸 것, 쪽 순서, 서식 차이처럼 기준에 적히지 않은 것을 사유로 들었으면 예. 기준에 적힌 항목만으로 판정했으면 아니오.")
 
 
-def run(product, cfg, crit, ask_judge, ask_sure=None, find=None, relook=None, book=None, table=None, today=""):
+def run(product, cfg, crit, ask_judge, ask_sure=None, find=None, relook=None, book=None, table=None, today="", ask_easy=None):
     """상품 하나를 신규 방식으로 판정한다. 실패해도 예외를 내지 않고 {"error": …}를 돌려준다.
 
     ask_judge(prompt) → (답 글자, 들어간 토큰, 나온 토큰, 어림 여부, 새로 불렀는지)
@@ -463,13 +466,33 @@ def run(product, cfg, crit, ask_judge, ask_sure=None, find=None, relook=None, bo
         if not st["judge"]["on"]:
             out["error"] = "숲 보기 단계가 꺼져 있음"
             return out
-        ans, tin, tout, approx, fresh = ask_judge(prompt)
-        spend("judge", model("judge"), tin, tout, approx, fresh)
-        raw = parse(ans)
-        if raw is None:
-            out["error"] = "AI 답을 읽지 못함 (형식이 다름)"
-            return out
-        res = verify(raw, sources, crit)
+        # 쉬운 상품(구비서류가 없는 상품)은 싼 모델이 먼저 판정한다 (수정 220). 걸린 유형이 하나라도 있거나 대상인지 모르겠다고 하면 원래 모델이 다시 판정한다
+        easy_model = str(st["judge"].get("easy_model") or "")
+        raw = res = None
+        if ask_easy and easy_model and easy_model != model("judge") and not any(s["kind"] == "doc" for s in sources):
+            try:
+                ans, tin, tout, approx, fresh = ask_easy(prompt)
+                spend("judge", easy_model, tin, tout, approx, fresh)
+                raw = parse(ans)
+                res = verify(raw, sources, crit) if raw else None
+            except Exception as e:
+                out["notes"].append(f"쉬운 상품 판정을 하지 못함: {type(e).__name__}")
+                raw = res = None
+            hard = [t["name"] for t in (res or {}).get("types") or [] if t["verdict"] in ("REJECT", "DROP", "HOLD") or t.get("target") == "unclear"]
+            if res is None or hard:
+                out["notes"].append("쉬운 상품으로 보고 먼저 판정 → " + ("답을 읽지 못해" if res is None else "걸린 유형(" + ", ".join(hard[:4]) + ")이 있어") + " 원래 모델로 다시 판정")
+                raw = res = None
+            else:
+                out["judge_model"] = easy_model
+        if res is None:
+            ans, tin, tout, approx, fresh = ask_judge(prompt)
+            spend("judge", model("judge"), tin, tout, approx, fresh)
+            raw = parse(ans)
+            if raw is None:
+                out["error"] = "AI 답을 읽지 못함 (형식이 다름)"
+                return out
+            res = verify(raw, sources, crit)
+            out["judge_model"] = model("judge")
         out.update({k: res[k] for k in ("final", "product", "parts", "doc_sets", "types")})
         out["notes"] += res["notes"]
 
