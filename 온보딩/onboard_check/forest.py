@@ -95,9 +95,14 @@ def sources_of(product):
                     "why": str(r.get("why") or "")})
     if not iv and str((p.get("text") or {}).get("vision") or "").strip():
         out.append({"src": "상세 이미지 글자", "text": str(p["text"]["vision"]), "kind": "image", "read": True})
+    ours = set(re.findall(r"\d{6,}", " ".join(x for x in info if x.startswith("상품 번호"))))
     for d in p.get("doc_view") or []:
         # 파일 하나만 보고 붙인 '일부 쪽만 있음'·'미완성' 꼬리표는 넣지 않는다. 다 들어왔는지는 합친 한 통에서 본다 (수정 194)
         lines = [f"{k}: {_FILE_FLAG_RE.sub('', str(v)).strip()}" for k, v in d.get("fields") or [] if k != "페이지"]
+        theirs = set(re.findall(r"\d{6,}", " ".join(str(v) for k, v in d.get("fields") or [] if k == "서류에 적힌 상품 번호")))
+        if ours and theirs:   # 번호 대조는 코드가 한다 (수정 213). AI가 긴 번호를 눈으로 견주다 틀리지 않게
+            same = sorted(ours & theirs)
+            lines.append("(코드 대조) 서류에 적힌 번호 가운데 이 상품의 번호와 같은 것: " + (", ".join(same) if same else "없음 (서류의 번호는 다른 상품의 것으로 보임)"))
         head = " · ".join(x for x in (str(d.get("kind") or ""), str(d.get("label") or ""), str(d.get("name") or "")) if x)
         out.append({"src": f"구비서류 {d.get('no')}번", "text": "\n".join(lines), "kind": "doc", "no": d.get("no"), "head": head,
                     "read": bool(d.get("read")), "why": str(d.get("note") or "")})

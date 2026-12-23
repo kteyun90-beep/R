@@ -3443,6 +3443,16 @@ _s212 = fr180.sources_of(dict(_P180, image_view=dict(_P180["image_view"], info=[
 check("212 상품 정보: 서류의 번호·업체명과 견줄 이 상품의 제조사·판매자명·상품 번호를 신규 방식 자료에 넣는다",
       any(s["src"] == "상품 정보" and "제조사: 다라화학" in s["text"] and "9001, 77" in s["text"] for s in _s212) and not any(s["src"] == "상품 정보" for s in _src180), "")
 
+# ---- 213. 서류의 상품 번호는 코드가 이 상품의 번호와 견준다, 확약서에서 볼 것을 가이드대로 ----
+_iv213 = dict(_P180["image_view"], info=[["상품 번호 (서류 대조에 쓴 것)", "9001000, 7700123"]])
+_dv213 = lambda ids: [dict(_P180["doc_view"][1], fields=[["직인", "도장 있음"], ["서류에 적힌 상품 번호", ids]])]
+_t213 = lambda ids: next(s["text"] for s in fr180.sources_of(dict(_P180, image_view=_iv213, doc_view=_dv213(ids))) if s["kind"] == "doc")
+check("213 번호 대조: 서류에 적힌 번호와 이 상품의 번호를 코드가 견주어 그 결과를 서류 글에 적는다. 견줄 번호가 없으면 적지 않는다",
+      "같은 것: 7700123" in _t213("옵션 7700123, 등록상품 5550001") and "같은 것: 없음" in _t213("5550001") and "(코드 대조)" not in _t213("번호 없음")
+      and "(코드 대조)" not in next(s["text"] for s in _src180 if s["src"] == "구비서류 2번"), _t213("5550001"))
+check("213 확약서에서 볼 것: 자필 서명은 직인이 아님, 동일제품확약서의 번호·제품명·판매자명·도장, 확약서 세트의 라벨에 제조·수입사",
+      all(any(w in x for x in _crit180["types"]["DG"]["docs"]) for w in ("자필 서명만 있는 것은 직인이 아니다", "동일제품확약서: 상품 목록", "동일제품확약서: 판매자명", "제조사나 수입사를 알 수 있어야")), "")
+
 print()
 print(f"{'실패 ' + str(len(fails)) + '건: ' + ', '.join(fails) if fails else '전부 통과'}")
 sys.exit(1 if fails else 0)
