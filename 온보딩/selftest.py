@@ -3628,6 +3628,137 @@ check("220 쉬운 상품: 구비서류가 있는 상품은 처음부터 원래 �
 check("220 답을 짧게: 판정 글에 길이 제한이 들어 있다 (이유 한 문장, 근거 구절 80자·2개까지, 대상 아닌 유형은 비움)",
       "reason은 15자 안쪽" in fr180.PROMPT and "많아야 2개" in fr180.PROMPT and "80자까지" in fw209.STEP_FORMAT, "")
 
+# ---- 224. 형식승인 조회를 더 기다리고 다시 묻기, 컴퓨터 OCR·클라우드 글자 읽기 비교(기록만), 문지기(기록만 / 켬) ----
+import types as _ty224
+import urllib as _ul224
+from onboard_check import gate as gt224, ocr_read as oc224
+
+_calls224 = []
+
+
+def _kq224(fails, err=TimeoutError):
+    mod = _ty224.SimpleNamespace(urllib=_ul224, KFI_URL="https://kfi.test/x")
+
+    def q(no):
+        try:
+            mod.urllib.request.urlopen("req")
+        except Exception as e:  # 바꿔 끼운 urlopen이 진짜 urlopen을 timeout과 함께 부르려다 난 오류 (주소가 아님)
+            _calls224.append(type(e).__name__)
+        if len(_seen) < fails:
+            _seen.append(1)
+            raise err("느림")
+        return [{"업체명": "가나소방"}]
+    _seen = []
+    mod.query_kfi = q
+    return mod
+
+
+_m224 = _kq224(2)
+_r224, _w224 = lb.kfi_query(lambda: _m224, "가-1", (1, 2, 3), sleep=lambda s: None)
+check("224 형식승인 조회: 시간 초과면 더 오래 기다리며 다시 묻고, 끝나면 조회 모듈을 원래대로 돌려 놓는다",
+      _r224 == [{"업체명": "가나소방"}] and _w224 == "" and _m224.urllib is _ul224, (_r224, _w224))
+_r224b, _w224b = lb.kfi_query(lambda: _kq224(9), "가-1", (1, 2), sleep=lambda s: None)
+check("224 형식승인 조회: 끝까지 안 되면 몇 번 물었는지와 함께 실패 까닭을 준다", _r224b is None and "2번 시도" in _w224b and "TimeoutError" in _w224b, _w224b)
+_r224c, _w224c = lb.kfi_query(lambda: _kq224(9, ValueError), "가-1", (1, 2, 3), sleep=lambda s: None)
+check("224 형식승인 조회: 시간 문제가 아닌 오류는 다시 묻지 않는다", _r224c is None and "1번 시도" in _w224c, _w224c)
+with tempfile.TemporaryDirectory() as _d224:
+    _l224 = lb.Legacy.__new__(lb.Legacy)
+    _l224.allow_api, _l224.kfi_dir = True, _d224
+    os.makedirs(_d224, exist_ok=True)
+    with open(os.path.join(_d224, "가-7.json"), "w", encoding="utf-8") as _f224:
+        json.dump([{"업체명": "다라소방"}], _f224, ensure_ascii=False)
+    check("224 형식승인 조회: 한 번 조회된 번호는 저장해 둔 것을 쓴다 (사이트를 다시 부르지 않음)", _l224.kfi_rows("가-7") == [{"업체명": "다라소방"}], "")
+
+check("224 OCR 글자: 온전한 글, 깨진 글, 글자가 거의 없는 것을 가른다",
+      oc224.quality("직사광선을 피해 서늘한 곳에 보관하세요") == "ok" and oc224.quality("ㅁ") == "empty" and oc224.quality("가 나 다 라 마 바 사 아 자 차 카 타 파 하 거 너") == "poor"
+      and oc224.quality("직사광선을 피해 서늘한 곳에 보관하세요", 0.3) == "poor", "")
+check("224 OCR 글자: AI는 읽었는데 OCR에 없는 판정 낱말·숫자를 찾는다 (띄어쓰기는 무시)",
+      oc224.missed("개봉후 냉장 보관", "개봉 후 냉장 보관 0~10℃") == ["0~10℃"[2:]] or oc224.missed("개봉후 냉장 보관", "개봉 후 냉장 보관 0~10℃") == ["10℃"],
+      oc224.missed("개봉후 냉장 보관", "개봉 후 냉장 보관 0~10℃"))
+check("224 OCR 글자: 같은 내용이면 놓친 것이 없다", oc224.missed("인화점 23 ℃, 에탄올 60%", "인화점 23℃ 에탄올 60 %") == [] and oc224.important("인화점 23℃") and not oc224.important("부드러운 면 수건"), "")
+_ct224 = oc224.cloud_text(b"img", opener=lambda body: json.dumps({"responses": [{"fullTextAnnotation": {"text": "보관온도 5℃"}}]}).encode("utf-8") if b"DOCUMENT_TEXT_DETECTION" in body else b"{}")
+check("224 클라우드 글자 읽기: 답에서 글자를 꺼낸다", _ct224[0] == "보관온도 5℃", _ct224)
+
+_gc224 = gt224.load()
+_src224 = lambda name, text, doc=False: [{"src": "상품명", "text": name, "kind": "name"}, {"src": "상세 이미지 1번째", "text": text, "kind": "image"}] + ([{"src": "구비서류 1번", "text": "x", "kind": "doc"}] if doc else [])
+_ask224 = lambda p: (lambda text, q: (p, 10, 1, False, True, ""))
+_g1 = gt224.decide(_src224("사아 면 수건 5장", "부드러운 면 100%"), _crit180, _gc224, ask=_ask224(0.02))
+_g2 = gt224.decide(_src224("가나 차량용 방향제", "은은한 향"), _crit180, _gc224, ask=_ask224(0.02))
+_g3 = gt224.decide(_src224("사아 면 수건 5장", "부드러운 면"), _crit180, _gc224, ask=_ask224(0.4))
+_g4 = gt224.decide(_src224("사아 면 수건 5장", "부드러운 면", True), _crit180, _gc224, ask=_ask224(0.0))
+_g5 = gt224.decide(_src224("사아 면 수건 5장", "부드러운 면"), _crit180, _gc224, ask=None)
+check("224 문지기: 낱말도 없고 판단 AI도 아니라고 하면 통과한 유형이 없다 (공통은 늘 봄)", _g1["passed"] == [] and _g1["always"] == ["ALL"] and _g1["asked"] == 8, _g1["passed"])
+check("224 문지기: 낱말이 걸린 유형은 판단 AI에 묻지 않고 통과시킨다", "DG" in _g2["passed"] and _g2["types"]["DG"]["by"] == "code" and "TF" not in _g2["passed"], _g2["types"].get("DG"))
+check("224 문지기: 판단 AI가 문턱 이상이면 통과, 서류가 있으면 전부 통과, 묻지 못하면 통과시킨다",
+      len(_g3["passed"]) == 8 and all(v["by"] == "doc" for v in _g4["types"].values()) and _g4["asked"] == 0 and len(_g5["passed"]) == 8, (_g3["passed"], _g5["passed"]))
+check("224 문지기 설정: 기본은 '기록만'이고 글자 읽기 비교도 '기록만'", _gc224["mode"] == "record" and _gc224["ocr"]["mode"] == "record", _gc224["mode"])
+
+_PT224 = {"id": "9224", "text": {"name": "사아 면 수건 5장"}, "legacy": {}, "image_view": {"rows": [{"label": "상세 이미지 1번째", "text": "부드러운 면 100% 수건", "read": True}], "texts": []}}
+
+
+def _run224(mode, prod, sure_p, easy_ans, main_ans):
+    cfg = _copy209.deepcopy(_cfg180)
+    cfg["steps"]["mode"] = "record"
+    cfg["stages"]["judge"].update(easy_model="gemini-2.5-flash", model="gemini-3.8-flash")
+    seen = {"easy": [], "main": [], "sure": []}
+
+    def easy(p):
+        seen["easy"].append(p)
+        return easy_ans, 100, 50, False, True
+
+    def main(p):
+        seen["main"].append(p)
+        return main_ans, 100, 50, False, True
+
+    def sure(text, q):
+        seen["sure"].append(q)
+        return sure_p, 10, 1, False, True, ""
+    return fr180.run(prod, cfg, _crit180, main, sure, None, None, None, {}, today="2026-12-23", ask_easy=easy, gate_cfg=dict(_gc224, mode=mode)), seen
+
+
+_all224 = _ans209([("C0", "", "no", "")], "NA")
+_rec224, _s224 = _run224("record", _PT224, 0.02, _all224, _all224)
+_off224, _s224o = _run224("off", _PT224, 0.02, _all224, _all224)
+check("224 문지기 기록만: 판정에 보내는 글과 판정이 문지기를 껐을 때와 같고, '걸렀다면'만 적는다",
+      _s224["easy"] == _s224o["easy"] and _rec224["final"] == _off224["final"] and [t["verdict"] for t in _rec224["types"]] == [t["verdict"] for t in _off224["types"]]
+      and _rec224["gate"]["would_skip"] is True and _rec224["gate"]["missed"] == [] and "gate" not in _off224, (_rec224.get("gate"), _rec224["final"]))
+_on224, _s224n = _run224("on", _PT224, 0.02, _all224, _all224)
+_dgname = _crit180["types"]["DG"]["name"]
+check("224 문지기 켬: 걸러 낸 상품은 공통 기준만 붙여 싼 모델에 한 번 묻고, 확신 재기와 다시 보기를 건너뛴다",
+      len(_s224n["easy"]) == 1 and not _s224n["main"] and f"■ DG {_dgname}" not in _s224n["easy"][0] and "■ ALL" in _s224n["easy"][0]
+      and f"■ DG {_dgname}" in _s224["easy"][0] and len(_s224n["easy"][0]) < len(_s224["easy"][0]) * 0.6
+      and _on224["final"] == "APPROVE" and _on224["route"] == "문지기: 해당 유형 없음" and not any(q == fr180.SURE_Q for q in _s224n["sure"]), (_on224.get("route"), _on224.get("final"), len(_s224n["easy"])))
+check("224 문지기 켬: 뺀 유형은 '대상 아님' 줄로 채워 유형 수와 순서가 전과 같다",
+      [t["type"] for t in _on224["types"]] == list(_crit180["types"]) and all(t["verdict"] == "NA" and t["reason"].startswith("문지기: 대상 아님") for t in _on224["types"] if t["type"] != "ALL"),
+      [(t["type"], t["verdict"]) for t in _on224["types"]])
+_on224b, _s224b = _run224("on", _P209, 0.02, _ok220, _ok220)
+check("224 문지기 켬: 통과한 유형이 있으면 그 유형과 공통의 기준만 붙여 판정한다 (다른 유형의 기준은 빠짐)",
+      "CF" in _on224b["gate"]["passed"] and "■ CF" in _s224b["easy"][0] and "■ TF" not in _s224b["easy"][0] and [t["type"] for t in _on224b["types"]] == list(_crit180["types"]),
+      _on224b["gate"]["passed"])
+_gs224x = {"mode": "record", "would_skip": True, "passed": [], "cut": ["CF"], "missed": [], "hit_always": [], "asked": 8, "always": ["ALL"], "types": {"CF": {"pass": False, "by": "d2", "p": 0.02, "why": ""}}}
+_gs224 = rp180.gate_summary([{"VIID": "1", "작업자": "APPROVE", "_forest": dict(_rec224)},
+                             {"VIID": "2", "작업자": "REJECT", "_forest": {"final": "REJECT", "cost": {"judge": {"usd": 0.01}},
+                                                                          "gate": {"mode": "record", "would_skip": True, "passed": [], "cut": ["CF"], "missed": ["CF"], "hit_always": [], "asked": 8,
+                                                                                   "types": {"CF": {"pass": False, "by": "d2"}}},
+                                                                          "ocr": {"engine": "x", "why": "", "images": 3, "same": 2, "miss": 1, "reread": 1, "blind": 1, "secs": 2.0, "missed": ["이미지 2번째: 10℃"],
+                                                                                  "cloud": {"images": 1, "miss": 0, "secs": 0.5, "error": ""}}}}])
+check("224 요약: 걸렀을 상품 수, 그중 놓쳤을 것, 작업자가 반려한 것, 아꼈을 금액, OCR이 놓친 이미지를 센다",
+      _gs224["skip"] == 2 and _gs224["skip_bad"] == 1 and _gs224["skip_worker"] == 1 and _gs224["skip_ids"] == ["2"] and _gs224["saved"] == 14
+      and _gs224["ocr"]["blind"] == 1 and _gs224["ocr"]["cloud_images"] == 1 and rp180.gate_summary([{"_forest": {"final": "APPROVE"}}]) is None, _gs224)
+if _ox180:
+    with tempfile.TemporaryDirectory() as _d224x:
+        _res224 = _copy209.deepcopy(_pr180)
+        _k224 = next(k for k, v in _res224.items() if isinstance((v.get("legacy") or {}).get("forest"), dict) and v["legacy"]["forest"].get("final"))
+        _res224[_k224]["legacy"]["forest"].update(gate=_gs224x, ocr={"engine": "x", "why": "", "images": 3, "same": 2, "miss": 1, "reread": 1, "blind": 1, "secs": 2.0,
+                                                                      "missed": ["이미지 2번째: 10℃"], "cloud": {"images": 1, "miss": 0, "secs": 0.5, "error": ""}})
+        cb180.current.update(book=_bk180, read=None, saved=None)
+        _wb224 = _ox180.load_workbook(rp180.write_results(os.path.join(_d224x, "g.csv"), _res180, _res224, _wk180)[1])
+        cb180.current.update(book=None, read=None, saved=None)
+        _sum224 = [[v for v in row if v is not None] for row in _wb224["요약"].iter_rows(values_only=True)]
+        check("224 엑셀 요약: 문지기 표와 글자 읽기 비교 표가 나온다 (놓쳤을 상품, 다시 읽을 신호도 없던 이미지)",
+              ["문지기 (기록만: 판정에는 쓰지 않음)"] in _sum224 and any(r and str(r[0]).strip().startswith("그중 실제 판정이 걸린 것") for r in _sum224)
+              and any(r and str(r[0]).strip().startswith("놓쳤는데 다시 읽을 신호도 없던 이미지") for r in _sum224), _sum224[-30:])
+
 _bj223 = open(os.path.join(HERE, "onboard_check", "batch_view.js"), encoding="utf-8").read()
 check("223 일괄 표: 신규 방식을 돌렸으면 기존 판정·기존 일치 열, '사람 - 기존' 상자, '신규·기존이 다름' 단추가 없다",
       "기존 판정" not in _bj223 and "사람 - 기존" not in _bj223 and "신규·기존이 다름" not in _bj223 and "<th>이유와 근거</th>" in _bj223 and "O = !N" in _bj223, "")

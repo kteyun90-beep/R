@@ -689,7 +689,47 @@ def forest_summary(rows, cost=None):
                            sum(1 for r in rows if r.get("작업자") == k)) for k in order},
             "cross": sorted(cross.items(), key=lambda kv: -kv[1]), "bands": [(k, bands[k]) for k in ("0.8 이상", "0.35 ~ 0.8", "0.35 미만", "확신 없음") if k in bands],
             "by_type": sorted(by_type.items(), key=lambda kv: -kv[1][0]), "human": sum(1 for f in fs if f.get("need_human")),
-            "again": sum(1 for f in fs if f.get("first")), "cost": cost, "steps": steps}
+            "again": sum(1 for f in fs if f.get("first")), "cost": cost, "steps": steps, "gate": gate_summary(rows)}
+
+
+def gate_summary(rows, krw=1400.0):
+    """문지기와 글자 읽기 비교의 숫자 (수정 224) → dict 또는 None. 켜기 전에 '걸렀다면 무엇을 놓쳤을까'를 본다."""
+    fs = [(r, r["_forest"]) for r in rows if isinstance(r.get("_forest"), dict)]
+    gs = [(r, f, f["gate"]) for r, f in fs if isinstance(f.get("gate"), dict)]
+    os_ = [f["ocr"] for _, f in fs if isinstance(f.get("ocr"), dict)]
+    if not gs and not os_:
+        return None
+    out = {"mode": gs[0][2].get("mode", "") if gs else "", "n": len(gs)}
+    bad = lambda f: f.get("final") in ("REJECT", "DROP", "HOLD")
+    wbad = lambda r: r.get("작업자") in ("REJECT", "DROP") and not r.get("내 판단")
+    skip = [(r, f, g) for r, f, g in gs if g.get("would_skip") or (g.get("mode") == "on" and not g.get("passed"))]
+    usd = lambda f: sum(float((v or {}).get("usd") or 0) for k, v in (f.get("cost") or {}).items() if k in ("judge", "sure", "relook") and isinstance(v, dict))
+    out.update({"skip": len(skip), "skip_bad": sum(1 for _, f, g in skip if bad(f) and not g.get("hit_always")),
+                "skip_bad_common": sum(1 for _, f, g in skip if bad(f) and g.get("hit_always")),
+                "skip_worker": sum(1 for r, _, _ in skip if wbad(r)),
+                "skip_ids": [str(r.get("VIID", "")) for r, f, g in skip if (bad(f) and not g.get("hit_always")) or wbad(r)][:20],
+                "narrow": sum(1 for _, _, g in gs if g.get("passed") and g.get("cut")),
+                "missed": sum(1 for _, _, g in gs if g.get("passed") and g.get("missed")),
+                "missed_types": sorted({k for _, _, g in gs for k in g.get("missed") or []}),
+                "asked": sum(int(g.get("asked") or 0) for _, _, g in gs),
+                "saved": round(sum(usd(f) for _, f, _ in skip) * krw)})
+    by, kinds = {}, {}
+    for _, _, g in gs:
+        for k, v in (g.get("types") or {}).items():
+            b = by.setdefault(k, [0, 0, 0])   # 통과, 뺌, 뺀 것 중 실제로 걸림
+            b[0 if v.get("pass") else 1] += 1
+            b[2] += k in (g.get("missed") or [])
+            kinds[v.get("by", "")] = kinds.get(v.get("by", ""), 0) + 1
+    out["by_type"], out["by_signal"] = sorted(by.items()), sorted(kinds.items(), key=lambda kv: -kv[1])
+    if os_:
+        tot = lambda k: sum(int(o.get(k) or 0) for o in os_)
+        c = [o.get("cloud") or {} for o in os_]
+        out["ocr"] = {"engine": next((o["engine"] for o in os_ if o.get("engine")), ""), "why": next((o["why"] for o in os_ if o.get("why")), ""),
+                      "images": tot("images"), "same": tot("same"), "miss": tot("miss"), "reread": tot("reread"), "blind": tot("blind"),
+                      "secs": round(sum(float(o.get("secs") or 0) for o in os_), 1), "examples": [m for o in os_ for m in o.get("missed") or []][:10],
+                      "cloud_images": sum(int(x.get("images") or 0) for x in c), "cloud_miss": sum(int(x.get("miss") or 0) for x in c),
+                      "cloud_secs": round(sum(float(x.get("secs") or 0) for x in c), 1), "cloud_error": next((x["error"] for x in c if x.get("error")), "")}
+    return out
 
 
 def _summary_sheet(ws, d, openpyxl):
@@ -758,6 +798,44 @@ def _summary_sheet(ws, d, openpyxl):
                 put(["의심 간 단계", "건수", "그중 어긋남", "물음"], head=True)
                 for (name, step, q), (cnt, bad) in sp["by_step"]:
                     put([f"{name} {step}", cnt, bad, q])
+        gt = f.get("gate")
+        if gt:  # 문지기와 글자 읽기 비교 (수정 224). 켜도 되는지 보는 숫자
+            if gt.get("n"):
+                title("문지기 (" + {"record": "기록만: 판정에는 쓰지 않음", "on": "판정에 씀"}.get(gt["mode"], gt["mode"]) + ")")
+                put(["", "건수", "", "기준"], head=True)
+                put(["판정 AI를 부르지 않" + ("은" if gt["mode"] == "on" else "았을") + " 상품", gt["skip"], pct(gt["n"], gt["skip"]), ""], bold=True)
+                put(["  그중 실제 판정이 걸린 것 (놓쳤을 상품)", gt["skip_bad"], "", "0이어야 켠다"], bold=True)
+                put(["  그중 공통 유형에서 걸린 것", gt["skip_bad_common"], "", "공통은 늘 보므로 놓친 것이 아님"])
+                put(["  그중 작업자가 반려·등록불가", gt["skip_worker"], "", "0에 가까워야 한다"])
+                if gt["skip_ids"]:
+                    put(["  살필 상품 번호", ", ".join(gt["skip_ids"])])
+                put(["유형을 줄여 보" + ("낸" if gt["mode"] == "on" else "냈을") + " 상품", gt["narrow"]])
+                put(["  그중 뺀 유형에서 실제로 걸린 것", gt["missed"], ", ".join(gt["missed_types"]), "0이어야 켠다"], bold=True)
+                put(["판단 전용 AI에 물은 수", gt["asked"]])
+                put(["걸렀을 상품의 판정·확신·다시 보기 값 (아꼈을 금액)", f"{gt['saved']:,}원"])
+                put(["유형", "통과", "뺌", "뺀 것 중 실제로 걸림"], head=True)
+                for k, (a, b, c) in gt["by_type"]:
+                    put([k, a, b, c])
+                put(["통과·뺌을 정한 신호: " + ", ".join(f"{dict(doc='서류 있음', code='낱말', embed='가이드와 가까움', d2='판단 AI', none='묻지 못해 통과', rule='설정 없음').get(k, k)} {v}" for k, v in gt["by_signal"])])
+            oc = gt.get("ocr")
+            if oc:
+                title("글자 읽기 비교 (기록만): 컴퓨터 OCR에 맡겼다면")
+                if not oc["engine"]:
+                    put([f"컴퓨터 OCR을 쓰지 못함: {oc['why']}"])
+                else:
+                    put(["", "장수", "", "기준"], head=True)
+                    put([f"OCR로 읽어 본 이미지 ({oc['engine']})", oc["images"], f"{oc['secs']}초"])
+                    put(["  판정을 가르는 낱말·숫자가 AI가 읽은 것과 같음", oc["same"], pct(oc["images"], oc["same"])], bold=True)
+                    put(["  AI만 읽은 낱말·숫자가 있음", oc["miss"]])
+                    put(["  다시 읽혔을 이미지 (잘 못 읽음 또는 중요한 내용)", oc["reread"], pct(oc["images"], oc["reread"]), "적을수록 싸다"])
+                    put(["  놓쳤는데 다시 읽을 신호도 없던 이미지", oc["blind"], "", "0에 가까워야 켠다"], bold=True)
+                    for m in oc["examples"]:
+                        put(["    " + m])
+                if oc["cloud_images"] or oc["cloud_error"]:
+                    put([f"클라우드 글자 읽기로 읽어 본 이미지", oc["cloud_images"], f"{oc['cloud_secs']}초"])
+                    put(["  AI만 읽은 낱말·숫자가 있음", oc["cloud_miss"]])
+                    if oc["cloud_error"]:
+                        put([f"  클라우드 글자 읽기 오류: {oc['cloud_error']}"])
         if f["by_type"]:
             title("유형별 일치 (신규 방식이 붙인 첫 유형 기준)")
             put(["유형", "건수", "사람 - 신규"], head=True)

@@ -319,8 +319,21 @@ def _lookups(a):
     n = len(cl.load())
     hit = cl.lookup("91-20-3")
     print(f"1. 화학물질 목록: {n}개" + (" → 사용 가능 (나프탈렌 기준 " + ", ".join(f"{k} {p:g}% {op}" for k, p, op in hit["limits"]) + ")" if n and hit else " → 읽지 못함 (rules/chem_substances.json)"))
+    from . import ocr_read as _ocr
+    from . import gate as _gate
+    _eng, _why = _ocr.local()
+    print("3. 컴퓨터 OCR: " + (f"사용 가능 ({_eng.name})" if _eng else f"쓰지 못함 ({_why}) → 글자 읽기 비교가 비어 나옵니다. 맥은 pyobjc-framework-Vision, 윈도우는 winrt 패키지와 한국어 언어팩이 필요합니다 (깔기 전에 사람에게 묻기)"))
+    _g = _gate.load()
+    print(f"4. 문지기 설정: {_g.get('mode')} (문턱 {_g.get('d2_cut')}) · 글자 읽기 비교: {(_g.get('ocr') or {}).get('mode')} (클라우드 비교 {(_g.get('ocr') or {}).get('cloud_items')}건까지)")
     leg = lb.Legacy(a.engine_root, a.cache, allow_api=True)
+    import importlib
+    import time as _time
+    _t0 = _time.time()
     st, got = leg.kfi_state("0-0")
+    print(f"   (조회에 걸린 시간 {_time.time() - _t0:.1f}초)")
+    if st == "error":
+        for line in lb.kfi_diagnose(lambda: importlib.import_module("engine.analyze.kfi_checker")):
+            print("   - " + line)
     print("2. 형식승인 조회 사이트: " + {"none": "응답함 (없는 번호로 물어 '결과 없음'을 받음)", "found": "응답함",
                                        "error": f"닿지 못함 ({got}) → 소화기 상품은 '조회 실패'로 보류됩니다. 회사망·방화벽·조회 모듈을 확인하세요"}[st])
     for no in a.approval or []:

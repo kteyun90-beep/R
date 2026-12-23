@@ -15,7 +15,7 @@ import os
 import threading
 
 STAGES = (("read_img", "이미지 읽기"), ("read_doc", "서류 읽기"), ("legacy_text", "기존 도구 질문 (글자)"),
-          ("read", "읽기·기존 도구 질문"), ("find", "참고자료 찾기"), ("judge", "숲 보기 + 판정"),
+          ("read", "읽기·기존 도구 질문"), ("find", "참고자료 찾기"), ("gate", "문지기"), ("ocr", "글자 읽기 비교 (클라우드)"), ("judge", "숲 보기 + 판정"),
           ("sure", "확신 재기"), ("relook", "다시 보기"))
 STAGE_KO = dict(STAGES)
 _lock = threading.Lock()

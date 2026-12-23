@@ -51,6 +51,8 @@ from . import chem_lookup as chem
 from . import label_match as lm
 from . import decision2 as d2
 from . import forest as fr
+from . import gate
+from . import ocr_read as ocr
 from . import warehouse as wh
 from . import cost_book as cb
 from . import read_help as rh
@@ -2420,6 +2422,70 @@ def component_watch(name, text, facts, cfg=None, judge=None):
     return holds
 
 
+# ---- 소화기 형식승인 조회: 느린 사이트를 기다려 주고 다시 묻는다 (수정 224) ----
+KFI_TIMEOUTS = (25, 45)       # 시도마다 기다리는 초. 기존 조회 함수는 15초에서 끊겨 회사망에서 시간 초과가 났다
+KFI_REST = 600                # 사이트에 닿지 못했으면 이 초 동안은 다시 묻지 않는다 (일괄에서 소화기 상품마다 1분씩 기다리지 않게)
+
+
+def kfi_query(get_module, approval_no, timeouts=KFI_TIMEOUTS, sleep=time.sleep):
+    """기존 엔진의 조회 함수를 부르되 기다리는 시간을 늘리고, 시간 초과·연결 오류면 다시 묻는다 → (줄들, 실패 까닭 또는 "").
+    기존 엔진 파일은 고치지 않는다: 부르는 동안만 그 모듈이 쓰는 urlopen의 timeout을 바꿔 끼운다."""
+    try:
+        mod = get_module()
+    except Exception as e:
+        return None, f"조회 모듈을 불러오지 못함 ({type(e).__name__})"
+    import types as _t
+    import urllib.parse
+    import urllib.request
+    last = ""
+    for i, sec in enumerate(timeouts):
+        had = hasattr(mod, "urllib")
+        old = getattr(mod, "urllib", None)
+        try:
+            if had:
+                mod.urllib = _t.SimpleNamespace(parse=urllib.parse, error=getattr(old, "error", None), request=_t.SimpleNamespace(
+                    Request=urllib.request.Request, urlopen=lambda req, _s=sec, **kw: urllib.request.urlopen(req, **dict(kw, timeout=_s))))
+            return mod.query_kfi(approval_no), ""
+        except Exception as e:
+            last = f"{type(e).__name__} ({i + 1}번 시도, 마지막에 {sec}초 기다림)"
+            slow = isinstance(e, (TimeoutError, OSError)) or "timed out" in str(e).lower() or "timeout" in type(e).__name__.lower()
+            if not slow:
+                return None, last
+        finally:
+            if had:
+                mod.urllib = old
+        if i + 1 < len(timeouts):
+            sleep(2)
+    return None, last
+
+
+def kfi_diagnose(get_module):
+    """조회 사이트에 왜 닿지 못하는지 가려 볼 것: 이름 찾기, 연결, 프록시 설정 여부 → 글 줄 목록 (주소는 찍지 않는다)."""
+    import socket
+    import urllib.parse
+    out = []
+    try:
+        host = urllib.parse.urlparse(str(getattr(get_module(), "KFI_URL", ""))).hostname or ""
+    except Exception as e:
+        return [f"조회 모듈을 불러오지 못함 ({type(e).__name__})"]
+    if not host:
+        return ["조회 주소를 알 수 없음"]
+    try:
+        t = time.time()
+        ip = socket.getaddrinfo(host, 443)[0][4][0]
+        out.append(f"이름 찾기: 됨 ({time.time() - t:.1f}초)")
+    except Exception as e:
+        return out + [f"이름 찾기: 안 됨 ({type(e).__name__}) → 회사망의 이름 서버가 이 사이트를 모르거나 막음"]
+    try:
+        t = time.time()
+        socket.create_connection((ip, 443), timeout=10).close()
+        out.append(f"연결(443): 됨 ({time.time() - t:.1f}초) → 사이트가 느린 것. 기다리는 시간을 늘려 다시 물으면 될 수 있음")
+    except Exception as e:
+        out.append(f"연결(443): 안 됨 ({type(e).__name__}) → 방화벽이 막았거나 프록시를 거쳐야 함")
+    out.append("프록시 환경 변수: " + ("있음" if any(os.environ.get(k) for k in ("HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy")) else "없음 (회사망이 프록시를 요구하면 설정 필요)"))
+    return out
+
+
 # ---- 상품 이해 캐시 ----
 class UnderstandCache:
     def __init__(self, folder, allow_api):
@@ -2655,6 +2721,7 @@ def _percent_of(conc):
 
 class Legacy:
     old_ai = True   # 기존 판정만 쓰는 AI 질문을 새로 부를지 (수정 222). __init__에서 정한다
+    gate_cfg = None  # 문지기 설정 (수정 224). __init__에서 읽는다
     def __init__(self, engine_root, cache_dir, allow_api=True, vision_plus=True):
         root = os.path.abspath(engine_root)
         if not os.path.isdir(os.path.join(root, "engine")):
@@ -2705,6 +2772,7 @@ class Legacy:
         self.word_dir = os.path.join(cache_dir, "words")
         self.lang_dir = os.path.join(cache_dir, "lang")
         self.storage_ai_dir = os.path.join(cache_dir, "storage_ai")
+        self.kfi_dir = os.path.join(cache_dir, "kfi")   # 조회된 형식승인 번호를 저장해 두는 곳 (수정 224)
         self.d2_dir = os.path.join(cache_dir, "decision2")
         self.d2_cfg = d2.load()  # 판단 전용 AI 비교 모드 설정. 없으면 None (아무것도 하지 않음)
         self._forest_init(cache_dir)  # 신규 방식(숲 보기) 설정과 비용 장부 (수정 180)
@@ -3589,14 +3657,35 @@ class Legacy:
         seen = self.__dict__.setdefault("_kfi_seen", {})   # 같은 번호는 한 번만 조회 (기존 판정과 신규 방식 자료가 같이 쓴다, 수정 217)
         if approval_no in seen:
             return seen[approval_no]
-        try:
-            rows = importlib.import_module("engine.analyze.kfi_checker").query_kfi(approval_no)
-        except Exception as e:
-            MON.record(f"형식승인 조회: {type(e).__name__}")
-            self.__dict__.setdefault("_kfi_fail", {})[approval_no] = type(e).__name__   # 조회 자체가 실패한 번호 (결과 없음과 구분, 수정 219)
+        # 한 번 조회된 번호는 파일에 저장해 두고 다시 묻지 않는다 (수정 224: 사이트가 느려도 이미 본 번호는 바로 쓴다)
+        disk = os.path.join(getattr(self, "kfi_dir", "") or "", re.sub(r"[^0-9A-Za-z가-힣_-]", "_", str(approval_no)) + ".json") if getattr(self, "kfi_dir", "") else ""
+        if disk and os.path.exists(disk):
+            try:
+                with open(disk, encoding="utf-8") as f:
+                    seen[approval_no] = json.load(f) or None
+                if seen[approval_no]:
+                    return seen[approval_no]
+            except (OSError, ValueError):
+                pass
+        if time.time() < self.__dict__.get("_kfi_rest", 0):
+            self.__dict__.setdefault("_kfi_fail", {})[approval_no] = "방금 조회 사이트에 닿지 못해 잠시 다시 묻지 않음"
+            return None
+        rows, why = kfi_query(lambda: importlib.import_module("engine.analyze.kfi_checker"), approval_no, KFI_TIMEOUTS)
+        if why:
+            if "시도" in why and not why.startswith("ValueError"):
+                self._kfi_rest = time.time() + KFI_REST
+            MON.record(f"형식승인 조회: {why}")
+            self.__dict__.setdefault("_kfi_fail", {})[approval_no] = why   # 조회 자체가 실패한 번호 (결과 없음과 구분, 수정 219)
             return None
         rows = [rows] if isinstance(rows, dict) else rows
         seen[approval_no] = [r for r in rows or [] if isinstance(r, dict)] or None
+        if disk and seen[approval_no]:
+            try:
+                os.makedirs(os.path.dirname(disk), exist_ok=True)
+                with open(disk, "w", encoding="utf-8") as f:
+                    json.dump(seen[approval_no], f, ensure_ascii=False)
+            except OSError:
+                pass
         return seen[approval_no]
 
     def kfi_state(self, approval_no):
@@ -3896,6 +3985,10 @@ class Legacy:
                         self.forest_run(out)
                     except Exception as e:
                         out["legacy"]["forest"] = {"error": f"{type(e).__name__}: {e}"}
+                    try:  # 컴퓨터 OCR·클라우드 글자 읽기 비교 (기록만, 수정 224). 실패해도 판정에는 영향 없음
+                        self.ocr_record(env, out)
+                    except Exception as e:
+                        (out["legacy"].get("forest") or {}).setdefault("notes", []).append(f"글자 읽기 비교를 하지 못함: {type(e).__name__}")
             except Exception as e:
                 why = f"처리 중 오류: {type(e).__name__}: {e}"
                 out["failed_sources"]["all"] = why
@@ -3962,6 +4055,8 @@ class Legacy:
             return
         from . import ai_model
         self.forest_crit = fr.criteria()
+        self.gate_cfg = gate.load()                      # 문지기와 글자 읽기 비교 설정 (수정 224)
+        self.ocr_dir = os.path.join(cache_dir, "ocr")
         prices = dict(ai_model.load()["prices"], **self.forest_cfg["prices"])
         self.book = cb.Book(prices, self.forest_cfg["krw"], os.path.join(self.forest_dir, "cost.json"))
         if self.d2_cfg:
@@ -4123,11 +4218,85 @@ class Legacy:
         res = fr.run(out, self.forest_cfg, self.forest_crit, lambda p: self.forest_gen("judge", p),
                      self._forest_sure if self.d2_cfg else None, self._forest_find, self._forest_relook(out.get("id")),
                      self.book, load_dgtg(), today=time.strftime("%Y-%m-%d"),
-                     ask_easy=(lambda p: self.forest_gen("judge", p, model=easy)) if easy else None)
+                     ask_easy=(lambda p: self.forest_gen("judge", p, model=easy)) if easy else None, gate_cfg=self.gate_cfg)
         self.book.items += 1
         res["cost_usd"] = round(cb.item_cost(res.get("cost")), 6)
         res["cost_text"] = self.book.fmt(res["cost_usd"])
         out["legacy"]["forest"] = res
+
+    def ocr_record(self, env, out):
+        """같은 이미지를 컴퓨터 OCR(과 클라우드 글자 읽기)도 읽게 해, AI가 읽은 글과 견준 숫자를 적는다 → out["legacy"]["forest"]["ocr"].
+        판정에는 쓰지 않는다. 이미지를 OCR에 맡겼다면 무엇을 놓쳤을지 세는 것이다."""
+        cfg = (self.gate_cfg or {}).get("ocr") or {}
+        f = out["legacy"].get("forest")
+        if cfg.get("mode") != "record" or not self.allow_api or not isinstance(f, dict):
+            return
+        load = getattr(self.vision, "_download_cdn_image", None)
+        pairs = [(v, x) for v, x in env.get("vision_pairs") or [] if isinstance(v, dict) and isinstance(x, dict)]
+        if not (load and pairs):
+            return
+        eng, why = ocr.local()
+        n_cloud = self.__dict__.setdefault("_ocr_cloud_n", 0)
+        if "_ocr_cloud_err" not in self.__dict__:   # 클라우드 글자 읽기를 부를 수 있는지는 실행마다 한 번만 본다 (안 되면 이미지를 받지도 않는다)
+            try:
+                importlib.import_module("google.auth")
+                self._ocr_cloud_err = ""
+            except Exception as e:
+                self._ocr_cloud_err = f"인증 패키지를 불러오지 못함 ({type(e).__name__})"
+        do_cloud = n_cloud < int(cfg.get("cloud_items") or 0) and not self._ocr_cloud_err
+        if not eng and not do_cloud:   # 읽어 볼 길이 없으면 까닭만 적고 끝낸다
+            f["ocr"] = {"engine": "", "why": why, "images": 0, "same": 0, "miss": 0, "reread": 0, "blind": 0, "secs": 0.0, "missed": [],
+                        "cloud": {"images": 0, "miss": 0, "secs": 0.0, "error": self._ocr_cloud_err if n_cloud < int(cfg.get("cloud_items") or 0) else ""}}
+            return
+        rec = {"engine": eng.name if eng else "", "why": why, "images": 0, "same": 0, "miss": 0, "reread": 0, "blind": 0, "secs": 0.0,
+               "missed": [], "cloud": {"images": 0, "miss": 0, "secs": 0.0, "error": ""}}
+        for i, (v, x) in enumerate(pairs[:int(cfg.get("max_images") or 30)]):
+            path = v.get("cdn_path") or v.get("cdn")
+            t = x.get("texts") or []
+            ai_text = "\n".join(str(s) for s in (t if isinstance(t, list) else [t])) + " " + " ".join(str(x.get(k) or "") for k in ("storage", "storage_method", "storage_instructions"))
+            if not (path and ai_text.strip()):
+                continue
+            data = None
+            if eng:
+                key = os.path.join(self.ocr_dir, hashlib.md5(f"{path}|{eng.name}".encode("utf-8")).hexdigest() + ".json")
+                got = None
+                try:
+                    with open(key, encoding="utf-8") as fh:
+                        got = json.load(fh)
+                except (OSError, ValueError):
+                    data = load(path)
+                    if data:
+                        text, conf, secs = ocr.local_text(data, eng)
+                        got = {"text": text or "", "conf": conf, "secs": secs}
+                        os.makedirs(self.ocr_dir, exist_ok=True)
+                        with open(key, "w", encoding="utf-8") as fh:
+                            json.dump(got, fh, ensure_ascii=False)
+                if got:
+                    miss = ocr.missed(got["text"], ai_text)
+                    again = ocr.quality(got["text"], got.get("conf")) != "ok" or ocr.important(got["text"])   # 켰다면 다시 읽혔을 이미지
+                    rec["images"] += 1
+                    rec["secs"] += float(got.get("secs") or 0)
+                    rec["same" if not miss else "miss"] += 1
+                    rec["reread"] += 1 if again else 0
+                    if miss and not again:   # OCR이 놓쳤는데 다시 읽을 신호도 없었던 이미지 (진짜 위험)
+                        rec["blind"] += 1
+                        rec["missed"].append(f"이미지 {i + 1}번째: {', '.join(miss[:6])}")
+            if do_cloud and i < int(cfg.get("cloud_images") or 0) and not rec["cloud"]["error"]:
+                try:
+                    data = data or load(path)
+                    ctext, secs = ocr.cloud_text(data, getattr(self.config, "GCP_PROJECT", "") or "")
+                    rec["cloud"]["images"] += 1
+                    rec["cloud"]["secs"] += secs
+                    rec["cloud"]["miss"] += 1 if ocr.missed(ctext, ai_text) else 0
+                    if self.book is not None:
+                        self.book.add("ocr", "cloud-vision", calls=1, item=f.get("cost"))
+                except Exception as e:
+                    rec["cloud"]["error"] = f"{type(e).__name__}: {str(e)[:80]}"
+                    self._ocr_cloud_err = rec["cloud"]["error"]   # 한 번 안 되면 이번 실행에서는 다시 부르지 않는다
+        if do_cloud and rec["cloud"]["images"]:
+            self._ocr_cloud_n = n_cloud + 1
+        rec["secs"], rec["cloud"]["secs"] = round(rec["secs"], 1), round(rec["cloud"]["secs"], 1)
+        f["ocr"] = rec
 
     def decision2_compare(self, env, out):
         """판단 전용 AI에 같은 질문을 물어 지금 엔진의 답과 나란히 적는다 → out["legacy"]["decision2"]. 글자만 보낸다."""

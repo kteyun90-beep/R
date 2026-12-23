@@ -421,7 +421,23 @@ EXTRA_Q = ("위 판정 이유가, 함께 적힌 판정 기준에 없는 것을 �
            "예를 들어 서류의 작성일자, 파일을 나눠 낸 것, 쪽 순서, 서식 차이처럼 기준에 적히지 않은 것을 사유로 들었으면 예. 기준에 적힌 항목만으로 판정했으면 아니오.")
 
 
-def run(product, cfg, crit, ask_judge, ask_sure=None, find=None, relook=None, book=None, table=None, today="", ask_easy=None):
+def run(product, cfg, crit, ask_judge, ask_sure=None, find=None, relook=None, book=None, table=None, today="", ask_easy=None, gate_cfg=None):
+    """문지기(수정 224)를 거쳐 판정한다. 문지기가 켜져(on) 유형을 줄여 판정했으면, 뺀 유형을 '대상 아님' 줄로 채워 모양을 맞춘다."""
+    out = _run(product, cfg, crit, ask_judge, ask_sure, find, relook, book, table, today, ask_easy, gate_cfg)
+    g = out.get("gate")
+    if g and g.get("mode") == "on" and out.get("types"):
+        have = {t["type"] for t in out["types"]}
+        for k, v in crit["types"].items():
+            if k not in have:
+                why = (g["types"].get(k) or {}).get("why", "")
+                out["types"].append({"type": k, "name": v.get("name", k), "target": "no", "verdict": "NA", "reason": "문지기: 대상 아님" + (f" ({why})" if why else ""),
+                                     "quotes": [], "checks": [], "by_part": [], "ask": "", "ref": ""})
+        order = list(crit["types"])
+        out["types"].sort(key=lambda t: order.index(t["type"]) if t["type"] in order else 99)
+    return out
+
+
+def _run(product, cfg, crit, ask_judge, ask_sure=None, find=None, relook=None, book=None, table=None, today="", ask_easy=None, gate_cfg=None):
     """상품 하나를 신규 방식으로 판정한다. 실패해도 예외를 내지 않고 {"error": …}를 돌려준다.
 
     ask_judge(prompt) → (답 글자, 들어간 토큰, 나온 토큰, 어림 여부, 새로 불렀는지)
@@ -455,6 +471,20 @@ def run(product, cfg, crit, ask_judge, ask_sure=None, find=None, relook=None, bo
                 out["notes"].append(f"참고자료를 찾지 못함: {type(e).__name__}")
         out["refs"] = [f"가이드 〈{g.get('title', '')}〉 ({g.get('score')})" for g in guide] \
             + [f"지난 사례 {c.get('id', '')} → {KO.get(str(c.get('verdict')).upper(), c.get('verdict'))} ({c.get('score')})" for c in cases]
+        gt = None
+        if gate_cfg and gate_cfg.get("mode") in ("record", "on"):
+            from . import gate as gate_
+            try:
+                gt = gate_.decide(sources, crit, gate_cfg, items, guide, ask_sure if st["sure"]["on"] else None,
+                                  lambda tin, tout, approx, fresh: spend("gate", model("sure") or "gemini-decision-2", tin, tout, approx, fresh))
+                out["gate"] = gt
+                if gt["mode"] == "on":   # 통과한 유형과 늘 보는 유형의 기준만 붙인다. 아래의 모든 단계가 줄인 기준으로 돈다
+                    crit = gate_.narrowed(crit, gt)
+                    out["notes"].append("문지기: " + (", ".join(type_name(crit, k) for k in gt["passed"]) + "만 판정" if gt["passed"] else "대상일 수 있는 유형이 없어 공통만 판정"))
+            except Exception as e:
+                gt = None
+                out["notes"].append(f"문지기를 돌리지 못함: {type(e).__name__}")
+        gated = bool(gt and gt["mode"] == "on" and not gt["passed"])   # 판정 AI를 크게 부르지 않을 상품
         prompt = prompt_of(crit, text, ref_text(items, guide, cases), today)
         sp = cfg.get("steps") or {"mode": "off"}
         tb = None
@@ -471,7 +501,7 @@ def run(product, cfg, crit, ask_judge, ask_sure=None, find=None, relook=None, bo
         # 쉬운 상품(구비서류가 없는 상품)은 싼 모델이 먼저 판정한다 (수정 220). 걸린 유형이 하나라도 있거나 대상인지 모르겠다고 하면 원래 모델이 다시 판정한다
         easy_model = str(st["judge"].get("easy_model") or "")
         raw = res = None
-        if ask_easy and easy_model and easy_model != model("judge") and not any(s["kind"] == "doc" for s in sources):
+        if ask_easy and easy_model and (gated or (easy_model != model("judge") and not any(s["kind"] == "doc" for s in sources))):
             try:
                 ans, tin, tout, approx, fresh = ask_easy(prompt)
                 spend("judge", easy_model, tin, tout, approx, fresh)
@@ -497,6 +527,14 @@ def run(product, cfg, crit, ask_judge, ask_sure=None, find=None, relook=None, bo
             out["judge_model"] = model("judge")
         out.update({k: res[k] for k in ("final", "product", "parts", "doc_sets", "types")})
         out["notes"] += res["notes"]
+        if gt:
+            gate_.after(gt, res["types"])
+        if gated and res["final"] in ("APPROVE", "NA"):
+            # 문지기가 걸러 낸 상품: 공통 유형만 보았고 걸린 것이 없다. 확신 재기와 다시 보기를 건너뛴다
+            ps = [v["p"] for v in gt["types"].values() if v.get("p") is not None]
+            out["confidence"] = round(1 - max(ps), 3) if ps else None
+            out["route"] = "문지기: 해당 유형 없음"
+            return out
 
         def score(r):
             if not ask_sure or not st["sure"]["on"]:
