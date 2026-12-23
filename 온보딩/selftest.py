@@ -3472,6 +3472,17 @@ check("215 기준: 소명 문구는 상세페이지나 구비서류에만, 확�
       and any("HOLD가 아니라 REJECT(보관방법 확인 서류 요청)" in x for x in _crit180["types"]["CF"]["verdict"])
       and any("필요한 서류나 표시가 없어서 확인하지 못하는 것은 HOLD가 아니라 REJECT" in x for x in _crit180["common"]), "")
 
+# ---- 216. 확약서와 상품 조회 값의 코드 대조(수정 120·126)를 신규 방식 자료에 잇는다 ----
+_d216 = [{"kind": "chem_pledge", "_no": 1, "ids": ["7700123"], "maker": "다라화학", "seller": "마바상사", "seal": "stamp", "pages_complete": True}]
+_m216 = lb.doc_match_lines(_d216, ["7700123", None], {"maker": "(주)다라화학", "seller": "하늘무역", "names": []})
+_s216 = fr180.sources_of(dict(_P180, image_view=dict(_P180["image_view"], match=_m216)))
+check("216 코드 대조: 확약서의 상품 번호·제조사·판매자명을 상품 조회 값과 대조한 줄을 서류가 있으면 늘 만들고 신규 방식 자료에 넣는다",
+      any("상품 정보 대조: 상품 번호 일치" in x and "제조사 일치" in x and "판매자명 다름" in x for x in _m216)
+      and any(s["src"] == "상품 정보 대조" and "판매자명 다름" in s["text"] for s in _s216) and not any(s["src"] == "상품 정보 대조" for s in _src180)
+      and lb.doc_match_lines(None, None, None) == [], _m216)
+check("216 소명 문구가 상세·서류에 없으면 반려하고 넣어 달라고 요청한다",
+      fs209.walk("ML", {"L0": "yes", "L1": "yes", "L2": "yes", "L3": "no", "L4": "no"})["ask"].endswith("상세페이지나 구비서류에 '의료기기 아님' 소명 문구 요청"), "")
+
 print()
 print(f"{'실패 ' + str(len(fails)) + '건: ' + ', '.join(fails) if fails else '전부 통과'}")
 sys.exit(1 if fails else 0)

@@ -82,6 +82,9 @@ def sources_of(product):
         info = named + [x for x in info if x.startswith("상품 번호")]
     if info:   # 서류의 번호·업체명과 견줄 이 상품의 값 (수정 212). 없으면 서류에 번호가 '있는지'만 볼 수 있다
         out.append({"src": "상품 정보", "text": "\n".join(info), "kind": "notice"})
+    match = [str(x) for x in iv.get("match") or [] if str(x).strip()]
+    if match:   # 확약서의 번호·제조사·판매자명·상품명을 상품 조회 값과 코드로 대조한 결과 (수정 120·126의 대조를 신규 방식에 이음, 수정 216)
+        out.append({"src": "상품 정보 대조", "text": "(코드가 대조한 결과)\n" + "\n".join(match), "kind": "notice"})
     seen = {}
     for r in iv.get("rows") or []:
         label = str(r.get("label") or "이미지")

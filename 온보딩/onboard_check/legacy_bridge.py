@@ -4659,7 +4659,7 @@ class Legacy:
         return {"name": name, "notices": notices, "tags": tags, "s3": s3_data, "ctx": ctx, "d2_scope": legacy_scope,
                 "categories": categories, "cats": cat_names, "vision": parsed, "vision_text": vision_text,
                 "docs": good, "n_sdp": len(_sdp_paths(s3_data)), "sdp_text": sdp_text, "attached": attached,
-                "details": details, "detail_missing": detail_missing, "ours": [x for x in ours if x], "lookup": lookup, "doc_info": doc_info, "doc_text": doc_text,
+                "details": details, "detail_missing": detail_missing, "ours": [x for x in ours if x], "lookup": lookup, "doc_match": doc_match_lines(details, ours, doc_info), "doc_info": doc_info, "doc_text": doc_text,
                 "vision_pairs": vision_pairs, "img_why": img_why, "doc_src": doc_src, "hpg_suspect": suspect, "gas_mark": gas_mark, "gas_mark_two": gas_mark_two, "attrs_text": attrs_text,
                 "ptype": f"{understanding.get('product_type', '')} {understanding.get('summary', '')}", "rg_cat": rg_cat,
                 "product_type": str(understanding.get("product_type") or ""),
@@ -5857,7 +5857,7 @@ def image_view_rows(env, base=""):
             ["제조사", di.get("maker")], ["판매자명", di.get("seller")],
             ["상품 번호 (서류 대조에 쓴 것)", ", ".join(dict.fromkeys(str(x) for x in env.get("ours") or []))]]
     return {"total": len(_image_paths(s3)) if s3 else len(rows), "rows": rows, "texts": texts,
-            "info": [[k, str(v)] for k, v in info if str(v or "").strip()], "lookup": env.get("lookup") or []}
+            "info": [[k, str(v)] for k, v in info if str(v or "").strip()], "lookup": env.get("lookup") or [], "match": env.get("doc_match") or []}
 
 
 _SEEN_SPRAY = {"aerosol_valve": "에어로졸 밸브", "finger_pump": "손가락 펌프", "trigger": "방아쇠식 분무기", "dropper": "스포이드"}
@@ -5917,6 +5917,15 @@ def _doc_ok(d):
 
 
 _DOC_TITLES = (("안전기준 적합확인 신고증명서", r"안전\s*기준\s*적합\s*확인\s*신고\s*증명서"), ("생활화학제품 확인결과서", r"안전\s*확인\s*대상\s*생활\s*화학\s*제품\s*확인\s*결과서"))
+
+
+def doc_match_lines(details, ours, doc_info):
+    """확약서를 상품 조회 값과 코드로 대조한 결과 줄 (수정 120·126의 대조). 기존 판정은 위험물 서류 갈래에 들어갔을 때만 이 대조를 했다.
+    신규 방식도 쓸 수 있게 서류가 있으면 늘 만들어 둔다 (수정 216). 실패해도 판정을 막지 않는다."""
+    try:
+        return list(dict.fromkeys(pledge_match_notes(details, [x for x in ours if x], doc_info) + pledge_name_notes(details, doc_info)))
+    except Exception:
+        return []
 
 
 def doc_title_kind(text):
