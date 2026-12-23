@@ -889,12 +889,17 @@ def write(path, fields, rows, extra=None, summary=None):
         except Exception as e:
             top["A1"] = f"신규 방식 시트를 만들지 못함: {type(e).__name__}: {e}"
             print(top["A1"].value)
-        top = wb.create_sheet("사람-기존" if work else "검수결과")
-    try:  # 시트에서 문제가 나도 CSV는 남는다
-        _key_sheet(top, rows, openpyxl, "기존 도구" if frows else "")
-    except Exception as e:
-        top["A1"] = f"핵심 시트를 만들지 못함: {type(e).__name__}: {e} (같은 이름의 CSV를 보세요)"
-        print(top["A1"].value)
+    # 탭은 둘만 (수정 221): 사람이 보는 탭(사람-신규)과 요약. 기존 도구의 판정은 같은 이름의 CSV에 그대로 있다.
+    # 예전처럼 기존 도구 탭과 추가 탭도 넣으려면 환경 변수 ONBOARD_EXCEL_TABS=all
+    two = bool(frows) and os.environ.get("ONBOARD_EXCEL_TABS", "").lower() != "all"
+    if not two:
+        if frows:
+            top = wb.create_sheet("사람-기존" if work else "검수결과")
+        try:  # 시트에서 문제가 나도 CSV는 남는다
+            _key_sheet(top, rows, openpyxl, "기존 도구" if frows else "")
+        except Exception as e:
+            top["A1"] = f"핵심 시트를 만들지 못함: {type(e).__name__}: {e} (같은 이름의 CSV를 보세요)"
+            print(top["A1"].value)
     if summary:
         try:
             _summary_sheet(wb.create_sheet("요약"), summary, openpyxl)
@@ -903,7 +908,7 @@ def write(path, fields, rows, extra=None, summary=None):
     fill = {"DROP": "F8CBAD", "REJECT": "FCE4D6", "HOLD": "FFF2CC", "APPROVE": "E2EFDA",
             "새로 틀림": "F4B183", "새로 맞음": "A9D08E"}
     fill.update({ex.VERDICT_KO[k]: v for k, v in list(fill.items()) if k in ex.VERDICT_KO})
-    for title, lines, xfields, xrows in extra or []:
+    for title, lines, xfields, xrows in ([] if two else extra or []):
         try:  # 추가 시트에서 문제가 나도 검수결과 시트는 저장한다
             _extra_sheet(wb, title, lines, xfields, xrows, fill, openpyxl, Font, PatternFill)
         except Exception as e:

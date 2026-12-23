@@ -2907,15 +2907,19 @@ if _ox180:
         _bk180.items = 1
         _wb180 = _ox180.load_workbook(rp180.write_results(os.path.join(_d180, "r.csv"), _res180, _pr180, _wk180)[1])
         _sum180 = [[v for v in row if v is not None] for row in _wb180["요약"].iter_rows(values_only=True)]
-        check("180 엑셀: 시트는 사람-신규, 사람-기존, 요약 순서", _wb180.sheetnames[:3] == ["사람-신규", "사람-기존", "요약"], _wb180.sheetnames)
+        check("221 엑셀: 탭은 사람-신규와 요약 둘뿐 (기존 도구 판정은 CSV에)", _wb180.sheetnames == ["사람-신규", "요약"], _wb180.sheetnames)
         check("208 엑셀 요약: 다음 수정을 정하는 데 쓰는 것만 — 사람-신규 일치율, 살필 것 한 줄, 확신 구간, 유형별 일치, 비용. 기존 일치율과 건수 표는 없다",
               not any(r and r[0] in ("사람 - 기존", "판정", "검수유형별 판정", "자주 나온 이유", "판정 (신규 · 기존 · 작업자)") for r in _sum180)
               and any(r and str(r[0]).startswith("자료를 다 읽지 못한 상품") for r in _sum180) and ["확신 구간별 일치"] in _sum180
               and ["유형별 일치 (신규 방식이 붙인 첫 유형 기준)"] in _sum180, _sum180)
         check("180 엑셀: 요약에 일치율과 AI 비용(단계별·이번 실행·누적)", ["사람 - 신규", 1, 1, "100%"] in _sum180
               and ["AI 비용"] in _sum180 and any(r and r[0] == "숲 보기 + 판정" for r in _sum180) and any(r and r[0] == "이번 실행 합계" for r in _sum180) and any(r and r[0] == "누적" for r in _sum180), _sum180[:14])
-        check("180 엑셀: 두 시트 첫 줄에 각자의 일치율", "신규 방식" in _wb180["사람-신규"]["A1"].value and "작업자와 일치 1/1" in _wb180["사람-신규"]["A1"].value
-              and "기존 도구" in _wb180["사람-기존"]["A1"].value and "작업자와 일치 1/2" in _wb180["사람-기존"]["A1"].value, (_wb180["사람-신규"]["A1"].value, _wb180["사람-기존"]["A1"].value))
+        check("180 엑셀: 사람-신규 첫 줄에 일치율", "신규 방식" in _wb180["사람-신규"]["A1"].value and "작업자와 일치 1/1" in _wb180["사람-신규"]["A1"].value, _wb180["사람-신규"]["A1"].value)
+        os.environ["ONBOARD_EXCEL_TABS"] = "all"
+        _wb221 = _ox180.load_workbook(rp180.write_results(os.path.join(_d180, "r3.csv"), _res180, _pr180, _wk180)[1])
+        os.environ.pop("ONBOARD_EXCEL_TABS")
+        check("221 엑셀: 설정을 바꾸면 예전처럼 사람-기존 탭도 나온다", _wb221.sheetnames[:3] == ["사람-신규", "사람-기존", "요약"]
+              and "기존 도구" in _wb221["사람-기존"]["A1"].value, _wb221.sheetnames)
         _wb180b = _ox180.load_workbook(rp180.write_results(os.path.join(_d180, "r2.csv"), {"9003": _res180["9003"]}, {"9003": _pr180["9003"]}, None)[1])
         check("180 엑셀: 신규 방식을 안 돌렸으면 예전처럼 '검수결과' 시트 하나", _wb180b.sheetnames[0] == "검수결과" and "사람-신규" not in _wb180b.sheetnames, _wb180b.sheetnames)
         cb180.current.update(book=None, read=None, saved=None)

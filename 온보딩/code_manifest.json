@@ -27,7 +27,7 @@
   "onboard_check/page_input.py": "a48f233a4cb1",
   "onboard_check/read_help.py": "52443634e122",
   "onboard_check/regress.py": "208cbd541b8c",
-  "onboard_check/report.py": "36ba32bd3cd7",
+  "onboard_check/report.py": "235911b65072",
   "onboard_check/schema_dump.py": "212baa65c0ae",
   "onboard_check/score.py": "da28db2cfa8c",
   "onboard_check/server.py": "29b11061d6c1",
@@ -52,5 +52,5 @@
   "rules/word_lists.json": "dfe284d21807"
  },
  "fix": 185,
- "sig": "b34123"
+ "sig": "0d6453"
 }
