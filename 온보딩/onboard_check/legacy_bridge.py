@@ -5910,6 +5910,18 @@ def _doc_ok(d):
     return isinstance(p, dict) and bool(p) and not p.get("parse_error")
 
 
+_DOC_TITLES = (("안전기준 적합확인 신고증명서", r"안전\s*기준\s*적합\s*확인\s*신고\s*증명서"), ("생활화학제품 확인결과서", r"안전\s*확인\s*대상\s*생활\s*화학\s*제품\s*확인\s*결과서"))
+
+
+def doc_title_kind(text):
+    """읽은 글에 제목이 그대로 적힌 서류는 그 이름으로 부른다 (수정 212). 생활화학제품 서류가 '품목제조보고서', '성적서'로 불려
+    식품 서류나 위험물판정시험결과서로 잘못 읽히는 것을 막는다. 화면의 서류 이름과 신규 방식 자료에만 쓰고 기존 판정이 쓰는 값은 건드리지 않는다."""
+    for name, pat in _DOC_TITLES:
+        if re.search(pat, str(text or "")):
+            return name
+    return ""
+
+
 def doc_view_rows(docs, want, detail_by_no, whys=None):
     """단건 화면의 구비서류 칸에 쓸 목록. 서류 번호는 판정 이유의 '구비서류 N번'과 같다.
 
@@ -5942,6 +5954,7 @@ def doc_view_rows(docs, want, detail_by_no, whys=None):
         if detail.get("_more"):
             fields.append(["같은 파일에 든 서류", ", ".join(KIND_KO.get(x["kind"], "기타") for x in detail["_more"])])
         kind = KIND_KO.get(detail.get("kind"), "") or str(parse.get("doc_type") or "")
+        kind = doc_title_kind(" ".join(str(v) for _, v in fields)) or kind
         note = ("" if read else "서류를 읽지 못함" + (f": {str(parse.get('parse_error'))[:80]}" if parse.get("parse_error") else "")) \
             or ("" if detail else "항목별(직인·상품 번호 등) 판독은 하지 못함") \
             or ("파일을 직접 읽지 못해 추출된 글자로만 판독 (직인·페이지는 확인 못 함)" if detail.get("_from_text") else "")

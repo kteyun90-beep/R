@@ -3426,6 +3426,23 @@ check("211 판단 전용 AI: 근거 구절이 없는 답(없다, 대상이 아�
 check("211 엑셀 요약: 의심 간 단계마다 그중 작업자와 어긋난 수, 의심 단계가 있는 상품과 없는 상품의 일치율",
       _fs209["by_step"][0][1] == [1, 1] and _fs209["split"][0][1:] == (1, 0) and [x[0] for x in _fs209["split"]] == ["의심 단계가 있는 상품", "의심 단계가 없는 상품"], _fs209)
 
+# ---- 212. MSDS 15번·9번을 가이드대로, 생활화학제품 서류의 이름, 서류와 견줄 상품 정보 ----
+_b212 = {"D1": "no", "D2": "no", "D3": "yes", "D4": "yes", "D5": "no", "D6": "MSDS", "D9": "yes", "D10": "yes"}
+_w212 = lambda **k: fs209.walk("DG", dict(_b212, **k))
+check("212 MSDS: 15번이 해당없음이면 인화점을 보지 않고 승인, 15번이 없거나 자료없음이면 인화점을 보고 온도가 적혀 있으면 등록불가",
+      _w212(D11="no")["verdict"] == "APPROVE" and _w212(D11="unknown", D12="yes")["verdict"] == "DROP" and _w212(D11="yes")["verdict"] == "DROP"
+      and _w212(D11="unknown", D12="no")["verdict"] == "APPROVE", "")
+check("212 MSDS: 인화점도 자료없음이면 화학물질첨부확약서를 요청하고(이미 냈으면 그 세트로), 확약서로 대신할 수 없는 품목은 등록불가",
+      _w212(D11="unknown", D12="unknown", D12b="no", D12c="no")["ask"].startswith("화학물질첨부확약서와 라벨 요청")
+      and _w212(D11="unknown", D12="unknown", D12b="no", D12c="yes", D13="no", D13b="yes")["verdict"] == "APPROVE"
+      and _w212(D11="unknown", D12="unknown", D12b="yes")["verdict"] == "DROP", "")
+check("212 서류 이름: 제목이 그대로 읽힌 생활화학제품 서류는 그 이름으로 부른다 (품목제조보고서·성적서로 부르지 않음)",
+      lb.doc_title_kind("문서는 '안전기준 적합확인 신고증명서'임") == "안전기준 적합확인 신고증명서" and lb.doc_title_kind("안전확인대상생활화학제품 확인결과서입니다") == "생활화학제품 확인결과서"
+      and lb.doc_title_kind("품목제조보고서") == "", "")
+_s212 = fr180.sources_of(dict(_P180, image_view=dict(_P180["image_view"], info=[["상품명", "가나 디퓨저 200ml"], ["제조사", "다라화학"], ["상품 번호 (서류 대조에 쓴 것)", "9001, 77"]])))
+check("212 상품 정보: 서류의 번호·업체명과 견줄 이 상품의 제조사·판매자명·상품 번호를 신규 방식 자료에 넣는다",
+      any(s["src"] == "상품 정보" and "제조사: 다라화학" in s["text"] and "9001, 77" in s["text"] for s in _s212) and not any(s["src"] == "상품 정보" for s in _src180), "")
+
 print()
 print(f"{'실패 ' + str(len(fails)) + '건: ' + ', '.join(fails) if fails else '전부 통과'}")
 sys.exit(1 if fails else 0)

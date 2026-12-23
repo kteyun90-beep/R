@@ -76,6 +76,9 @@ def sources_of(product):
             out.append({"src": str(t.get("label") or "상세 글"), "text": str(t["text"]), "kind": "notice" if str(t.get("label", "")).startswith("고시") else "text"})
     if not any(s["kind"] == "notice" for s in out) and str((p.get("text") or {}).get("notices") or "").strip():
         out.append({"src": "고시정보", "text": str(p["text"]["notices"]), "kind": "notice"})
+    info = [f"{k}: {v}" for k, v in (x for x in iv.get("info") or [] if isinstance(x, (list, tuple)) and len(x) == 2) if k != "상품명" and str(v).strip()]
+    if info:   # 서류의 번호·업체명과 견줄 이 상품의 값 (수정 212). 없으면 서류에 번호가 '있는지'만 볼 수 있다
+        out.append({"src": "상품 정보", "text": "\n".join(info), "kind": "notice"})
     seen = {}
     for r in iv.get("rows") or []:
         label = str(r.get("label") or "이미지")

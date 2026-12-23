@@ -17,12 +17,12 @@
   "onboard_check/engine.py": "621d463ef5ff",
   "onboard_check/explain.py": "b327c521e7f6",
   "onboard_check/explain_view.js": "d9443baf6da2",
-  "onboard_check/forest.py": "a9ed4430177b",
+  "onboard_check/forest.py": "3644e1392ac3",
   "onboard_check/forest_steps.py": "61c8cb9e9a1e",
   "onboard_check/forest_walk.py": "ca2724b5bfec",
   "onboard_check/imgcheck.py": "982af3f581d2",
   "onboard_check/label_match.py": "4a21bdf05a69",
-  "onboard_check/legacy_bridge.py": "3b7b2170575b",
+  "onboard_check/legacy_bridge.py": "1a8fad9fb513",
   "onboard_check/msds.py": "d208a36a7baf",
   "onboard_check/page_input.py": "a48f233a4cb1",
   "onboard_check/read_help.py": "52443634e122",
@@ -43,8 +43,8 @@
   "rules/dgtg_items.json": "cd7ba4b519d8",
   "rules/example_rules.json": "5b87aaf550bd",
   "rules/forest.json": "779ad6d89c21",
-  "rules/forest_criteria.json": "2a327508a045",
-  "rules/forest_steps.json": "a6214ca3533a",
+  "rules/forest_criteria.json": "6dfa4f62497c",
+  "rules/forest_steps.json": "3e679c98f086",
   "rules/ivd_items.json": "d9b97ca68ab9",
   "rules/legacy_patch.json": "448cbae0154f",
   "rules/md_items.json": "1f948ed03eed",
@@ -52,5 +52,5 @@
   "rules/word_lists.json": "dfe284d21807"
  },
  "fix": 185,
- "sig": "076525"
+ "sig": "8b0d33"
 }
