@@ -519,7 +519,7 @@ def run(product, cfg, crit, ask_judge, ask_sure=None, find=None, relook=None, bo
             first_final, relooked = fw.final_of(walked), False
             if doubts and relook and st["relook"]["on"]:
                 try:
-                    ans2, tin, tout, approx, fresh = relook(fw.relook_prompt(prompt, tb, doubts), doc_nos(res, sources, int(st["relook"].get("max_files") or 4)))
+                    ans2, tin, tout, approx, fresh = relook(fw.relook_prompt(prompt, tb, doubts), fw.docs_for(doubts, walked, tb, sources, int(st["relook"].get("step_files") or 2)))
                     spend("relook", model("relook"), tin, tout, approx, fresh)
                     raw2 = fw.parse(ans2)
                     if raw2:

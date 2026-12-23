@@ -262,6 +262,39 @@ def relook_prompt(prompt, tb, doubts):
               'JSON 하나만: {"steps": [{"type": "유형", "step": "단계", "part": "구성품 또는 빈 문자열", "answer": "답", "src": "자료 이름표", "text": "근거 구절 그대로"}]}')
 
 
+_DOC_WORDS = ("MSDS", "물질안전", "확약서", "시험결과서", "시험성적", "라벨", "공문", "보고서", "신고증", "허가증", "서류")
+
+
+def docs_for(doubts, walked, tb, sources, limit=2):
+    """의심 단계와 관련된 서류 번호만 (수정 210). 그 단계와 같은 길에서 근거로 쓴 서류 먼저, 그다음 단계의 '볼 곳'에 적힌 종류의 서류.
+    서류와 상관없는 단계(상세의 보관 문구 등)면 아무것도 붙이지 않는다."""
+    nos = []
+
+    def add(n):
+        if isinstance(n, int) and n not in nos:
+            nos.append(n)
+    docs = [s for s in sources if s["kind"] == "doc" and isinstance(s.get("no"), int)]
+    by_src = {s["src"]: s["no"] for s in docs}
+    for d in doubts:
+        for r in (walked.get(d["type"]) or {}).get("parts") or []:
+            if r["part"] != d.get("part", ""):
+                continue
+            mine = r["answers"].get(d["step"]) or {}
+            add(by_src.get(mine.get("where")))
+            for s_, _ in r["path"]:
+                add(by_src.get((r["answers"].get(s_) or {}).get("where")))
+    for d in doubts:
+        st = tb["types"][d["type"]]["steps"].get(d["step"]) or {}
+        spot = str(st.get("where") or "") + " " + str(st.get("q") or "")
+        words = [w for w in _DOC_WORDS if w in spot]
+        if not words:
+            continue
+        hit = [s for s in docs if any(w in s.get("head", "") for w in words if w != "서류")]
+        for s in hit or (docs if "서류" in words else []):
+            add(s["no"])
+    return nos[:limit]
+
+
 def merge(all_answers, raw, sources, find_quote):
     """다시 본 답을 덮어쓴다. all_answers: {유형: {구성품: {단계: …}}}"""
     by_type = {}

@@ -3395,6 +3395,17 @@ _fs209 = rp180.forest_summary(_r209, cost={})["steps"]
 check("209 엑셀 요약: 단계표로 걸은 판정이 작업자·숲 보기 판정과 같은 건수, 의심 간 단계별 건수",
       _fs209["n"] == 2 and _fs209["graded"] == 2 and _fs209["hit"] == 1 and _fs209["same"] == 2 and _fs209["doubt"] == 1 and _fs209["by_step"][0][0][:2] == ("냉장냉동", "N2"), _fs209)
 
+# ---- 210. 단계 다시 보기에는 의심 단계와 관련된 서류만 붙인다 ----
+_src210 = [{"kind": "doc", "no": 1, "src": "구비서류 1번", "head": "화학물질첨부확약서 · a.pdf", "text": ""}, {"kind": "doc", "no": 2, "src": "구비서류 2번", "head": "MSDS · b.pdf", "text": ""},
+           {"kind": "doc", "no": 3, "src": "구비서류 3번", "head": "라벨 · c.jpg", "text": ""}, {"kind": "image", "src": "상세 이미지 1번째", "text": ""}]
+_wk210 = {"DG": {"parts": [{"part": "", "path": [["D11", "no"]], "answers": {"D11": {"a": "no", "where": "구비서류 2번"}}}]},
+          "CF": {"parts": [{"part": "", "path": [["N2", "no"]], "answers": {"N2": {"a": "no", "where": "상세 이미지 1번째"}}}]}}
+check("210 다시 볼 서류: 의심 단계의 근거가 된 서류와 그 단계의 '볼 곳'에 적힌 종류의 서류만. 서류와 상관없는 단계면 아무것도 붙이지 않는다",
+      fw209.docs_for([{"type": "DG", "step": "D11", "part": ""}], _wk210, _tb209, _src210) == [2]
+      and fw209.docs_for([{"type": "DG", "step": "D13b", "part": ""}], _wk210, _tb209, _src210) == [2, 1]
+      and fw209.docs_for([{"type": "CF", "step": "N2", "part": ""}], _wk210, _tb209, _src210) == [3]
+      and fw209.docs_for([{"type": "ML", "step": "L4", "part": ""}], _wk210, _tb209, _src210) == [], "")
+
 print()
 print(f"{'실패 ' + str(len(fails)) + '건: ' + ', '.join(fails) if fails else '전부 통과'}")
 sys.exit(1 if fails else 0)
