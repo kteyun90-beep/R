@@ -668,14 +668,19 @@ def forest_summary(rows, cost=None):
     ss = [(r, r["_forest"]["steps"]) for r in rows if (r.get("_forest") or {}).get("steps")]
     if ss:
         graded = [(r, x) for r, x in ss if r.get("작업자") and not r.get("내 판단")]
-        by_step = {}
-        for _, x in ss:
+        by_step = {}   # (유형, 단계, 물음) → [의심 간 상품 수, 그중 신규 판정이 작업자와 어긋난 수]
+        miss = lambda r: bool(r.get("작업자")) and not r.get("내 판단") and r["_forest"].get("final") != r.get("작업자")
+        for r, x in ss:
             for k in dict.fromkeys((d.get("name") or d["type"], d["step"], d.get("q", "")) for d in x.get("doubts") or []):
-                by_step[k] = by_step.get(k, 0) + 1
+                b = by_step.setdefault(k, [0, 0])
+                b[0] += 1
+                b[1] += miss(r)
+        with_d, without = [r for r, x in graded if x.get("doubts")], [r for r, x in graded if not x.get("doubts")]
         steps = {"mode": ss[0][1].get("mode", ""), "n": len(ss), "same": sum(1 for r, x in ss if x.get("final") == r["_forest"].get("final")),
                  "graded": len(graded), "hit": sum(1 for r, x in graded if x.get("final") == r.get("작업자")),
                  "doubt": sum(1 for _, x in ss if x.get("doubts")), "asked": sum(int(x.get("asked") or 0) for _, x in ss),
-                 "by_step": sorted(by_step.items(), key=lambda kv: -kv[1])[:15]}
+                 "by_step": sorted(by_step.items(), key=lambda kv: -kv[1][0])[:25],
+                 "split": [("의심 단계가 있는 상품", len(with_d), sum(1 for r in with_d if not miss(r))), ("의심 단계가 없는 상품", len(without), sum(1 for r in without if not miss(r)))]}
     if cost is None:
         cost = cb.summary_now() or cb.summary_from(fs, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "local", "forest", "cost.json"))
     return {"new": (len(new), hit(new)), "old": (len(old), hit(old)), "failed": sum(1 for n in frows if not n.get("새엔진")),
@@ -746,10 +751,13 @@ def _summary_sheet(ws, d, openpyxl):
             put(["단계표로 걸은 판정 = 작업자", sp["hit"], sp["graded"], pct(sp["graded"], sp["hit"])], bold=True)
             put(["단계표로 걸은 판정 = 숲 보기 판정", sp["same"], sp["n"], pct(sp["n"], sp["same"])])
             put([f"의심 가는 단계가 있는 상품 {sp['doubt']}건 · 판단 전용 AI에 물은 단계 {sp['asked']}개"])
+            put(["의심 단계와 신규 판정", "건수", "작업자와 일치", "일치율"], head=True)
+            for name, cnt, ok in sp.get("split") or []:
+                put([name, cnt, ok, pct(cnt, ok)])
             if sp["by_step"]:
-                put(["의심 간 단계", "건수", "물음"], head=True)
-                for (name, step, q), cnt in sp["by_step"]:
-                    put([f"{name} {step}", cnt, q])
+                put(["의심 간 단계", "건수", "그중 어긋남", "물음"], head=True)
+                for (name, step, q), (cnt, bad) in sp["by_step"]:
+                    put([f"{name} {step}", cnt, bad, q])
         if f["by_type"]:
             title("유형별 일치 (신규 방식이 붙인 첫 유형 기준)")
             put(["유형", "건수", "사람 - 신규"], head=True)

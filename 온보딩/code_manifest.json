@@ -7,7 +7,7 @@
   "onboard_check/applied.py": "ddbebac972cd",
   "onboard_check/banner.py": "820301ce11ee",
   "onboard_check/batch_view.js": "9791992f3850",
-  "onboard_check/batch_view.py": "3b34ed3dd120",
+  "onboard_check/batch_view.py": "d5bba1a22fa9",
   "onboard_check/chem_lookup.py": "e8f805314d61",
   "onboard_check/compare.py": "acb137133c24",
   "onboard_check/cost_book.py": "37560d383d94",
@@ -19,7 +19,7 @@
   "onboard_check/explain_view.js": "d9443baf6da2",
   "onboard_check/forest.py": "a9ed4430177b",
   "onboard_check/forest_steps.py": "61c8cb9e9a1e",
-  "onboard_check/forest_walk.py": "e70128d40cbb",
+  "onboard_check/forest_walk.py": "ca2724b5bfec",
   "onboard_check/imgcheck.py": "982af3f581d2",
   "onboard_check/label_match.py": "4a21bdf05a69",
   "onboard_check/legacy_bridge.py": "3b7b2170575b",
@@ -27,7 +27,7 @@
   "onboard_check/page_input.py": "a48f233a4cb1",
   "onboard_check/read_help.py": "52443634e122",
   "onboard_check/regress.py": "208cbd541b8c",
-  "onboard_check/report.py": "89740c879fc3",
+  "onboard_check/report.py": "36ba32bd3cd7",
   "onboard_check/schema_dump.py": "212baa65c0ae",
   "onboard_check/score.py": "da28db2cfa8c",
   "onboard_check/server.py": "29b11061d6c1",
@@ -52,5 +52,5 @@
   "rules/word_lists.json": "dfe284d21807"
  },
  "fix": 185,
- "sig": "89d7a2"
+ "sig": "076525"
 }

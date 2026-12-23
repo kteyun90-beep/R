@@ -171,12 +171,29 @@ def around(sources, where, quote, width=350):
     return ""
 
 
+def head_text(sources, limit=2500):
+    """상품명과 고시는 모두, 나머지 자료는 앞부분만."""
+    out, room = [], limit
+    for s in sorted(sources, key=lambda s_: s_["kind"] not in ("name", "notice")):
+        if room < 100:
+            break
+        text = re.sub(r"\s+", " ", str(s.get("text") or "")).strip()
+        if not text:
+            continue
+        piece = f"[{s['src']}] " + text[:room if s["kind"] in ("name", "notice") else min(room, 500)]
+        out.append(piece)
+        room -= len(piece)
+    return "\n".join(out)
+
+
 def ask_text(product, type_name, part, step, step_def, entry, sources, crit_type=None):
     lines = [f"상품: {product}", f"검수유형: {type_name}"]
     if part:
         lines.append(f"구성품: {part}")
     if entry.get("where"):
         lines += [f"자료: {entry['where']}", f"그 자료의 앞뒤 글: {around(sources, entry['where'], entry['q'])}", f"AI가 짚은 구절: {entry['q']}"]
+    else:   # 근거 구절이 없는 답('없다', '대상이 아니다')은 견줄 자료가 없으면 판단할 수 없다. 상품명·고시와 자료 앞부분을 준다 (수정 211)
+        lines.append("상품 자료 (앞부분):\n" + head_text(sources))
     if step_def.get("note"):
         lines.append(f"이 단계의 기준: {str(step_def['note'])[:700]}")
     if step_def.get("kind") == "wide":

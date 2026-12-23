@@ -3406,6 +3406,26 @@ check("210 다시 볼 서류: 의심 단계의 근거가 된 서류와 그 단�
       and fw209.docs_for([{"type": "CF", "step": "N2", "part": ""}], _wk210, _tb209, _src210) == [3]
       and fw209.docs_for([{"type": "ML", "step": "L4", "part": ""}], _wk210, _tb209, _src210) == [], "")
 
+# ---- 211. 일괄 진행 표: 유형을 줄이지 않고 모두, 도는 중에도 엑셀. 근거 구절이 없는 단계에는 상품 자료를 같이 ----
+from onboard_check import batch_view as bv211  # noqa: E402
+_w211 = bv211._why({"items": [{"type": f"유형{i}", "reason": f"이유{i}"} for i in range(4)]})
+check("211 진행 표: 걸린 유형이 여럿이어도 '그 밖에 N개 유형'으로 줄이지 않고 모두 적는다", "그 밖에" not in _w211 and all(f"유형{i}: 이유{i}" in _w211 for i in range(4)), _w211)
+_bd211 = bv211.Board(total=3)
+try:
+    _bd211.write_excel(os.path.join(tempfile.gettempdir(), "ob211.xlsx"))
+    _e211 = ""
+except ValueError as e:
+    _e211 = str(e)
+_bd211.add("9001", {"id": "9001", "final": "APPROVE", "checks": [], "violations": []}, {"text": {"name": "가나 수건"}})
+_x211 = os.path.join(tempfile.gettempdir(), "ob211.xlsx")
+_f211 = _bd211.write_excel(_x211)   # 엑셀 라이브러리가 없는 PC에서는 CSV만 나온다
+_ok211 = bool(_f211) and all(os.path.getsize(x) > 10 for x in _f211)
+check("211 도는 중 엑셀: 끝난 상품이 없으면 그렇다고 알리고, 하나라도 끝났으면 그때까지의 결과로 엑셀을 만든다", "아직 끝난 상품이 없습니다" in _e211 and _ok211, _e211)
+_t211, _ = fw209.ask_text("차 안에 두는 방향제", "제재국가", "", "S1", dict(_tb209["types"]["SC"]["steps"]["S1"]), {"a": "no", "q": "", "where": ""}, _src180, _crit180["types"]["SC"])
+check("211 판단 전용 AI: 근거 구절이 없는 답(없다, 대상이 아니다)을 물을 때는 상품명·고시와 자료 앞부분을 같이 준다", "상품 자료 (앞부분)" in _t211 and "가나 디퓨저 200ml" in _t211 and "디퓨저" in _t211, _t211[:300])
+check("211 엑셀 요약: 의심 간 단계마다 그중 작업자와 어긋난 수, 의심 단계가 있는 상품과 없는 상품의 일치율",
+      _fs209["by_step"][0][1] == [1, 0] and [x[0] for x in _fs209["split"]] == ["의심 단계가 있는 상품", "의심 단계가 없는 상품"], _fs209)
+
 print()
 print(f"{'실패 ' + str(len(fails)) + '건: ' + ', '.join(fails) if fails else '전부 통과'}")
 sys.exit(1 if fails else 0)

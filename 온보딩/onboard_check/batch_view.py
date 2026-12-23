@@ -34,12 +34,11 @@ def view_js() -> str:
         return f.read()
 
 
-def _why(x, limit=2, cut=140):
-    """판정 이유 묶음 → 화면 한 칸에 들어갈 짧은 글. 걸린 것이 없으면 통과한 이유, 그것도 없으면 '해당하지 않음'."""
+def _why(x, cut=300):
+    """판정 이유 묶음 → 화면 한 칸에 들어갈 글. 걸린 유형을 줄이지 않고 모두 적는다 (수정 211: '그 밖에 N개 유형'으로 줄이지 않음).
+    걸린 것이 없으면 통과한 이유, 그것도 없으면 '해당하지 않음'."""
     items = (x or {}).get("items") or (x or {}).get("passed") or []
-    out = [f"{i.get('type', '')}: {str(i.get('reason', '')).strip()}"[:cut] for i in items[:limit]]
-    if len(items) > limit:
-        out.append(f"그 밖에 {len(items) - limit}개 유형")
+    out = [f"{i.get('type', '')}: {str(i.get('reason', '')).strip()}"[:cut] for i in items]
     return " / ".join(out) or "검수유형에 해당하지 않음"
 
 
@@ -75,8 +74,21 @@ class Board:
 
     def __init__(self, total=0, workers=None):
         self.total, self.workers, self.rows = int(total or 0), workers or {}, []
+        self.results, self.products = {}, {}     # 도는 중에도 엑셀을 내려받을 수 있게 끝난 것을 쥐고 있는다 (수정 211)
+
+    def write_excel(self, path):
+        """지금까지 끝난 상품만으로 결과 엑셀을 만든다. 일괄이 도는 중에도 부를 수 있다 (끝난 뒤의 엑셀과 같은 모양).
+        끝난 상품이 하나도 없으면 ValueError. 쓴 파일 목록을 돌려준다 (같은 이름의 .csv와 .xlsx)."""
+        from . import report
+        results, products = dict(self.results), dict(self.products)   # 복사본: 쓰는 동안 새 줄이 쌓여도 섞이지 않게
+        if not results:
+            raise ValueError("아직 끝난 상품이 없습니다")
+        return report.write_results(path, results, products, self.workers)
 
     def add(self, pid, result, product=None) -> dict:
+        self.results[str(pid)] = result
+        if product is not None:
+            self.products[str(pid)] = product
         row = row_of(pid, result, product, self.workers.get(str(pid)) or self.workers.get(pid), len(self.rows) + 1)
         self.rows.append(row)
         return row
